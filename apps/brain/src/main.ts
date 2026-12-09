@@ -1,0 +1,361 @@
+// Shua's brain. ShuaCrew.app spawns this as its child (so it shares the app's macOS permissions) and talks to it
+// over loopback. One Claude conversation stays open and warm, so a question only waits for the model, never for a
+// process to start. The notch gets a stream of server-sent events: words as they come, what Shua is doing, confirm
+// cards, and the end of the turn.
+
+import http from "node:http";
+import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { judge } from "./policy.ts";
+
+const PORT = Number(process.env.SHUA_PORT ?? 7460);
+const TOKEN = process.env.SHUA_TOKEN ?? "";
+const ACT = process.env.SHUA_ACT_URL ?? ""; // the app's own action server: screen, clicks, keys, media
+const ACT_TOKEN = process.env.SHUA_ACT_TOKEN ?? "";
+const MODEL = process.env.SHUA_MODEL ?? "claude-opus-5-5";
+const EFFORT = (process.env.SHUA_EFFORT ?? "low") as "low" | "medium" | "high";
+const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude");
+const CLAUDE_DIR = process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2");
+
+const log = (...parts: unknown[]) => console.log(new Date().toISOString(), ...parts);
+
+// ---------------------------------------------------------------------------------------------------------------
+// The apps on this Mac, named once in the (cached) system prompt so Shua reaches for what you already have.
+
+function installedApps(): string[] {
+  const names = new Set<string>();
+  for (const dir of ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", join(homedir(), "Applications")]) {
+    try {
+      for (const entry of readdirSync(dir)) if (entry.endsWith(".app")) names.add(entry.slice(0, -4));
+    } catch { /* folder missing */ }
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+const SYSTEM = `You are Shua, the assistant that lives in the notch of ${process.env.USER ?? "the owner"}'s Mac. You can see the screen and do anything on this Mac: open and drive apps, click, type, run shell commands, AppleScript and Shortcuts, read and write files, search the web.
+
+How you answer:
+- You are usually heard, not read. Answer in one to three short spoken sentences. No markdown, lists, headings or code blocks unless asked to write something out.
+- Act, don't describe. When asked to do something, do it, then say in a few words what you did. Ask only when a request is truly ambiguous.
+- Be honest: if something failed or you couldn't check it, say so. Never claim you did what you didn't.
+
+How you act on the Mac (fastest first):
+1. A direct route: open (apps, files, URLs), applescript (Music, Mail, Messages, Notes, Reminders, Calendar, Finder, Safari, System Events, and any scriptable app), shortcut (the person's own Shortcuts), or Bash.
+2. Only when there's no direct route: look at the screen, then click by the button's visible label (click with label) and type/key. Look again after acting if you need to confirm it worked.
+- Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
+- Destructive or outward actions (deleting, sending, pushing, admin rights) pause for the person's yes in the notch automatically; just call the tool.
+
+Apps installed on this Mac: ${installedApps().join(", ")}.
+Home folder: ${homedir()}.`;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tools. Screen, mouse and keyboard go to the app (it owns Screen Recording and Accessibility); the rest runs here,
+// as the app's child, under the same permissions.
+
+async function act(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!ACT) throw new Error("The notch app isn't connected.");
+  const res = await fetch(`${ACT}/act`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-shua-token": ACT_TOKEN },
+    body: JSON.stringify({ name, args }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const body = (await res.json()) as Record<string, unknown>;
+  if (!res.ok || body.ok === false) throw new Error(String(body.message ?? `action ${name} failed (${res.status})`));
+  return body;
+}
+
+function run(file: string, args: string[], timeout = 30_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) reject(new Error((stderr || error.message).trim().slice(0, 2000)));
+      else resolve(stdout.trim().slice(0, 8000));
+    });
+  });
+}
+
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t || "done" }] });
+const failed = (e: unknown) => ({ content: [{ type: "text" as const, text: `Failed: ${e instanceof Error ? e.message : String(e)}` }], isError: true });
+const guard = <A,>(body: (a: A) => Promise<ReturnType<typeof text>>) => async (a: A) => {
+  try { return await body(a); } catch (e) { return failed(e); }
+};
+
+const mac = createSdkMcpServer({
+  name: "mac",
+  version: "1.0.0",
+  alwaysLoad: true,
+  tools: [
+    tool("look", "See the screen right now: a screenshot plus the front app, its window, and the clickable labels it exposes.", {},
+      async () => {
+        try {
+          const r = await act("look", {});
+          return {
+            content: [
+              { type: "image" as const, data: String(r.image), mimeType: "image/jpeg" },
+              { type: "text" as const, text: String(r.summary ?? "") },
+            ],
+          };
+        } catch (e) { return failed(e); }
+      }),
+    tool("click", "Click something on screen. Prefer label (the button, link, menu or field's visible text). Use x/y (pixels in the last look's screenshot) only when there's no label.",
+      { label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), double: z.boolean().optional(), right: z.boolean().optional() },
+      guard(async (a) => text(String((await act("click", a)).message ?? "clicked")))),
+    tool("type", "Type text into whatever has keyboard focus.", { text: z.string() },
+      guard(async (a) => text(String((await act("type", a)).message ?? "typed")))),
+    tool("key", "Press a key or shortcut, like 'return', 'esc', 'cmd+t', 'cmd+shift+4', 'down'.", { keys: z.string() },
+      guard(async (a) => text(String((await act("key", a)).message ?? "pressed")))),
+    tool("scroll", "Scroll the window under the pointer.", { direction: z.enum(["up", "down", "left", "right"]), amount: z.number().optional() },
+      guard(async (a) => text(String((await act("scroll", a)).message ?? "scrolled")))),
+    tool("media", "Music (Apple Music or Spotify): action play (with query = a song, artist or album to find and play), pause, toggle, next, previous, playlist (query = its name), shuffle, repeat, love, add_to_library, play_similar, seek (value = seconds), volume (value 0-100), mute, now_playing.",
+      { action: z.string(), query: z.string().optional(), value: z.number().optional() },
+      guard(async (a) => text(String((await act("media", a)).message ?? "ok")))),
+    tool("system", "Mac settings: dark_mode, night_shift, wifi, bluetooth (value 'on' or 'off'), volume (value 0-100), mute, sleep_display, screenshot, lock, empty_trash.",
+      { action: z.string(), value: z.union([z.string(), z.number()]).optional() },
+      guard(async (a) => text(String((await act("system", a)).message ?? "ok")))),
+    tool("open", "Open an app by name, a file or folder path, or a URL.", { target: z.string(), with_app: z.string().optional() },
+      guard(async ({ target, with_app }) => {
+        const isApp = !/^[~/.]|:\/\//.test(target) && !with_app;
+        const path = target.replace(/^~(?=\/|$)/, homedir());
+        await run("/usr/bin/open", isApp ? ["-a", target] : with_app ? ["-a", with_app, path] : [path]);
+        return text(`opened ${target}`);
+      })),
+    tool("applescript", "Run AppleScript (or JavaScript for Automation with language 'js') to drive any scriptable app. Returns the result.",
+      { script: z.string(), language: z.enum(["applescript", "js"]).optional() },
+      guard(async ({ script, language }) => text(await run("/usr/bin/osascript", [...(language === "js" ? ["-l", "JavaScript"] : []), "-e", script])))),
+    tool("shortcut", "Run one of the person's Shortcuts by name, with optional text input. Use list:true to see their names.",
+      { name: z.string().optional(), input: z.string().optional(), list: z.boolean().optional() },
+      guard(async ({ name, input, list }) => {
+        if (list || !name) return text(await run("/usr/bin/shortcuts", ["list"]));
+        if (input === undefined) return text(await run("/usr/bin/shortcuts", ["run", name], 120_000));
+        return text(await new Promise<string>((resolve, reject) => {
+          const child = execFile("/usr/bin/shortcuts", ["run", name, "--input-path", "-"], { timeout: 120_000 }, (e, out, err) => e ? reject(new Error(err || e.message)) : resolve(out.trim()));
+          child.stdin?.end(input);
+        }));
+      })),
+  ],
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// One turn at a time. The notch's request owns the turn's event stream until the result arrives.
+
+type Event = Record<string, unknown> & { type: string };
+type Turn = { send: (e: Event) => void; done: () => void };
+
+const FRIENDLY: Record<string, string> = {
+  look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
+  system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
+  Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
+  Grep: "Searching files", WebSearch: "Searching the web", WebFetch: "Reading a page",
+};
+
+class Conversation {
+  private inbox: SDKUserMessage[] = [];
+  private wake?: () => void;
+  private q?: Query;
+  private turn?: Turn;
+  private session = "";
+  private confirms = new Map<string, (ok: boolean) => void>();
+  private ready = false;
+  private started = 0;
+
+  start() {
+    this.inbox = [];
+    this.ready = false;
+    this.started = Date.now();
+    const self = this;
+    async function* prompt(): AsyncGenerator<SDKUserMessage> {
+      for (;;) {
+        while (self.inbox.length) yield self.inbox.shift()!;
+        await new Promise<void>((r) => (self.wake = r));
+      }
+    }
+    const env: Record<string, string> = { ...process.env } as Record<string, string>;
+    env.CLAUDE_CONFIG_DIR = CLAUDE_DIR;
+    delete env.ANTHROPIC_API_KEY; // the person's Claude plan, never a stray key
+    this.q = query({
+      prompt: prompt(),
+      options: {
+        model: MODEL,
+        effort: EFFORT,
+        thinking: { type: "adaptive" },
+        systemPrompt: SYSTEM,
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: { mac },
+        includePartialMessages: true,
+        permissionMode: "default",
+        pathToClaudeCodeExecutable: CLAUDE,
+        cwd: homedir(),
+        env,
+        disallowedTools: ["Task", "Agent", "TodoWrite", "NotebookEdit", "ExitPlanMode", "AskUserQuestion"],
+        canUseTool: (name, input) => this.permit(name, input),
+      },
+    });
+    void this.pump(this.q);
+  }
+
+  private async pump(q: Query) {
+    try {
+      for await (const m of q) this.handle(m);
+      log("conversation ended");
+    } catch (e) {
+      log("conversation failed:", e instanceof Error ? e.message : e);
+      this.turn?.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+    this.turn?.done();
+    this.turn = undefined;
+    if (this.q === q) this.q = undefined; // the next ask starts a fresh one
+  }
+
+  private handle(m: SDKMessage) {
+    if (m.type === "system" && m.subtype === "init") {
+      this.session = m.session_id;
+      this.ready = true;
+      log(`warm in ${Date.now() - this.started} ms (${m.model})`);
+      return;
+    }
+    const turn = this.turn;
+    if (!turn) return;
+    if (m.type === "stream_event" && m.parent_tool_use_id === null) {
+      const ev = m.event;
+      if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") turn.send({ type: "delta", text: ev.delta.text });
+      if (ev.type === "content_block_start" && (ev.content_block.type === "tool_use" || ev.content_block.type === "mcp_tool_use")) {
+        const raw = String((ev.content_block as { name?: string }).name ?? "");
+        const short = raw.replace(/^mcp__mac__/, "");
+        turn.send({ type: "tool", name: short, label: FRIENDLY[short] ?? "Working" });
+      }
+      if (ev.type === "message_start") turn.send({ type: "step" });
+    }
+    if (m.type === "result") {
+      turn.send(m.subtype === "success"
+        ? { type: "done", ms: m.duration_ms, ttft: m.ttft_ms, cost: m.total_cost_usd }
+        : { type: "error", message: (m as { errors?: string[] }).errors?.join("; ") || m.subtype });
+      turn.done();
+      this.turn = undefined;
+    }
+  }
+
+  private async permit(name: string, input: Record<string, unknown>): Promise<PermissionResult> {
+    const verdict = judge(name, input);
+    if (verdict.kind === "allow") return { behavior: "allow", updatedInput: input };
+    if (verdict.kind === "deny") return { behavior: "deny", message: verdict.reason };
+    const id = Math.random().toString(36).slice(2, 10);
+    const detail = String(input.command ?? input.script ?? input.file_path ?? input.keys ?? input.action ?? "").slice(0, 400);
+    this.turn?.send({ type: "confirm", id, reason: verdict.reason, detail });
+    const ok = await new Promise<boolean>((resolve) => {
+      this.confirms.set(id, resolve);
+      setTimeout(() => { if (this.confirms.delete(id)) resolve(false); }, 120_000);
+    });
+    return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The person said no. Don't retry it; say it's cancelled." };
+  }
+
+  confirm(id: string, ok: boolean) {
+    const resolve = this.confirms.get(id);
+    if (!resolve) return false;
+    this.confirms.delete(id);
+    resolve(ok);
+    return true;
+  }
+
+  get busy() { return !!this.turn; }
+  get warm() { return this.ready; }
+
+  ask(content: SDKUserMessage["message"]["content"], turn: Turn) {
+    if (!this.q) this.start();
+    this.turn = turn;
+    this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: this.session });
+    this.wake?.();
+  }
+
+  async stop() {
+    for (const [id] of this.confirms) this.confirm(id, false);
+    await this.q?.interrupt().catch(() => undefined);
+  }
+
+  async reset() {
+    await this.stop();
+    const old = this.q;
+    this.q = undefined;
+    this.turn?.done();
+    this.turn = undefined;
+    old?.close?.();
+    this.start();
+  }
+}
+
+const brain = new Conversation();
+brain.start();
+
+// ---------------------------------------------------------------------------------------------------------------
+// Loopback HTTP for the notch.
+
+function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch (e) { reject(e); } });
+    req.on("error", reject);
+  });
+}
+
+function stamp(): string {
+  return new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.socket.remoteAddress !== "127.0.0.1" && req.socket.remoteAddress !== "::ffff:127.0.0.1") { res.writeHead(403).end(); return; }
+  if (TOKEN && req.headers["x-shua-token"] !== TOKEN) { res.writeHead(401).end(); return; }
+  const json = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+  try {
+    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL });
+    if (req.method === "POST" && req.url === "/stop") { await brain.stop(); return json(200, { ok: true }); }
+    if (req.method === "POST" && req.url === "/reset") { await brain.reset(); return json(200, { ok: true }); }
+    if (req.method === "POST" && req.url === "/confirm") {
+      const b = await readJson(req);
+      return json(200, { ok: brain.confirm(String(b.id), b.ok === true) });
+    }
+    if (req.method === "POST" && req.url === "/ask") {
+      const b = await readJson(req);
+      const said = String(b.text ?? "").trim();
+      if (!said) return json(400, { ok: false, message: "empty" });
+      if (brain.busy) await brain.stop();
+      const context = [`[${stamp()}`, b.app ? ` · front app: ${b.app}` : "", b.window ? ` · window: ${b.window}` : "", b.voice ? " · spoken" : "", "]"].join("");
+      const content: Array<Record<string, unknown>> = [];
+      if (typeof b.image === "string" && b.image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.image } });
+      content.push({ type: "text", text: `${context}\n${said}` });
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      const t0 = Date.now();
+      let first = 0;
+      let open = true;
+      const send = (e: Event) => {
+        if (!open) return;
+        if (e.type === "delta" && !first) { first = Date.now() - t0; log(`first word ${first} ms`); }
+        res.write(`data: ${JSON.stringify(e)}\n\n`);
+      };
+      const done = () => { if (open) { open = false; res.end(); log(`turn ${Date.now() - t0} ms`); } };
+      req.on("close", () => { open = false; });
+      brain.ask(content as SDKUserMessage["message"]["content"], { send, done });
+      return;
+    }
+    json(404, { ok: false });
+  } catch (e) {
+    log("request failed:", e);
+    if (!res.headersSent) json(500, { ok: false, message: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : PORT;
+  log(`brain on 127.0.0.1:${port} · ${MODEL} · effort ${EFFORT}`);
+  console.log(`READY ${port}`); // the app reads this line to find us
+});
+process.on("SIGTERM", () => { server.close(); process.exit(0); });
+// The app is our parent: if it goes, so do we.
+const APP_PID = Number(process.env.SHUA_APP_PID ?? 0);
+if (APP_PID) setInterval(() => { try { process.kill(APP_PID, 0); } catch { process.exit(0); } }, 3_000).unref();

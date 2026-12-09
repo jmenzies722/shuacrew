@@ -1,0 +1,75 @@
+// What Shua may do on its own, and what waits for a yes in the notch.
+//
+// Shua can do anything on this Mac, but a few things can't be taken back or reach other people: deleting, sending,
+// pushing, paying, admin rights, wiping disks. Those pause the turn and show a confirm card in the notch.
+
+export type Verdict = { kind: "allow" } | { kind: "confirm"; reason: string } | { kind: "deny"; reason: string };
+
+/** Never, even with a yes: these brick the Mac or wipe a disk. */
+const NEVER: Array<[RegExp, string]> = [
+  [/\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)[a-z]*\s+(\/|~\/?)(\s|$)/i, "wipe the whole disk or home folder"],
+  [/\b(mkfs|newfs_\w+)\b/i, "format a disk"],
+  [/\bdiskutil\s+(erase\w*|zeroDisk|secureErase|partitionDisk)\b/i, "erase a disk"],
+  [/\bcsrutil\b|\bnvram\b/i, "change system security settings"],
+  [/:\(\)\s*\{\s*:\|:&\s*\};:/, "run a fork bomb"],
+];
+
+/** Fine, after a yes. */
+const ASK: Array<[RegExp, string]> = [
+  [/\brm\b|\brmdir\b|\bunlink\b|\btrash\b|\bsrm\b/i, "delete files"],
+  [/\bsudo\b|\bosascript\b.*administrator privileges/i, "use admin rights"],
+  [/\bgit\s+(push|reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|checkout\s+--\s|restore\b)/i, "change git history or push"],
+  [/\b(shutdown|reboot|halt)\b|restart computer|shut down/i, "restart or shut down the Mac"],
+  [/\b(killall|pkill)\b|\bkill\s+-9\b/i, "force-quit apps"],
+  [/\blaunchctl\s+(bootout|unload|remove|disable)\b/i, "stop a background service"],
+  [/\bcurl\b[^|]*\|\s*(ba|z)?sh\b/i, "run a script from the internet"],
+  [/\b(npm|pnpm|yarn|brew|pip3?)\s+(publish|uninstall|remove)\b/i, "publish or uninstall software"],
+  [/\bdefaults\s+delete\b/i, "delete app settings"],
+  [/\bvercel\b.*--prod|\bgh\s+(pr\s+merge|release\s+create|repo\s+delete)\b/i, "publish to the web"],
+];
+
+/** AppleScript that reaches other people or removes things. */
+const SCRIPT_ASK: Array<[RegExp, string]> = [
+  [/\bsend\b/i, "send a message or email"],
+  [/\bdelete\b|\bmove\b[^\n]*\btrash\b|\bempty\s+trash\b/i, "delete something"],
+  [/\b(shut down|restart|log out)\b/i, "restart or shut down the Mac"],
+  [/\bdo shell script\b[^\n]*administrator/i, "use admin rights"],
+];
+
+function match(rules: Array<[RegExp, string]>, text: string): string | undefined {
+  for (const [rule, reason] of rules) if (rule.test(text)) return reason;
+  return undefined;
+}
+
+export function judge(tool: string, input: Record<string, unknown>): Verdict {
+  const name = tool.replace(/^mcp__mac__/, "");
+  if (name === "Bash" || name === "shell") {
+    const command = String(input.command ?? "");
+    const never = match(NEVER, command);
+    if (never) return { kind: "deny", reason: `Shua won't ${never}.` };
+    const ask = match(ASK, command);
+    return ask ? { kind: "confirm", reason: ask } : { kind: "allow" };
+  }
+  if (name === "applescript") {
+    const script = String(input.script ?? "");
+    const ask = match(SCRIPT_ASK, script) ?? match(ASK, script);
+    return ask ? { kind: "confirm", reason: ask } : { kind: "allow" };
+  }
+  if (name === "Write" || name === "Edit" || name === "MultiEdit") {
+    const path = String(input.file_path ?? "");
+    if (/^\/(System|usr|bin|sbin|etc|private\/etc|Library\/(LaunchDaemons|Security))\//.test(path)) {
+      return { kind: "confirm", reason: `change a system file (${path})` };
+    }
+    if (/\/\.(ssh|aws|gnupg)\/|\.env(\.|$)|credentials|keychain/i.test(path)) {
+      return { kind: "confirm", reason: `change a secrets file (${path})` };
+    }
+    return { kind: "allow" };
+  }
+  if (name === "system" && /^(lock|sleep|empty_trash|restart|shutdown)$/.test(String(input.action ?? ""))) {
+    return { kind: "confirm", reason: String(input.action).replace("_", " ") };
+  }
+  if (name === "key" && /^(cmd\+q|cmd\+opt\+esc|cmd\+shift\+q|cmd\+backspace|cmd\+delete)$/i.test(String(input.keys ?? "").replace(/\s/g, ""))) {
+    return { kind: "confirm", reason: `press ${input.keys}` };
+  }
+  return { kind: "allow" };
+}

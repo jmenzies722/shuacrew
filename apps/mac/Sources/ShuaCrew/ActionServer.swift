@@ -1,0 +1,243 @@
+import AppKit
+import Network
+import ScreenCaptureKit
+
+/// The brain's hands. A tiny HTTP server on 127.0.0.1 (random port, secret token) that the brain calls for what only
+/// this app may do: see the screen (Screen Recording) and click, type and press keys (Accessibility).
+@MainActor
+final class ActionServer {
+    let token = UUID().uuidString
+    private(set) var port: UInt16 = 0
+    private var listener: NWListener?
+    /// Windows of ours to leave out of screenshots (the notch, the lock-screen card).
+    var ownWindows: () -> [Int] = { [] }
+    /// What the last look saw, so x/y in its screenshot can be turned back into a place on screen.
+    private var lastLook: (screen: NSScreen, width: Double, height: Double)?
+
+    func start() async throws -> UInt16 {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: params)
+        self.listener = listener
+        listener.newConnectionHandler = { [weak self] connection in
+            Task { @MainActor in self?.serve(connection) }
+        }
+        return try await withCheckedThrowingContinuation { done in
+            var resumed = false
+            listener.stateUpdateHandler = { [weak self] state in
+                Task { @MainActor in
+                    guard !resumed else { return }
+                    switch state {
+                    case .ready:
+                        resumed = true
+                        self?.port = listener.port?.rawValue ?? 0
+                        done.resume(returning: listener.port?.rawValue ?? 0)
+                    case .failed(let error):
+                        resumed = true
+                        done.resume(throwing: error)
+                    default: break
+                    }
+                }
+            }
+            listener.start(queue: .main)
+        }
+    }
+
+    // MARK: HTTP, just enough of it
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: .main)
+        receive(connection, buffer: Data())
+    }
+
+    private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, complete, error in
+            Task { @MainActor in
+                guard let self else { return }
+                var buffer = buffer
+                if let data { buffer.append(data) }
+                if let request = Self.parse(buffer) {
+                    let reply = await self.handle(request)
+                    self.respond(connection, reply.status, reply.body)
+                } else if complete || error != nil || buffer.count > 8 << 20 {
+                    connection.cancel()
+                } else {
+                    self.receive(connection, buffer: buffer)
+                }
+            }
+        }
+    }
+
+    private struct Request { let method: String; let path: String; let headers: [String: String]; let body: Data }
+
+    private static func parse(_ data: Data) -> Request? {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        guard let head = String(data: data[..<end.lowerBound], encoding: .utf8) else { return nil }
+        let lines = head.components(separatedBy: "\r\n")
+        let first = lines.first?.split(separator: " ") ?? []
+        guard first.count >= 2 else { return nil }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        let body = data[end.upperBound...]
+        guard body.count >= length else { return nil }
+        return Request(method: String(first[0]), path: String(first[1]), headers: headers, body: Data(body.prefix(length)))
+    }
+
+    private func respond(_ connection: NWConnection, _ status: Int, _ body: [String: Any]) {
+        let json = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
+        var out = Data("HTTP/1.1 \(status) OK\r\nContent-Type: application/json\r\nContent-Length: \(json.count)\r\nConnection: close\r\n\r\n".utf8)
+        out.append(json)
+        connection.send(content: out, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    private func handle(_ request: Request) async -> (status: Int, body: [String: Any]) {
+        guard request.headers["x-shua-token"] == token else { return (401, ["ok": false, "message": "unauthorized"]) }
+        guard request.method == "POST", request.path == "/act",
+              let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+              let name = json["name"] as? String else { return (404, ["ok": false, "message": "unknown"]) }
+        let args = json["args"] as? [String: Any] ?? [:]
+        let result = await act(name, args)
+        Log.line("act \(name) → \(result["ok"] as? Bool == false ? "failed: \(result["message"] ?? "")" : "ok")")
+        return (200, result)
+    }
+
+    // MARK: actions
+
+    func act(_ name: String, _ a: [String: Any]) async -> [String: Any] {
+        switch name {
+        case "look": return await look()
+        case "click": return await click(a)
+        case "type":
+            await focus()
+            let r = SparkHands.act(["type": "type", "text": a["text"] ?? ""], screen: screen)
+            return ["ok": r.ok, "message": r.message]
+        case "key":
+            await focus()
+            let r = SparkHands.act(["type": "key", "keys": a["keys"] ?? ""], screen: screen)
+            return ["ok": r.ok, "message": r.message]
+        case "scroll":
+            let lines = Double(a["amount"] as? Double ?? 5)
+            let direction = a["direction"] as? String ?? "down"
+            let wheel = Int32(max(1, min(30, lines))) * (direction == "up" || direction == "left" ? 1 : -1)
+            let horizontal = direction == "left" || direction == "right"
+            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: horizontal ? 0 : wheel, wheel2: horizontal ? wheel : 0, wheel3: 0)?.post(tap: .cghidEventTap)
+            return ["ok": true, "message": "Scrolled \(direction)"]
+        case "media":
+            var m: [String: Any] = ["command": Self.mediaCommand(a["action"] as? String ?? "toggle", hasQuery: a["query"] != nil)]
+            if let q = a["query"] { m["query"] = q }
+            if let v = a["value"] as? Double { m["level"] = v; m["position"] = v }
+            if (a["action"] as? String) == "now_playing" {
+                guard let now = SparkHands.nowPlaying() else { return ["ok": true, "message": "Nothing is playing."] }
+                return ["ok": true, "message": "\(now["playing"] as? Bool == true ? "Playing" : "Paused"): \(now["title"] ?? "") by \(now["artist"] ?? "") (\(now["app"] ?? ""))"]
+            }
+            let r = await Task.detached { SparkHands.media(m) }.value
+            return ["ok": r.ok, "message": r.message]
+        case "system":
+            var s: [String: Any] = ["what": a["action"] ?? ""]
+            if let v = a["value"] as? String { s["on"] = ["on", "true", "yes", "1"].contains(v.lowercased()) }
+            if let v = a["value"] as? Double { s["level"] = Int(v.rounded()); s["on"] = v != 0 }
+            let r = SparkHands.system(s)
+            return ["ok": r.ok, "message": r.message]
+        default:
+            return ["ok": false, "message": "Unknown action \(name)."]
+        }
+    }
+
+    private static func mediaCommand(_ action: String, hasQuery: Bool) -> String {
+        switch action.lowercased() {
+        case "play": return hasQuery ? "play_query" : "play"
+        case "play_song", "play_artist", "play_album", "search": return "play_query"
+        case "playpause", "toggle": return "toggle"
+        case "skip", "next_track": return "next"
+        case "back", "previous_track": return "previous"
+        case "volume": return "volume"
+        default: return action.lowercased()
+        }
+    }
+
+    /// The screen being worked on: the one with the window you're using.
+    private var screen: NSScreen {
+        if let app = SparkHands.target, let frame = Self.frontWindowFrame(pid: app.processIdentifier),
+           let hit = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) { return hit }
+        return NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    private static func frontWindowFrame(pid: pid_t) -> NSRect? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        guard let w = list.first(where: { ($0[kCGWindowOwnerPID as String] as? Int).map(Int32.init) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }),
+              let b = w[kCGWindowBounds as String] as? [String: Double] else { return nil }
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        return NSRect(x: b["X"] ?? 0, y: mainHeight - (b["Y"] ?? 0) - (b["Height"] ?? 0), width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+    }
+
+    private func focus() async {
+        await withCheckedContinuation { done in SparkHands.focusTarget { done.resume() } }
+    }
+
+    private func look() async -> [String: Any] {
+        guard ScreenAccess.granted() else {
+            ScreenAccess.request()
+            return ["ok": false, "message": "Shua needs Screen Recording: System Settings → Privacy & Security → Screen & System Audio Recording → turn on ShuaCrew."]
+        }
+        let screen = self.screen
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            guard let display = content.displays.first(where: { $0.displayID == number }) ?? content.displays.first else { return ["ok": false, "message": "No display."] }
+            let mine = Set(ownWindows())
+            let skip = content.windows.filter { mine.contains(Int($0.windowID)) }
+            let longest = 1568.0
+            let scale = min(1, longest / Double(max(display.width, display.height)))
+            let config = SCStreamConfiguration()
+            config.width = Int(Double(display.width) * scale)
+            config.height = Int(Double(display.height) * scale)
+            config.showsCursor = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: skip), configuration: config)
+            guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
+            let w = Double(image.width), h = Double(image.height)
+            lastLook = (screen, w, h)
+            return ["ok": true, "image": jpeg.base64EncodedString(), "summary": summary(on: screen, width: w, height: h)]
+        } catch {
+            return ["ok": false, "message": "Couldn't capture the screen: \(error.localizedDescription)"]
+        }
+    }
+
+    private func summary(on screen: NSScreen, width: Double, height: Double) -> String {
+        let read = ScreenElements.read(on: screen)
+        var lines = ["Screenshot \(Int(width))×\(Int(height)) px. Front app: \(read["app"] as? String ?? SparkHands.target?.localizedName ?? "?"). Window: \(read["window"] as? String ?? "")."]
+        let elements = (read["elements"] as? [[String: Any]] ?? []).prefix(140)
+        if !elements.isEmpty {
+            lines.append("Clickable (label · role · center x,y in screenshot px):")
+            for e in elements {
+                let num = { (k: String) in (e[k] as? NSNumber)?.doubleValue ?? 0 }
+                let cx = Int((num("x") + num("w") / 2) * width), cy = Int((num("y") + num("h") / 2) * height)
+                lines.append("- \(e["name"] as? String ?? "") · \(e["role"] as? String ?? "") · \(cx),\(cy)")
+            }
+        } else if !AXIsProcessTrusted() {
+            lines.append("(Accessibility is off, so labels can't be read; turn on ShuaCrew in Privacy & Security → Accessibility.)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func click(_ a: [String: Any]) async -> [String: Any] {
+        let right = a["right"] as? Bool ?? false, count = (a["double"] as? Bool ?? false) ? 2 : 1
+        if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, a["x"] == nil {
+            guard AXIsProcessTrusted() else { SparkHands.askForAccess(); return ["ok": false, "message": "Shua needs Accessibility access to click: Privacy & Security → Accessibility → ShuaCrew."] }
+            guard let found = SparkPress.find(label) else { return ["ok": false, "message": "Couldn't find “\(label)” on screen. Look first, then click by x/y."] }
+            if !right, count == 1, SparkPress.press(found) { return ["ok": true, "message": "Pressed “\(found.name)”"] }
+            SparkHands.click(at: found.center, right: right, count: count)
+            return ["ok": true, "message": "Clicked “\(found.name)”"]
+        }
+        guard let x = a["x"] as? Double, let y = a["y"] as? Double else { return ["ok": false, "message": "Give a label, or x and y from the last look."] }
+        guard let look = lastLook else { return ["ok": false, "message": "Look at the screen first, so x/y mean something."] }
+        var args: [String: Any] = ["type": "click", "x": x / look.width, "y": y / look.height, "double": count == 2]
+        if right { args["button"] = "right" }
+        if let label = a["label"] { args["label"] = label }
+        let r = SparkHands.act(args, screen: look.screen)
+        return ["ok": r.ok, "message": r.message]
+    }
+}

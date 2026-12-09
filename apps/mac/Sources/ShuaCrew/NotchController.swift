@@ -1,0 +1,392 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+import SwiftUI
+
+/// A panel that can take the keyboard (to type to Shua) without making ShuaCrew the active app, so the app you
+/// were using stays in front and Shua's keys and clicks still land there.
+final class NotchPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Owns the notch: where it sits, when it opens, and how a question travels to the brain and back.
+@MainActor
+final class NotchController {
+    let model = NotchModel()
+    private let panel: NotchPanel
+    private let brain: Brain
+    private let voice = Voice()
+    private let actions: ActionServer
+    private var monitors: [Any] = []
+    private var hotKeys: [HotKey] = []
+    private var hoverTimer: DispatchWorkItem?
+    private var collapseTimer: DispatchWorkItem?
+    private var spokenTurn = false
+    private var screen: NSScreen = NSScreen.main ?? NSScreen.screens[0]
+    private static let canvas = CGSize(width: 760, height: 560)
+
+    init(brain: Brain, actions: ActionServer) {
+        self.brain = brain
+        self.actions = actions
+        panel = NotchPanel(contentRect: NSRect(origin: .zero, size: Self.canvas), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.ignoresMouseEvents = true
+        let host = NSHostingView(rootView: NotchView(m: model))
+        host.sizingOptions = [] // the panel keeps its size; SwiftUI must not shrink it to the shape
+        host.frame = NSRect(origin: .zero, size: Self.canvas)
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
+        actions.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
+        wire()
+    }
+
+    var windowNumber: Int { panel.windowNumber }
+    var geometry: String { "panel \(panel.frame) content \(panel.contentView?.frame ?? .zero) screen \(screen.frame) notch \(model.notch)" }
+
+    func start() {
+        place()
+        panel.orderFrontRegardless()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.place() }
+        }
+        watchPointer()
+        bindKeys()
+        watchMusic()
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil {
+            voice.authorize { ok in if !ok { Log.line("speech or microphone not allowed yet") } }
+        }
+        Task { [weak self] in
+            while let self, !self.brain.ready { try? await Task.sleep(for: .milliseconds(250)) }
+            self?.model.brainReady = true
+        }
+    }
+
+    // MARK: placement
+
+    /// The screen with a notch (the built-in display), else the main one; the panel hangs from its top edge.
+    private func place() {
+        screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
+        if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            model.notch = CGSize(width: screen.frame.width - left.width - right.width, height: screen.safeAreaInsets.top)
+            model.hasNotch = true
+        } else {
+            model.notch = CGSize(width: 180, height: max(24, NSStatusBar.system.thickness))
+            model.hasNotch = false
+        }
+        let f = screen.frame
+        panel.setFrame(NSRect(x: f.midX - Self.canvas.width / 2, y: f.maxY - Self.canvas.height, width: Self.canvas.width, height: Self.canvas.height), display: true)
+    }
+
+    /// Where the shape is on screen right now (AppKit coordinates), a little bigger so it's easy to hit.
+    private func shapeRect(margin: CGFloat = 0) -> NSRect {
+        let size = model.size, f = screen.frame
+        return NSRect(x: f.midX - size.width / 2 - margin, y: f.maxY - size.height - margin, width: size.width + margin * 2, height: size.height + margin + 1)
+    }
+
+    // MARK: pointer: hover to peek, leave to rest, click outside to close
+
+    private func watchPointer() {
+        let moved: (NSEvent) -> Void = { [weak self] _ in Task { @MainActor in self?.pointerMoved() } }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: moved) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { e in moved(e); return e }) { monitors.append(l) }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            Task { @MainActor in self?.clickedOutside() }
+        }) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: { [weak self] e in
+            if e.keyCode == UInt16(kVK_Escape), self?.model.mode == .open { Task { @MainActor in self?.close() }; return nil }
+            return e
+        }) { monitors.append(l) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
+            guard let self else { return e }
+            if e.type == .rightMouseDown { Task { @MainActor in self.showMenu(e) }; return nil }
+            if self.model.mode != .open { Task { @MainActor in self.openPanel() }; return nil }
+            return e
+        }) { monitors.append(l) }
+    }
+
+    private func pointerMoved() {
+        let p = NSEvent.mouseLocation
+        let inside = shapeRect(margin: model.mode == .rest ? 6 : 2).contains(p)
+        panel.ignoresMouseEvents = !inside
+        switch model.mode {
+        case .rest where inside:
+            hoverTimer?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.model.mode == .rest, self.shapeRect(margin: 6).contains(NSEvent.mouseLocation) else { return }
+                self.set(.peek)
+            }
+            hoverTimer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        case .peek where !inside:
+            hoverTimer?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.model.mode == .peek, !self.shapeRect(margin: 2).contains(NSEvent.mouseLocation) else { return }
+                self.set(.rest)
+            }
+            hoverTimer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        case .open where inside:
+            collapseTimer?.cancel()
+        default: break
+        }
+    }
+
+    private func clickedOutside() {
+        guard model.mode == .open, !shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
+        if model.turns.last?.confirm != nil { return } // a question is waiting for you: keep it on screen
+        close()
+    }
+
+    private func set(_ mode: NotchModel.Mode) {
+        withAnimation(Theme.spring) { model.mode = mode }
+        // Let the spring finish before deciding whether the pointer is still over the (resized) shape.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.pointerMoved() }
+    }
+
+    func openPanel() {
+        collapseTimer?.cancel()
+        set(.open)
+        panel.ignoresMouseEvents = false
+        panel.makeKey()
+    }
+
+    func close() {
+        collapseTimer?.cancel()
+        if model.activity == .listening { voice.cancelListening(); model.activity = .idle }
+        set(.rest)
+        panel.resignKey()
+        // Give the keyboard back to the app you were in.
+        if let app = SparkHands.target { MacActions.bringToFront(app.bundleIdentifier, tries: 1) }
+    }
+
+    func toggle() { model.mode == .open ? close() : openPanel() }
+
+    // MARK: keys
+
+    private func bindKeys() {
+        // ⌥Space: open the notch to type; again, close it.
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { [weak self] in Task { @MainActor in self?.toggle() } })
+        // ⌃⌥Space: talk. Press again to stop listening early, or to cut Shua off mid-sentence.
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in Task { @MainActor in self?.talk() } })
+        // ⌃⌥H: a letter on every button on screen; type it and Shua clicks.
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(controlKey | optionKey)) { Task { @MainActor in ClickHints.shared.toggle() } })
+    }
+
+    // MARK: wiring
+
+    private func wire() {
+        model.submit = { [weak self] text in self?.ask(text, spoken: false) }
+        model.talk = { [weak self] in self?.talk() }
+        model.stop = { [weak self] in
+            guard let self else { return }
+            self.brain.interrupt()
+            self.voice.stopSpeaking()
+            if let i = self.model.turns.indices.last, !self.model.turns[i].done { self.model.turns[i].done = true; self.model.turns[i].step = nil }
+            self.model.activity = .idle
+        }
+        model.answer = { [weak self] id, ok in
+            guard let self else { return }
+            self.brain.confirm(id, ok)
+            if let i = self.model.turns.indices.last { self.model.turns[i].confirm = nil }
+            self.model.activity = .thinking(ok ? "Going ahead" : "Cancelling")
+        }
+        model.media = { [weak self] command in
+            Task.detached { _ = SparkHands.media(["command": command]) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.refreshMusic() }
+        }
+        model.newChat = { [weak self] in
+            guard let self else { return }
+            self.brain.reset()
+            self.voice.stopSpeaking()
+            withAnimation(Theme.spring) { self.model.turns = []; self.model.activity = .idle }
+        }
+        model.close = { [weak self] in self?.close() }
+        model.open = { [weak self] in self?.openPanel() }
+
+        voice.onWords = { [weak self] words in self?.model.heard = words }
+        voice.onLevel = { [weak self] level in self?.model.level = level }
+        voice.onFinished = { [weak self] words in
+            guard let self else { return }
+            self.model.heard = ""
+            if words.isEmpty { if self.model.activity == .listening { self.model.activity = .idle }; return }
+            self.ask(words, spoken: true)
+        }
+        voice.onSpeaking = { [weak self] on in
+            guard let self else { return }
+            if on { self.model.activity = .speaking }
+            else if self.model.activity == .speaking { self.model.activity = .idle; self.scheduleCollapse() }
+        }
+    }
+
+    func talk() {
+        if voice.listening { voice.finish(); return }
+        if model.activity == .speaking { voice.stopSpeaking(); return }
+        collapseTimer?.cancel()
+        if model.mode == .rest { set(.peek) }
+        model.heard = ""
+        model.activity = .listening
+        voice.listen()
+        if !voice.listening { model.activity = .idle }
+    }
+
+    func ask(_ text: String, spoken: Bool) {
+        collapseTimer?.cancel()
+        voice.stopSpeaking()
+        spokenTurn = spoken
+        if model.mode != .open { openPanel() }
+        let looking = model.eye
+        withAnimation(Theme.spring) {
+            model.turns.append(NotchModel.Turn(asked: text, spoken: spoken, looked: looking))
+            if model.turns.count > 30 { model.turns.removeFirst(model.turns.count - 30) }
+        }
+        model.activity = .thinking(looking ? "Looking at your screen" : "Thinking")
+        Task {
+            var image: String?
+            if looking {
+                let look = await actions.act("look", [:])
+                image = look["image"] as? String
+            }
+            brain.ask(text, image: image, voice: spoken) { [weak self] event in self?.handle(event) }
+        }
+    }
+
+    private func handle(_ event: Brain.Event) {
+        guard let i = model.turns.indices.last else { return }
+        let speak = spokenTurn && !model.muted
+        switch event {
+        case .step:
+            break
+        case .delta(let text):
+            model.turns[i].reply += text
+            model.turns[i].step = nil
+            if speak { voice.speak(streaming: text) } else if model.activity != .speaking { model.activity = .thinking("Answering") }
+        case .tool(_, let label):
+            if model.turns[i].steps.last != label { model.turns[i].steps.append(label) }
+            model.turns[i].step = label
+            // A new step after words: start the next part of the reply on its own line.
+            if !model.turns[i].reply.isEmpty && !model.turns[i].reply.hasSuffix("\n") { model.turns[i].reply += "\n\n" }
+            if !voice.speaking { model.activity = .thinking(label) }
+        case .confirm(let id, let reason, let detail):
+            model.turns[i].confirm = .init(id: id, reason: reason, detail: detail)
+            model.activity = .thinking("Waiting for your OK")
+            if model.mode != .open { openPanel() }
+            if speak { voice.speak(streaming: "Before I \(reason), can I go ahead?\n") }
+        case .done(let ms, _):
+            model.turns[i].done = true
+            model.turns[i].step = nil
+            model.turns[i].ms = ms
+            if speak { voice.flush() }
+            if !voice.speaking { model.activity = .idle; scheduleCollapse() }
+        case .error(let message):
+            model.turns[i].failed = message
+            model.turns[i].done = true
+            model.turns[i].step = nil
+            if !voice.speaking { model.activity = .idle }
+        }
+    }
+
+    /// After a spoken exchange, tuck the notch away again unless you're using it.
+    private func scheduleCollapse() {
+        guard spokenTurn, model.mode == .open else { return }
+        collapseTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.mode == .open, self.model.activity == .idle, self.model.turns.last?.confirm == nil,
+                  !self.shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
+            self.close()
+        }
+        collapseTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7, execute: work)
+    }
+
+    // MARK: music: told by the players when something changes, never polled
+
+    private func watchMusic() {
+        let center = DistributedNotificationCenter.default()
+        for name in ["com.apple.Music.playerInfo", "com.spotify.client.PlaybackStateChanged"] {
+            center.addObserver(forName: NSNotification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshMusic() }
+            }
+        }
+        refreshMusic()
+    }
+
+    func refreshMusic() {
+        Task {
+            let now = await Task.detached { SparkHands.nowPlaying() }.value
+            guard let now else { withAnimation(Theme.spring) { model.playing = nil }; return }
+            var art: NSImage?
+            if let raw = now["art"] as? String, !raw.isEmpty {
+                if raw.hasPrefix("data:"), let comma = raw.firstIndex(of: ","), let data = Data(base64Encoded: String(raw[raw.index(after: comma)...])) {
+                    art = NSImage(data: data)
+                } else if let url = URL(string: raw), let (data, _) = try? await URLSession.shared.data(from: url) {
+                    art = NSImage(data: data)
+                }
+            }
+            let playing = NotchModel.Playing(title: now["title"] as? String ?? "", artist: now["artist"] as? String ?? "", app: now["app"] as? String ?? "",
+                                             playing: now["playing"] as? Bool ?? false, art: art)
+            withAnimation(Theme.spring) { model.playing = playing }
+        }
+    }
+
+    // MARK: right-click menu
+
+    private func showMenu(_ event: NSEvent) {
+        let menu = NSMenu()
+        func add(_ title: String, _ key: String = "", _ action: @escaping () -> Void) {
+            let item = ClosureItem(title: title, key: key, action)
+            menu.addItem(item)
+        }
+        add("Talk to Shua   ⌃⌥Space") { [weak self] in self?.talk() }
+        add("Type to Shua   ⌥Space") { [weak self] in self?.openPanel() }
+        add("New conversation") { [weak self] in self?.model.newChat() }
+        menu.addItem(.separator())
+        let muted = ClosureItem(title: "Speak replies", key: "") { [weak self] in self?.model.muted.toggle() }
+        muted.state = model.muted ? .off : .on
+        menu.addItem(muted)
+        let eye = ClosureItem(title: "Always include my screen", key: "") { [weak self] in self?.model.eye.toggle() }
+        eye.state = model.eye ? .on : .off
+        menu.addItem(eye)
+        let login = ClosureItem(title: "Open at login", key: "") {
+            let service = SMAppService.mainApp
+            if service.status == .enabled { try? service.unregister() } else { try? service.register() }
+        }
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(login)
+        menu.addItem(.separator())
+        add("Set up permissions…") { Self.setUpPermissions() }
+        add("Open logs") { NSWorkspace.shared.open(Log.dir) }
+        menu.addItem(.separator())
+        add("Quit ShuaCrew", "q") { NSApp.terminate(nil) }
+        NSMenu.popUpContextMenu(menu, with: event, for: panel.contentView!)
+    }
+
+    /// Ask for everything Shua uses, one real macOS prompt at a time (or the right Settings pane when there's no prompt).
+    static func setUpPermissions() {
+        let kinds: [PermissionCenter.Kind] = [.accessibility, .screen, .microphone, .speech, .calendars, .reminders, .contacts, .notifications]
+        func next(_ i: Int) {
+            guard i < kinds.count else { return }
+            if PermissionCenter.status(kinds[i]) == "granted" { next(i + 1); return }
+            PermissionCenter.request(kinds[i]) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { next(i + 1) } }
+        }
+        next(0)
+    }
+}
+
+final class ClosureItem: NSMenuItem {
+    private let run: () -> Void
+    init(title: String, key: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: key)
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func fire() { run() }
+}

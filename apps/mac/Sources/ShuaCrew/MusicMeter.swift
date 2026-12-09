@@ -87,7 +87,7 @@ import ShuaCrewCore
             timer.tolerance = 0.002
             RunLoop.main.add(timer, forMode: .common)
             clock = timer
-            Buddy.appendSelfTest("MUSIC METER tap app=\(app ?? "?") rate=\(Int(t.rate)) latencyMs=\(Int(t.latency * 1000))\n")
+            Log.line("MUSIC METER tap app=\(app ?? "?") rate=\(Int(t.rate)) latencyMs=\(Int(t.latency * 1000))\n")
         case .notPlaying where attempt < 6:
             // The app hasn't opened its audio output yet (it just started playing): look again shortly.
             let item = DispatchWorkItem { [weak self] in
@@ -102,7 +102,7 @@ import ShuaCrewCore
         case .notPlaying:
             state = .unavailable
         case .failed(let why):
-            Buddy.appendSelfTest("MUSIC METER failed \(why)\n")
+            Log.line("MUSIC METER failed \(why)\n")
             state = .unavailable
         }
     }
@@ -122,7 +122,7 @@ import ShuaCrewCore
         else if now - startedAt > 4 {
             // Playing for 4 s and every sample is digital silence: the Audio Recording permission was declined (macOS
             // hands a denied tap zeros). Say so and stop tapping; the notch shows a labelled "playing" motion.
-            Buddy.appendSelfTest("MUSIC METER silent for 4 s → denied\n")
+            Log.line("MUSIC METER silent for 4 s → denied\n")
             let keep = app
             stop(); state = .denied; deniedAt = now; app = keep
             return

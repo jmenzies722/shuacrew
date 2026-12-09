@@ -1,19 +1,27 @@
 # ShuaCrew
 
-ShuaCrew is the owner's private workspace: a crew of AI agents (Claude, Codex) with Shua on the Mac (notch, cursor,
-voice) that builds, tests, ships and runs the owner's products and ventures. It is not a product for other people.
+ShuaCrew is Shua in the notch: the owner's own macOS assistant. It sees the screen, talks, and does anything on the Mac
+(drives apps, clicks, types, runs shell commands, AppleScript and Shortcuts). The notch and a lock-screen card are the
+whole app: no windows, no Dock icon. The old crew harness (gateway, web UI, sessions, playbooks, ventures, iOS/Watch,
+Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git history before that date.
 
-**NetShua is the product** (decided 2026-10-29; ~/Developer/projects/netshua-chromium, docs/adr/0012). Anything a
-customer would use — the assistant, voice, money back and savings, study and the job hunt, missions, interactive pages —
-is built in NetShua, not here. ShuaCrew's job for NetShua:
-- the nightly build and check: schedules `netshua-nightly-build` (2:00, NetShua's scripts/nightly.sh) and
-  `netshua-nightly-report` (7:30, scripts/nightly-report.sh; on a failure a crew agent diagnoses — no code changes);
-- triaging testers' feedback into fixes, launch and marketing work, and income per venture;
-- using the real browser through NetShua's MCP connector (off until NetShua → Settings → "Let other AIs use NetShua").
+## Shape
+- `apps/mac` (Swift): the notch (`NotchController`, `NotchModel`, `NotchViews`), voice (`Voice`: on-device speech in,
+  sentence-streamed speech out), the action server (`ActionServer`: look/click/type/key/scroll/media/system on
+  127.0.0.1 with a per-launch token), the lock-screen card (`LockScreen`, private SkyLight via dlsym), and the hands it
+  reuses (`SparkHands`, `SparkPress`, `ScreenElements`, `ClickHints`).
+- `apps/brain` (TypeScript, run by Node 25 directly): one warm Claude conversation (Agent SDK, streaming input) with
+  in-process `mac` tools that call the action server, plus Bash/Read/Write/Edit/Web tools. `policy.ts` decides what runs
+  on its own, what waits for a yes in the notch, and what is refused. The app spawns it as a child, so it shares the
+  app's macOS permissions.
+- Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model
+  `claude-opus-5-5` at effort `low` (override with the `shua.model` default or `SHUA_MODEL`).
 
-Don't remove existing ShuaCrew features for this; just don't grow customer-facing ones here.
-
-Working here: `pnpm typecheck` per package (vite build and vitest don't typecheck), `npx vitest run` for tests. The live
-gateway is launchd `com.shuacrew.gateway`, running this checkout's main and serving apps/web/dist (rebuild the web app
-after UI changes; restart the gateway for gateway code). Test against a scratch gateway (copied data, SHUACREW_DEMO=1,
-another port), never the live one.
+## Working here
+- `pnpm test` (brain policy tests), `cd apps/mac && swift build` / `swift test`.
+- `bash apps/mac/scripts/install.sh` builds, signs (Apple Development identity: keeps privacy grants) and installs
+  /Applications/ShuaCrew.app, quitting the running copy first. `SHUACREW_STAGE=<dir>` builds into a folder instead.
+- Verify in the real app without touching the keyboard or mouse: run the staged binary with
+  `SHUACREW_NOTCH_SNAPSHOT=<dir>/notch.png` (optional `SHUACREW_SNAPSHOT_ASK`): it captures every notch state, asks the
+  real brain one question, and writes `notch-*.png` plus `notch-chat.txt`. Logs: ~/.shuacrew/notch.log, brain.log.
+- The snapshot ask runs for real on the owner's Mac (it really changes volume, opens apps…): ask harmless things.
