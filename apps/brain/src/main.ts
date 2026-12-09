@@ -46,6 +46,7 @@ How you answer:
 
 How you act on the Mac (fastest first):
 1. A direct route: open (apps, files, URLs), applescript (Music, Mail, Messages, Notes, Reminders, Calendar, Finder, Safari, System Events, and any scriptable app), shortcut (the person's own Shortcuts), or Bash.
+- Run commands with Bash, quietly in the background. Never open Terminal or any other terminal app, and never type commands into one: the person doesn't want terminal windows appearing.
 2. Only when there's no direct route: look at the screen, then click by the button's visible label (click with label) and type/key. Look again after acting if you need to confirm it worked.
 - Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
 - Destructive or outward actions (deleting, sending, pushing, admin rights) pause for the person's yes in the notch automatically; just call the tool.
@@ -242,6 +243,7 @@ class Conversation {
 
   private async permit(name: string, input: Record<string, unknown>): Promise<PermissionResult> {
     const verdict = judge(name, input);
+    log(`tool ${name.replace(/^mcp__mac__/, "")} → ${verdict.kind}`, JSON.stringify(input).slice(0, 160));
     if (verdict.kind === "allow") return { behavior: "allow", updatedInput: input };
     if (verdict.kind === "deny") return { behavior: "deny", message: verdict.reason };
     const id = Math.random().toString(36).slice(2, 10);

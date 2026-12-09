@@ -20,6 +20,8 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     private var lastChange = Date()
     private var silenceTimer: Timer?
     private(set) var listening = false
+    /// Push-to-talk: while the keys are held, silence never ends the turn; letting go does.
+    var held = false
 
     private let synth = AVSpeechSynthesizer()
     private var pending = ""
@@ -84,6 +86,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             Task { @MainActor in
                 guard let self, self.listening else { return }
                 let quiet = Date().timeIntervalSince(self.lastChange)
+                if self.held { if quiet > 60 { self.finish() }; return }
                 if (!self.words.isEmpty && quiet > 1.1) || (self.words.isEmpty && quiet > 8) { self.finish() }
             }
         }
@@ -93,6 +96,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     func finish() {
         guard listening else { return }
         listening = false
+        held = false
         silenceTimer?.invalidate(); silenceTimer = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -106,6 +110,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     func cancelListening() {
         guard listening else { return }
         listening = false
+        held = false
         silenceTimer?.invalidate(); silenceTimer = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

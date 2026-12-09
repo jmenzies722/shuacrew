@@ -36,6 +36,10 @@ const SCRIPT_ASK: Array<[RegExp, string]> = [
   [/\bdo shell script\b[^\n]*administrator/i, "use admin rights"],
 ];
 
+/** Terminal apps. Shua runs commands itself, quietly, with Bash: it never opens one of these or types into one. */
+const TERMINAL = /\b(Terminal|iTerm2?|Ghostty|Warp|Sable|kitty|Alacritty|WezTerm|Hyper)\b/i;
+const NO_TERMINAL = "Shua runs commands quietly with Bash and never opens a terminal window. Run it with Bash instead.";
+
 function match(rules: Array<[RegExp, string]>, text: string): string | undefined {
   for (const [rule, reason] of rules) if (rule.test(text)) return reason;
   return undefined;
@@ -45,6 +49,9 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
   const name = tool.replace(/^mcp__mac__/, "");
   if (name === "Bash" || name === "shell") {
     const command = String(input.command ?? "");
+    if (/\bopen\b[^|;&]*-a\s+["']?[^|;&]*/i.test(command) && TERMINAL.test(command.match(/-a\s+(["']?)([^"'|;&]+)\1/)?.[2] ?? "")) return { kind: "deny", reason: NO_TERMINAL };
+    if (/\bopen\b[^|;&]*\.(command|tool|sh)\b/i.test(command)) return { kind: "deny", reason: NO_TERMINAL };
+    if (/\bosascript\b/.test(command) && /tell\s+application\s+(id\s+)?\S*\s*["']?[^"']*(Terminal|iTerm|Ghostty|Warp|Sable)/i.test(command)) return { kind: "deny", reason: NO_TERMINAL };
     const never = match(NEVER, command);
     if (never) return { kind: "deny", reason: `Shua won't ${never}.` };
     const ask = match(ASK, command);
@@ -52,8 +59,15 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
   }
   if (name === "applescript") {
     const script = String(input.script ?? "");
+    const app = [...script.matchAll(/tell\s+application\s+(?:id\s+)?"([^"]+)"/gi)].map((m) => m[1]).join(" ");
+    if (TERMINAL.test(app) || /com\.apple\.Terminal|com\.googlecode\.iterm2/i.test(app)) return { kind: "deny", reason: NO_TERMINAL };
     const ask = match(SCRIPT_ASK, script) ?? match(ASK, script);
     return ask ? { kind: "confirm", reason: ask } : { kind: "allow" };
+  }
+  if (name === "open") {
+    const target = `${input.target ?? ""} ${input.with_app ?? ""}`;
+    if (TERMINAL.test(target) || /\.(command|tool|sh)\b/i.test(String(input.target ?? ""))) return { kind: "deny", reason: NO_TERMINAL };
+    return { kind: "allow" };
   }
   if (name === "Write" || name === "Edit" || name === "MultiEdit") {
     const path = String(input.file_path ?? "");

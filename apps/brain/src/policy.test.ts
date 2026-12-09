@@ -39,3 +39,16 @@ test("quit shortcuts and locking wait for a yes", () => {
   assert.equal(judge("mcp__mac__system", { action: "lock" }).kind, "confirm");
   assert.equal(judge("mcp__mac__system", { action: "dark_mode" }).kind, "allow");
 });
+
+test("Shua never opens a terminal window; it runs commands itself", () => {
+  assert.equal(judge("mcp__mac__open", { target: "Terminal" }).kind, "deny");
+  assert.equal(judge("mcp__mac__open", { target: "~/build.command" }).kind, "deny");
+  assert.equal(judge("mcp__mac__applescript", { script: 'tell application "Terminal" to do script "ls"' }).kind, "deny");
+  assert.equal(judge("mcp__mac__applescript", { script: 'tell application "iTerm2" to create window with default profile' }).kind, "deny");
+  assert.equal(judge("Bash", { command: "open -a Terminal ." }).kind, "deny");
+  assert.equal(judge("Bash", { command: `osascript -e 'tell application "Terminal" to activate'` }).kind, "deny");
+  // Ordinary routes still work.
+  assert.equal(judge("mcp__mac__open", { target: "Safari" }).kind, "allow");
+  assert.equal(judge("mcp__mac__applescript", { script: 'tell application "Music" to play' }).kind, "allow");
+  assert.equal(judge("Bash", { command: "open -a Safari https://apple.com" }).kind, "allow");
+});

@@ -15,8 +15,16 @@ enum Snapshots {
         m.activity = .thinking("Thinking"); try? await Task.sleep(for: .milliseconds(700))
         await shot(notch, "\(base)-live.png")
         m.activity = .idle
+        // Music states are shown in the model only: nothing is played or paused for real.
+        let real = m.playing
+        if var p = m.playing { p.playing = true; p.position = max(p.position, 42); p.stamp = Date(); m.playing = p }
+        try? await Task.sleep(for: .milliseconds(700))
+        await shot(notch, "\(base)-music.png")
         withAnimation(Theme.spring) { m.mode = .peek }; try? await Task.sleep(for: .milliseconds(800))
         await shot(notch, "\(base)-peek.png")
+        m.playing = nil; try? await Task.sleep(for: .milliseconds(700))
+        await shot(notch, "\(base)-peek-idle.png")
+        m.playing = real
         withAnimation(Theme.spring) { m.mode = .open }; try? await Task.sleep(for: .milliseconds(800))
         await shot(notch, "\(base)-open.png")
         let question = ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_ASK"] ?? "Which app am I using right now, and what's playing in Music, if anything?"
@@ -34,10 +42,18 @@ enum Snapshots {
     }
 
     private static func shot(_ notch: NotchController, _ file: String) async {
+        for attempt in 1...3 {
+            if await capture(notch, file) { return }
+            Log.line("snapshot retry \(attempt) for \((file as NSString).lastPathComponent)")
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    private static func capture(_ notch: NotchController, _ file: String) async -> Bool {
         Log.line("shot \((file as NSString).lastPathComponent) mode=\(notch.model.mode) size=\(notch.model.size) \(notch.geometry)")
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let window = content.windows.first(where: { Int($0.windowID) == notch.windowNumber }) else { Log.line("snapshot: notch window not found"); return }
+            guard let window = content.windows.first(where: { Int($0.windowID) == notch.windowNumber }) else { Log.line("snapshot: notch window not found"); return false }
             // Only the notch's own window (ScreenCaptureKit crops it to what's drawn, so the shape sits at the image's
             // edge; where it sits on screen is the panel frame logged above).
             let config = SCStreamConfiguration()
@@ -45,8 +61,10 @@ enum Snapshots {
             config.ignoreShadowsSingleWindow = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
             try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+            return true
         } catch {
             Log.line("snapshot failed: \(error.localizedDescription)")
+            return false
         }
     }
 

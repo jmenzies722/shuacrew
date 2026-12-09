@@ -60,13 +60,14 @@ struct Bars: View {
     var activity: NotchModel.Activity
     var level: Float
     var music: Bool
+    var tint: Color? = nil
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: activity == .idle && !music)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { i in
                     Capsule()
-                        .fill(activity == .idle ? AnyShapeStyle(Color.white.opacity(0.75)) : AnyShapeStyle(Theme.glow))
+                        .fill(activity == .idle ? AnyShapeStyle(tint ?? Color.white.opacity(0.75)) : AnyShapeStyle(Theme.glow))
                         .frame(width: 3, height: height(i, t))
                 }
             }
@@ -89,9 +90,20 @@ struct NotchView: View {
 
     var body: some View {
         let size = m.size
+        let shape = NotchShape(top: m.mode == .rest ? 6 : 12, bottom: m.bottomRadius)
         ZStack(alignment: .top) {
-            NotchShape(top: m.mode == .rest ? 6 : 12, bottom: m.bottomRadius)
+            shape
                 .fill(Color.black)
+                .overlay {
+                    // The cover's colour, glowing up softly from below while music shows.
+                    if m.mode != .rest, let p = m.playing {
+                        RadialGradient(colors: [p.tint.opacity(m.mode == .peek ? 0.26 : 0.14), .clear], center: .bottomLeading, startRadius: 0, endRadius: size.width * 0.75)
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
+                .overlay(shape.stroke(Color.white.opacity(m.mode == .rest ? 0 : 0.06), lineWidth: 1))
                 .shadow(color: .black.opacity(m.mode == .rest ? 0 : 0.55), radius: 22, y: 10)
             VStack(spacing: 0) {
                 header
@@ -99,44 +111,84 @@ struct NotchView: View {
                 if m.mode == .peek { PeekCard(m: m).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
                 if m.mode == .open { OpenPanel(m: m).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top))) }
             }
-            .padding(.horizontal, m.mode == .rest ? 6 : 12 + 14)
+            .padding(.horizontal, m.mode == .rest ? 7 : 12 + 12)
             .frame(width: size.width, height: size.height, alignment: .top)
-            .clipShape(NotchShape(top: m.mode == .rest ? 6 : 12, bottom: m.bottomRadius))
+            .clipShape(shape)
         }
         .frame(width: size.width, height: size.height)
         .animation(Theme.spring, value: m.mode)
         .animation(Theme.spring, value: m.live)
         .animation(Theme.spring, value: m.turns.isEmpty)
+        .animation(Theme.spring, value: m.playing == nil)
+        .animation(Theme.spring, value: m.talkHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
     }
 
-    /// The row level with the camera housing: Shua on the left, what it's doing on the right, nothing in the middle.
+    private var showsEars: Bool { m.mode != .rest || m.live }
+    /// Resting with music on and Shua quiet: the ears are the song (cover left, its beat right), like a living island.
+    private var musicEars: Bool { m.mode == .rest && m.activity == .idle && m.playing?.playing == true }
+
+    /// The row level with the camera housing: Shua (or the cover) on the left, what's happening on the right.
     private var header: some View {
         HStack(spacing: 8) {
-            if m.mode != .rest || m.live {
-                ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19)
-                    .transition(.opacity.combined(with: .scale))
+            if showsEars {
+                Group {
+                    if musicEars, let p = m.playing {
+                        CoverArt(image: p.art, size: 20, radius: 5).transition(.scale.combined(with: .opacity))
+                    } else if m.mode == .peek {
+                        Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19) }
+                            .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
+                    } else {
+                        ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19)
+                    }
+                }
+                .transition(.opacity.combined(with: .scale))
                 if m.mode == .open {
                     Text(m.statusLine).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                        .contentTransition(.opacity)
                         .transition(.opacity)
                 }
             }
             Spacer(minLength: m.notch.width + 8)
             if m.mode == .open {
-                HStack(spacing: 4) {
+                HStack(spacing: 2) {
                     IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Unmute Shua" : "Mute Shua") { m.muted.toggle() }
                     IconButton(symbol: "square.and.pencil", help: "New conversation") { m.newChat() }
                     IconButton(symbol: "xmark", help: "Close (Esc)") { m.close() }
                 }
                 .transition(.opacity)
-            } else if m.mode != .rest || m.live {
-                Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true)
+            } else if showsEars {
+                Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true, tint: m.playing?.tint)
                     .padding(.trailing, 2)
                     .transition(.opacity.combined(with: .scale))
             }
         }
         .padding(.top, 1)
+    }
+}
+
+/// Buttons that give under your finger: a quick squash and spring back.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .animation(Theme.snappy, value: configuration.isPressed)
+    }
+}
+
+struct CoverArt: View {
+    var image: NSImage?
+    var size: CGFloat
+    var radius: CGFloat
+    var body: some View {
+        Group {
+            if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+            else { ZStack { Color.white.opacity(0.1); Image(systemName: "music.note").font(.system(size: size * 0.4, weight: .semibold)).foregroundStyle(Theme.dim) } }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
     }
 }
 
@@ -160,73 +212,147 @@ struct IconButton: View {
     }
 }
 
-// MARK: - Peek: what's playing, or the time, and a way in
+// MARK: - Peek: what's playing (with real controls), or the time and what's next
 
 struct PeekCard: View {
     @ObservedObject var m: NotchModel
     var body: some View {
-        HStack(spacing: 14) {
-            if let p = m.playing {
-                art(p)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text(p.artist).font(Theme.font(12)).foregroundStyle(Theme.dim).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 2) {
-                    MediaButton(symbol: "backward.fill") { m.media("previous") }
-                    MediaButton(symbol: p.playing ? "pause.fill" : "play.fill", big: true) { m.media("toggle") }
-                    MediaButton(symbol: "forward.fill") { m.media("next") }
-                }
-            } else {
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(ctx.date, format: .dateTime.hour().minute()).font(Theme.font(26, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
-                        Text(ctx.date, format: .dateTime.weekday(.wide).month(.wide).day()).font(Theme.font(12)).foregroundStyle(Theme.dim)
-                    }
-                }
-                Spacer(minLength: 4)
-            }
-            Divider().frame(height: 40).overlay(Theme.line)
-            VStack(spacing: 6) {
-                Button(action: m.talk) {
-                    Image(systemName: "waveform").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
-                        .frame(width: 38, height: 38).background(Circle().fill(Theme.glow))
-                }.buttonStyle(.plain).help("Talk to Shua (⌃⌥Space)")
-                Button(action: m.open) {
-                    Text("Type ⌥␣").font(Theme.font(10, .medium)).foregroundStyle(Theme.dim)
-                }.buttonStyle(.plain)
-            }
+        Group {
+            if let p = m.playing { music(p) } else { idle }
         }
-        .padding(.top, 10)
+        .padding(.top, 6)
         .padding(.bottom, 14)
-        .frame(maxHeight: .infinity)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    @ViewBuilder private func art(_ p: NotchModel.Playing) -> some View {
-        Group {
-            if let image = p.art { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-            else { ZStack { Theme.faint; Image(systemName: "music.note").foregroundStyle(Theme.dim) } }
+    private func music(_ p: NotchModel.Playing) -> some View {
+        VStack(spacing: 11) {
+            HStack(spacing: 12) {
+                Button(action: m.openPlayer) {
+                    CoverArt(image: p.art, size: 46, radius: 11)
+                        .shadow(color: p.tint.opacity(0.45), radius: 10, y: 2)
+                }
+                .buttonStyle(PressStyle()).help("Open \(p.app)")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(p.artist).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                HStack(spacing: 0) {
+                    if p.app == "Music" {
+                        Control(symbol: m.loved ? "heart.fill" : "heart", size: 13, tint: m.loved ? p.tint : Theme.dim, help: "Favourite") { m.media("love") }
+                    }
+                    Control(symbol: "backward.fill", size: 14, help: "Previous") { m.media("previous") }
+                    Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 21, width: 38, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
+                    Control(symbol: "forward.fill", size: 14, help: "Next") { m.media("next") }
+                }
+            }
+            Scrubber(p: p, seek: m.seek)
         }
-        .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: .black.opacity(0.5), radius: 6, y: 3)
+    }
+
+    private var idle: some View {
+        HStack(spacing: 14) {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(ctx.date, format: .dateTime.hour().minute()).font(Theme.font(24, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
+                    Text(ctx.date, format: .dateTime.weekday(.wide).month(.abbreviated).day()).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.dim)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(action: m.open) {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.amber)
+                    Text("Ask Shua").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.ink)
+                    Text("⌥Space").font(Theme.font(10.5, .medium)).foregroundStyle(Theme.dim)
+                }
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Capsule().fill(Color.white.opacity(0.09)))
+            }
+            .buttonStyle(PressStyle())
+            Button(action: m.talk) {
+                Image(systemName: "waveform").font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 34, height: 34).background(Circle().fill(Theme.glow))
+                    .shadow(color: Theme.ember.opacity(0.5), radius: 8)
+            }
+            .buttonStyle(PressStyle()).help("Talk (or hold ⌃⌥)")
+        }
     }
 }
 
-struct MediaButton: View {
+/// A transport button: icon only, brightens on hover, squashes when pressed, and swaps its symbol smoothly.
+struct Control: View {
     var symbol: String
-    var big = false
+    var size: CGFloat
+    var width: CGFloat = 30
+    var tint: Color = Theme.ink.opacity(0.9)
+    var help: String
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: big ? 19 : 14, weight: .semibold))
-                .foregroundStyle(Theme.ink.opacity(hover ? 1 : 0.85))
-                .frame(width: big ? 38 : 30, height: 34)
-                .background(Circle().fill(hover ? Theme.faint : .clear))
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(tint)
+                .brightness(hover ? 0.15 : 0)
+                .frame(width: width, height: 32)
+                .background(Circle().fill(Color.white.opacity(hover ? 0.08 : 0)).frame(width: 30, height: 30))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
+        .help(help)
+        .onHover { hover = $0 }
+    }
+}
+
+/// Where the song is: thin at rest, thicker with a knob under the pointer; drag or click anywhere to jump there.
+struct Scrubber: View {
+    var p: NotchModel.Playing
+    var seek: (Double) -> Void
+    @State private var dragging: Double?
+    @State private var hover = false
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let t = dragging ?? p.elapsed(at: ctx.date)
+            let frac = p.duration > 0 ? min(1, max(0, t / p.duration)) : 0
+            let active = hover || dragging != nil
+            HStack(spacing: 9) {
+                Text(Theme.clock(t)).font(.system(size: 10, weight: .medium, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(Theme.dim).frame(width: 32, alignment: .trailing)
+                GeometryReader { g in
+                    let w = g.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.14))
+                        Capsule().fill(LinearGradient(colors: [p.tint.opacity(0.75), p.tint], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(active ? 6 : 4, w * frac))
+                    }
+                    .frame(width: w, height: active ? 6 : 4)
+                    .overlay(alignment: .leading) {
+                        Circle().fill(Color.white).frame(width: 11, height: 11)
+                            .shadow(color: .black.opacity(0.4), radius: 2)
+                            .offset(x: w * frac - 5.5)
+                            .scaleEffect(active ? 1 : 0.01)
+                            .opacity(active ? 1 : 0)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in dragging = min(1, max(0, v.location.x / w)) * p.duration }
+                        .onEnded { v in
+                            let s = min(1, max(0, v.location.x / w)) * p.duration
+                            seek(s)
+                            dragging = nil
+                        })
+                }
+                .frame(height: 14)
+                .disabled(p.duration <= 0)
+                Text("-" + Theme.clock(max(0, p.duration - t))).font(.system(size: 10, weight: .medium, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(Theme.dim).frame(width: 36, alignment: .leading)
+            }
+            .animation(Theme.snappy, value: active)
+        }
         .onHover { hover = $0 }
     }
 }
@@ -237,32 +363,52 @@ struct OpenPanel: View {
     @ObservedObject var m: NotchModel
     var body: some View {
         VStack(spacing: 10) {
-            if m.turns.isEmpty { Suggestions(m: m) } else { Conversation(m: m) }
+            if let p = m.playing { NowStrip(m: m, p: p).frame(height: 30).transition(.opacity) }
+            if m.turns.isEmpty {
+                Suggestions(m: m).frame(height: 28)
+            } else {
+                Conversation(m: m).frame(height: min(max(m.talkHeight, 40), 300))
+            }
             InputBar(m: m)
         }
         .padding(.top, 8)
         .padding(.bottom, 14)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Music while you talk to Shua: one slim row, the controls still in reach.
+struct NowStrip: View {
+    @ObservedObject var m: NotchModel
+    var p: NotchModel.Playing
+    var body: some View {
+        HStack(spacing: 9) {
+            Button(action: m.openPlayer) { CoverArt(image: p.art, size: 26, radius: 6) }.buttonStyle(PressStyle()).help("Open \(p.app)")
+            (Text(p.title).foregroundStyle(Theme.ink) + Text("  ·  \(p.artist)").foregroundStyle(Theme.dim))
+                .font(Theme.font(12, .medium)).lineLimit(1)
+            Spacer(minLength: 6)
+            Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint).scaleEffect(0.8)
+            Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 13, width: 28, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
+            Control(symbol: "forward.fill", size: 11, width: 26, help: "Next") { m.media("next") }
+        }
+        .padding(.leading, 4).padding(.trailing, 2)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
     }
 }
 
 struct Suggestions: View {
     @ObservedObject var m: NotchModel
     private let ideas: [(String, String)] = [
-        ("eye", "What's on my screen?"), ("music.note", "Play something to focus to"),
-        ("folder", "Tidy my Downloads folder"), ("calendar", "What's on my calendar today?"),
-        ("doc.text.magnifyingglass", "Summarize this page"), ("moon", "Turn on dark mode"),
+        ("eye", "What's on my screen?"), ("calendar", "What's next today?"), ("music.note", "Play something chill"),
+        ("folder", "Tidy my Downloads"), ("moon", "Dark mode on"), ("doc.text.magnifyingglass", "Summarize this page"),
     ]
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Hey. What can I do on your Mac?").font(Theme.font(17, .semibold)).foregroundStyle(Theme.ink)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(ideas, id: \.1) { idea in
-                    Chip(symbol: idea.0, text: idea.1) { m.submit(idea.1) }
-                }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(ideas, id: \.1) { idea in Chip(symbol: idea.0, text: idea.1) { m.submit(idea.1) } }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
     }
 }
 
@@ -273,17 +419,21 @@ struct Chip: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.amber)
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.amber)
                 Text(text).font(Theme.font(12, .medium)).foregroundStyle(Theme.ink.opacity(0.9)).lineLimit(1)
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(hover ? Color.white.opacity(0.12) : Theme.faint))
+            .padding(.horizontal, 11).frame(height: 28)
+            .background(Capsule().fill(hover ? Color.white.opacity(0.13) : Color.white.opacity(0.07)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .onHover { hover = $0 }
     }
+}
+
+private struct TalkHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 struct Conversation: View {
@@ -296,12 +446,14 @@ struct Conversation: View {
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.vertical, 4)
+                .background(GeometryReader { g in Color.clear.preference(key: TalkHeight.self, value: g.size.height) })
             }
             .onChange(of: m.turns.last?.reply) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: m.turns.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: m.turns.last?.confirm) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
+        .onPreferenceChange(TalkHeight.self) { h in Task { @MainActor in if abs(m.talkHeight - h) > 0.5 { m.talkHeight = h } } }
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
     }
 }
@@ -431,7 +583,7 @@ struct InputBar: View {
                     Text(m.heard.isEmpty ? "Listening…" : m.heard)
                         .font(Theme.font(14)).foregroundStyle(m.heard.isEmpty ? Theme.dim : Theme.ink).lineLimit(1).truncationMode(.head)
                 } else {
-                    TextField("", text: $m.input, prompt: Text("Ask Shua, or tell it what to do…").foregroundStyle(Theme.dim))
+                    TextField("", text: $m.input, prompt: Text("Ask Shua anything, or hold ⌃⌥ to talk").foregroundStyle(Theme.dim))
                         .textFieldStyle(.plain)
                         .font(Theme.font(14))
                         .foregroundStyle(Theme.ink)
@@ -460,7 +612,7 @@ struct InputBar: View {
                 .frame(width: 30, height: 30)
                 .animation(.easeOut(duration: 0.08), value: m.level)
             }
-            .buttonStyle(.plain).help("Talk (⌃⌥Space)")
+            .buttonStyle(PressStyle()).help("Talk (or hold ⌃⌥)")
             if !m.input.trimmingCharacters(in: .whitespaces).isEmpty {
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.system(size: 12.5, weight: .bold)).foregroundStyle(.black)

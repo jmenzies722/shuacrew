@@ -25,7 +25,19 @@ final class NotchModel: ObservableObject {
         var title: String, artist: String, app: String
         var playing: Bool
         var art: NSImage?
-        static func == (a: Playing, b: Playing) -> Bool { a.title == b.title && a.artist == b.artist && a.playing == b.playing && (a.art == nil) == (b.art == nil) }
+        /// The cover's average colour, brightened: tints the bars, the scrubber and the glow behind the card.
+        var tint: Color = Theme.amber
+        var position: Double = 0
+        var duration: Double = 0
+        /// When `position` was read; the elapsed time runs on from here while it plays.
+        var stamp = Date()
+        func elapsed(at now: Date) -> Double {
+            guard duration > 0 else { return 0 }
+            return min(duration, position + (playing ? now.timeIntervalSince(stamp) : 0))
+        }
+        static func == (a: Playing, b: Playing) -> Bool {
+            a.title == b.title && a.artist == b.artist && a.playing == b.playing && (a.art == nil) == (b.art == nil) && a.position == b.position
+        }
     }
 
     @Published var mode: Mode = .rest
@@ -40,6 +52,9 @@ final class NotchModel: ObservableObject {
     @Published var notch = CGSize(width: 200, height: 32)
     @Published var hasNotch = true
     @Published var brainReady = false
+    /// Height of the conversation's content, measured by the view; the open panel grows to fit it, up to a cap.
+    @Published var talkHeight: CGFloat = 0
+    @Published var loved = false
 
     // Calls into the controller.
     var submit: (String) -> Void = { _ in }
@@ -47,6 +62,8 @@ final class NotchModel: ObservableObject {
     var stop: () -> Void = {}
     var answer: (String, Bool) -> Void = { _, _ in }
     var media: (String) -> Void = { _ in }
+    var seek: (Double) -> Void = { _ in }
+    var openPlayer: () -> Void = {}
     var newChat: () -> Void = {}
     var close: () -> Void = {}
     var open: () -> Void = {}
@@ -61,14 +78,17 @@ final class NotchModel: ObservableObject {
         case .rest:
             return live ? CGSize(width: notch.width + Self.ear * 2, height: notch.height) : notch
         case .peek:
-            return CGSize(width: max(notch.width + Self.ear * 2 + 40, 470), height: notch.height + 112)
+            return CGSize(width: max(notch.width + Self.ear * 2 + 70, 420), height: notch.height + (playing == nil ? 66 : 94))
         case .open:
-            let body: CGFloat = turns.isEmpty ? 196 : 430
-            return CGSize(width: max(notch.width + 300, 640), height: notch.height + body)
+            // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
+            var body: CGFloat = 8 + 44 + 14
+            if playing != nil { body += 40 }
+            body += turns.isEmpty ? 38 : min(max(talkHeight, 40), 300) + 10
+            return CGSize(width: max(notch.width + 250, 500), height: notch.height + body)
         }
     }
 
-    var bottomRadius: CGFloat { mode == .rest ? (hasNotch ? 10 : 12) : mode == .peek ? 24 : 30 }
+    var bottomRadius: CGFloat { mode == .rest ? (hasNotch ? 10 : 12) : mode == .peek ? 26 : 28 }
 
     var statusLine: String {
         switch activity {
@@ -92,6 +112,29 @@ enum Theme {
     static let line = Color.white.opacity(0.10)
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .rounded) }
     static let spring = Animation.spring(response: 0.42, dampingFraction: 0.80)
+    static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.72)
+
+    static func clock(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded(.down)))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// The average colour of an image, lifted so it reads on black.
+    static func tint(of image: NSImage) -> Color {
+        var rect = NSRect(origin: .zero, size: image.size)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return amber }
+        var px = [UInt8](repeating: 0, count: 4)
+        guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return amber }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let c = NSColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
+        // Grey covers (black-and-white art) keep Shua's amber; colour covers get their own hue, bright and rich.
+        if sat < 0.12 { return amber }
+        return Color(nsColor: NSColor(hue: h, saturation: min(1, max(0.45, sat * 1.25)), brightness: max(0.85, b), alpha: 1))
+    }
 }
 
 /// The notch's outline: flared top corners that melt into the menu bar, rounded bottom corners. Animates both radii.

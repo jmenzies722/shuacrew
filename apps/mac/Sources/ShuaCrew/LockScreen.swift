@@ -102,9 +102,9 @@ struct LockCard: View {
                         Text(p.artist).font(Theme.font(12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    MediaButton(symbol: "backward.fill") { media("previous") }
-                    MediaButton(symbol: p.playing ? "pause.fill" : "play.fill", big: true) { media("toggle") }
-                    MediaButton(symbol: "forward.fill") { media("next") }
+                    Control(symbol: "backward.fill", size: 14, help: "Previous") { media("previous") }
+                    Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 19, width: 38, help: p.playing ? "Pause" : "Play") { media("toggle") }
+                    Control(symbol: "forward.fill", size: 14, help: "Next") { media("next") }
                 }
             }
             HStack(spacing: 10) {

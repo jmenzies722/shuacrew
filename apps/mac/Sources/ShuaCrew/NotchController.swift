@@ -146,6 +146,7 @@ final class NotchController {
     }
 
     private func set(_ mode: NotchModel.Mode) {
+        if mode != .rest && model.mode == .rest && model.playing != nil { refreshMusic() } // fresh position for the scrubber
         withAnimation(Theme.spring) { model.mode = mode }
         // Let the spring finish before deciding whether the pointer is still over the (resized) shape.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.pointerMoved() }
@@ -178,6 +179,7 @@ final class NotchController {
         hotKeys.append(HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in Task { @MainActor in self?.talk() } })
         // ⌃⌥H: a letter on every button on screen; type it and Shua clicks.
         hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(controlKey | optionKey)) { Task { @MainActor in ClickHints.shared.toggle() } })
+        watchHoldToTalk()
     }
 
     // MARK: wiring
@@ -199,8 +201,26 @@ final class NotchController {
             self.model.activity = .thinking(ok ? "Going ahead" : "Cancelling")
         }
         model.media = { [weak self] command in
+            guard let self else { return }
+            // Answer the tap at once; the player's own notification then confirms it.
+            if command == "toggle", var p = self.model.playing {
+                p.position = p.elapsed(at: Date()); p.stamp = Date(); p.playing.toggle()
+                withAnimation(Theme.snappy) { self.model.playing = p }
+            }
+            if command == "love" { withAnimation(Theme.snappy) { self.model.loved = true } }
             Task.detached { _ = SparkHands.media(["command": command]) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.refreshMusic() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.refreshMusic() }
+        }
+        model.seek = { [weak self] seconds in
+            guard let self else { return }
+            if var p = self.model.playing { p.position = seconds; p.stamp = Date(); self.model.playing = p }
+            Task.detached { _ = SparkHands.media(["command": "seek", "seconds": seconds]) }
+        }
+        model.openPlayer = { [weak self] in
+            let id = self?.model.playing?.app == "Spotify" ? "com.spotify.client" : "com.apple.Music"
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
         }
         model.newChat = { [weak self] in
             guard let self else { return }
@@ -226,7 +246,57 @@ final class NotchController {
         }
     }
 
+    // MARK: hold ⌃⌥ to talk
+
+    private var holdTimer: DispatchWorkItem?
+    private var holding = false
+
+    /// Hold Control and Option together (nothing else) for a moment: Shua listens until you let go. A key pressed while
+    /// they're down means you're using a shortcut (⌃⌥Space, ⌃⌥H, ⌃⌥←…), so it never starts, or it's dropped.
+    private func watchHoldToTalk() {
+        let flags: (NSEvent) -> Void = { [weak self] e in self?.modifiersChanged(e.modifierFlags) }
+        let key: (NSEvent) -> Void = { [weak self] _ in self?.keyDuringHold() }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: flags) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { e in flags(e); return e }) { monitors.append(l) }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown], handler: key) { monitors.append(g) }
+    }
+
+    private func modifiersChanged(_ raw: NSEvent.ModifierFlags) {
+        let mods = raw.intersection([.control, .option, .command, .shift])
+        if mods == [.control, .option] {
+            guard holdTimer == nil, !holding else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.holdTimer = nil
+                guard NSEvent.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option] else { return }
+                if !self.voice.listening {
+                    if self.model.activity == .speaking { self.voice.stopSpeaking(); self.model.activity = .idle }
+                    self.talk()
+                }
+                guard self.voice.listening else { return }
+                self.holding = true
+                self.voice.held = true
+            }
+            holdTimer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+        } else {
+            holdTimer?.cancel(); holdTimer = nil
+            guard holding else { return }
+            holding = false
+            // Let the recogniser catch the last word you said before the keys came up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, self.voice.listening else { return }
+                self.voice.finish()
+            }
+        }
+    }
+
+    private func keyDuringHold() {
+        holdTimer?.cancel(); holdTimer = nil
+    }
+
     func talk() {
+        if holding { return } // the keys are down: letting go ends the turn
         if voice.listening { voice.finish(); return }
         if model.activity == .speaking { voice.stopSpeaking(); return }
         collapseTimer?.cancel()
@@ -322,16 +392,22 @@ final class NotchController {
         Task {
             let now = await Task.detached { SparkHands.nowPlaying() }.value
             guard let now else { withAnimation(Theme.spring) { model.playing = nil }; return }
-            var art: NSImage?
-            if let raw = now["art"] as? String, !raw.isEmpty {
+            let title = now["title"] as? String ?? "", artist = now["artist"] as? String ?? ""
+            let sameTrack = model.playing?.title == title && model.playing?.artist == artist
+            var art: NSImage? = sameTrack ? model.playing?.art : nil
+            if art == nil, let raw = now["art"] as? String, !raw.isEmpty {
                 if raw.hasPrefix("data:"), let comma = raw.firstIndex(of: ","), let data = Data(base64Encoded: String(raw[raw.index(after: comma)...])) {
                     art = NSImage(data: data)
                 } else if let url = URL(string: raw), let (data, _) = try? await URLSession.shared.data(from: url) {
                     art = NSImage(data: data)
                 }
             }
-            let playing = NotchModel.Playing(title: now["title"] as? String ?? "", artist: now["artist"] as? String ?? "", app: now["app"] as? String ?? "",
+            var playing = NotchModel.Playing(title: title, artist: artist, app: now["app"] as? String ?? "",
                                              playing: now["playing"] as? Bool ?? false, art: art)
+            playing.tint = sameTrack && model.playing?.art != nil ? model.playing!.tint : art.map(Theme.tint(of:)) ?? Theme.amber
+            playing.position = now["position"] as? Double ?? 0
+            playing.duration = now["duration"] as? Double ?? 0
+            if !sameTrack { model.loved = false }
             withAnimation(Theme.spring) { model.playing = playing }
         }
     }
