@@ -343,6 +343,11 @@ enum Snapshots {
         Log.line("confetti rehearsal: burst began \(began), ended and its timeline stopped \(m.confetti == nil), Focus on now \(FocusWatch.shared.tint != nil)")
         notch.heldMood = nil
         await pause(300)
+        // The sleep timer, rehearsed: set for the end of a made-up song, never pausing your real music.
+        notch.sleepMusic(.minutes(15), rehearsal: true)
+        let sleeping = m.sleepUntil.map { $0.timeIntervalSinceNow > 890 } ?? false
+        notch.sleepMusic(nil)
+        Log.line("media rehearsal: sleep timer set \(sleeping) and cleared \(m.sleepUntil == nil); long audio skips by seconds \(MediaSmart.skip(duration: 3600) != .tracks)")
         // Pet eyes: the same tick the timer runs, with a made-up pointer and stillness (yours isn't read or moved).
         notch.heldMood = nil
         withAnimation(Theme.spring) { m.turns = []; m.mode = .rest }

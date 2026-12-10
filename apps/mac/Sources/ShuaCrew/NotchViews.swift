@@ -1030,11 +1030,15 @@ struct TurnView: View {
             if !turn.sources.isEmpty { SourceTrail(sources: turn.sources, locked: m.locked).transition(.liquid) }
             // Shua's side of the conversation: its own bubble on the left, growing as the words arrive.
             if !turn.reply.isEmpty {
-                HStack(spacing: 0) {
+                // The reading surface: the full width of the notch, so lines run long and the answer stays short.
+                VStack(alignment: .leading, spacing: 6) {
                     StreamingText(text: turn.reply, done: turn.done)
-                        .padding(.horizontal, 13).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 15).padding(.vertical, 12)
                         .bubble(mine: false)
-                    Spacer(minLength: 26)
+                    if turn.done && turn.failed == nil && turn.confirm == nil && !m.locked {
+                        AnswerActions(reply: turn.reply, ask: m.submit).transition(.opacity)
+                    }
                 }
                 .transition(.liquid)
             } else if !turn.done && turn.failed == nil && turn.confirm == nil {
@@ -1062,6 +1066,41 @@ struct TurnView: View {
         .animation(Theme.liquid, value: turn.reply.isEmpty)
         .animation(Theme.liquid, value: turn.confirm)
         .animation(Theme.liquid, value: turn.failed)
+    }
+}
+
+/// Under a finished answer: copy it, or ask for it again shorter, longer or as steps, in one tap.
+struct AnswerActions: View {
+    var reply: String
+    var ask: (String) -> Void
+    @State private var copied = false
+    var body: some View {
+        HStack(spacing: 6) {
+            chip(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(AnswerText.prepare(reply, streaming: false), forType: .string)
+                withAnimation(Theme.snappy) { copied = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(Theme.snappy) { copied = false } }
+            }
+            chip("Shorter", "arrow.down.right.and.arrow.up.left") { ask("Say that again, shorter.") }
+            chip("More detail", "text.append") { ask("Tell me more about that.") }
+            chip("As steps", "list.number") { ask("Give me that as steps.") }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 4)
+    }
+
+    private func chip(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 9.5, weight: .bold)).contentTransition(.symbolEffect(.replace))
+                Text(title).font(Theme.font(11, .medium))
+            }
+            .foregroundStyle(Theme.ink.opacity(0.62))
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .glassCapsule(level: .inset)
+        }
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -1216,9 +1255,9 @@ struct InputBar: View {
                 if m.activity == .listening {
                     LiveTranscript(text: m.heard, placeholder: "Listening…", size: 14, lines: 1, maxChars: 58)
                 } else {
-                    TextField("", text: $m.input, prompt: Text("Ask Shua anything, or hold ⌃⌥ to talk").foregroundStyle(Theme.dim))
+                    TextField("", text: $m.input, prompt: Text(m.turns.isEmpty ? "Ask Shua anything, or hold ⌃⌥ to talk" : "Reply, or ask something new").foregroundStyle(Theme.dim))
                         .textFieldStyle(.plain)
-                        .font(Theme.font(14))
+                        .font(Theme.font(14.5))
                         .foregroundStyle(Theme.ink)
                         .focused($focused)
                         .onSubmit { send() }
@@ -1226,6 +1265,11 @@ struct InputBar: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            // Return sends: shown once you start typing.
+            if !m.input.isEmpty && m.activity != .listening {
+                Text("↩").font(Theme.font(11, .semibold)).foregroundStyle(Theme.dim)
+                    .frame(width: 20, height: 20).glassCapsule(level: .inset).transition(.opacity)
+            }
             if busy || m.activity == .speaking {
                 Button(action: m.stop) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.ink)
@@ -1362,8 +1406,8 @@ struct StreamingText: View {
         let piece: Piece
         var body: some View {
             Text(piece.text)
-                .font(Theme.font(14))
-                .lineSpacing(3)
+                .font(Theme.font(14.5))
+                .lineSpacing(4)
                 .tint(Theme.accent)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

@@ -301,6 +301,12 @@ enum SparkHands {
         return error == nil ? (result?.stringValue ?? "") : nil
     }
 
+    /// Shuffle and repeat as the player has them now ("true,all"), or nil if it didn't answer.
+    nonisolated static func playerModes(_ app: String) -> String? {
+        timed(app, app == "Spotify" ? "tell application \"Spotify\" to return (shuffling as text) & \",\" & (repeating as text)"
+                                    : "tell application \"Music\" to return (shuffle enabled as text) & \",\" & (song repeat as text)")
+    }
+
     nonisolated static func media(_ a: [String: Any]) -> (ok: Bool, message: String) {
         let command = a["command"] as? String ?? "toggle"
         if command.hasPrefix("volume") {

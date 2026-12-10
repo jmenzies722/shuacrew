@@ -188,3 +188,9 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   per frame (draw it once, animate opacity); draw gradients as plain views with `.clipShape`/`.mask`, not
   `shape.fill(gradient)`. `SHUACREW_FRAMES` reports processor use at rest and with a finished answer open: both ~3%.
 
+- Answer surface and smart player (2026-12-10): Shua's answer runs the full width of the notch with `AnswerActions`
+  under it once done (Copy, Shorter, More detail, As steps: the last three ask a follow-up); the input prompt reads
+  "Reply, or ask something new" mid-conversation. `SmartRow` under the player (`ShuaCrewCore/MediaSmart`): shuffle,
+  repeat (off → all → one), sleep timer (15/30/60 min or end of song, `NotchController.sleepMusic`), more like this
+  (Music only), the Mac's volume; audio of 15 min or more skips ±15/30 s instead of by track. Notch only, not the
+  lock card.

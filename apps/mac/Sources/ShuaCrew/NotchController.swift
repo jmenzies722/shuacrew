@@ -539,6 +539,25 @@ final class NotchController {
     }
 
     private var planWork: DispatchWorkItem?
+    private var volumeWork: DispatchWorkItem?
+    private var sleepWork: DispatchWorkItem?
+
+    /// The music's sleep timer: pause after some minutes or when this song ends. nil turns it off.
+    func sleepMusic(_ choice: MediaSmart.Sleep?, rehearsal: Bool = false) {
+        sleepWork?.cancel(); sleepWork = nil
+        let remaining = model.playing.map { $0.duration > 0 ? $0.duration - $0.elapsed(at: Date()) : 0 }
+        guard let choice, let seconds = MediaSmart.sleepSeconds(choice, remaining: remaining) else { withAnimation(Theme.snappy) { model.sleepUntil = nil }; return }
+        withAnimation(Theme.snappy) { model.sleepUntil = Date().addingTimeInterval(seconds) }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            withAnimation(Theme.snappy) { self.model.sleepUntil = nil }
+            if !rehearsal, self.model.playing?.playing == true { self.model.media("pause") }
+            Log.line("sleep timer: music paused")
+        }
+        sleepWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        Log.line("sleep timer: set for \(MediaSmart.left(seconds))")
+    }
 
     /// Go (with the steps as you left them) or stop. Called by the card's buttons and by its countdown.
     func decidePlan(_ go: Bool) {
@@ -967,6 +986,29 @@ final class NotchController {
             Task.detached { _ = SparkHands.media(["command": command]) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.refreshMusic() }
         }
+        model.mediaDo = { [weak self] args in
+            nonisolated(unsafe) let a = args
+            Task.detached { _ = SparkHands.media(a) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.refreshMusic() }
+        }
+        model.readPlayerModes = { [weak self] in
+            guard let self, let app = self.model.playing?.app else { return }
+            self.model.volume = Double(UndoLog.currentVolume() ?? Int(self.model.volume))
+            Task.detached {
+                guard let raw = SparkHands.playerModes(app) else { return }
+                let modes = MediaSmart.modes(raw)
+                await MainActor.run { [weak self] in self?.model.shuffle = modes.shuffle; self?.model.repeatMode = modes.repeatMode }
+            }
+        }
+        model.setVolume = { [weak self] level in
+            guard let self else { return }
+            self.model.volume = level
+            self.volumeWork?.cancel() // a drag sends the last value, not every one on the way
+            let work = DispatchWorkItem { Task.detached { _ = SparkHands.media(["command": "volume", "level": level]) } }
+            self.volumeWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+        }
+        model.setSleep = { [weak self] choice in self?.sleepMusic(choice) }
         model.seek = { [weak self] seconds in
             guard let self else { return }
             if var p = self.model.playing { p.position = seconds; p.stamp = Date(); self.model.playing = p }

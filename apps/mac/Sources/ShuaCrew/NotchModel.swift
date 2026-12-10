@@ -140,6 +140,15 @@ final class NotchModel: ObservableObject {
     @Published var watching = false
     var media: (String) -> Void = { _ in }
     var seek: (Double) -> Void = { _ in }
+    /// The player's smarter controls: shuffle and repeat as the player reports them, the Mac's volume, a sleep timer.
+    @Published var shuffle = false
+    @Published var repeatMode = "off"
+    @Published var volume: Double = 50
+    @Published var sleepUntil: Date?
+    var mediaDo: ([String: Any]) -> Void = { _ in }
+    var setVolume: (Double) -> Void = { _ in }
+    var setSleep: (MediaSmart.Sleep?) -> Void = { _ in }
+    var readPlayerModes: () -> Void = {}
     var openPlayer: () -> Void = {}
     var openSettings: () -> Void = {}
     var openChats: () -> Void = {}
@@ -236,7 +245,7 @@ final class NotchModel: ObservableObject {
             if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
             if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
             let rows = CGFloat(min(activities.count, 3)) * 42
-            return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 170 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
+            return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
         case .listen:
             // One line of words, a second once you've said a sentence's worth: it grows downward as you talk.
             return CGSize(width: max(notch.width + Self.ear * 2 + 150, 470), height: notch.height + (heard.count > 46 ? 92 : 70))
