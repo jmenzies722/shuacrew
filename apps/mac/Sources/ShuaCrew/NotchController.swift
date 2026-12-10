@@ -1493,7 +1493,7 @@ final class NotchController {
     private func prefetchScreen() {
         guard model.eye, !model.locked else { prefetched = nil; return }
         let actions = self.actions
-        prefetched = (Date(), Task { @MainActor in (await actions.act("look", [:]))["image"] as? String })
+        prefetched = (Date(), Task { @MainActor in (await actions.act("look", ["summary": false]))["image"] as? String })
     }
 
     func ask(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
@@ -1564,7 +1564,7 @@ final class NotchController {
                     image = await early.image.value
                 }
                 if image == nil {
-                    let look = await actions.act("look", [:])
+                    let look = await actions.act("look", ["summary": false])
                     image = look["image"] as? String
                 }
             }

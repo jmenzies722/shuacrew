@@ -248,3 +248,14 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   grows with length, and a prompt with app and people names from the Mac profile (`HeyShua.vocabulary`); the turn
   stays open up to 1.5 s more while your voice is still audible. Feature snapshot run: `rehearseMinimal`,
   `rehearseEars` (`SHUACREW_WAKE_PHRASES="a|@Voice:b"`, synthesised to files, never played), `micCheck`.
+- Snappy motion (2026-12-10): `SHUACREW_FRAMES_MOTION=1` (with `SHUACREW_FRAMES`) measures only the notch's own
+  moves, six times each: frames missed while moving, and the wait for the first frame of each move (log line
+  `motion …`). Closing was always instant; the lag was on the way in. Fixed: `NextEvent.read()` (EventKit, 20–140 ms)
+  was called from the peek card's drawing code; it now answers from memory and refreshes off the main thread. The
+  screen capture at listen start is picture-only (`look` with `summary: false`: the control walk held the main thread
+  50–150 ms) and its JPEG is encoded off the main thread. The open panel and the peek card are laid out once at full
+  size (`openSize`, `peekSize`) and revealed by the glass growing, with a 0.1 s fade: no blur, no scale (animating
+  the whole panel missed 80–200 frames per dozen moves, this ~40). Springs are shorter (`Theme.spring` 0.34/0.82,
+  `island` 0.3/0.78). Keeping the open panel alive while closed was tried and dropped (it was laid out during every
+  other move). Still heavy: building the player card with lyrics for a peek (30–78 ms). Music playing changes every
+  number: compare runs taken in the same state.

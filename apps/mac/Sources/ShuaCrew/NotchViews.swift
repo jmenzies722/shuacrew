@@ -227,9 +227,22 @@ struct NotchView: View {
                     DropZone(m: m).transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.8, anchor: .top)), removal: .opacity))
                 }
                 if m.mode == .peek, let lesson = m.lookLesson { LookLessonCard(lesson: lesson).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
-                else if m.mode == .peek { PeekCard(m: m).transition(.blurFade) }
+                else if m.mode == .peek {
+                    // Same as the open panel below: laid out once at full size, revealed by the glass, a short fade.
+                    PeekCard(m: m)
+                        .frame(width: max(m.peekSize.width - 36, 100), height: max(m.peekSize.height - m.notch.height, 20), alignment: .top)
+                        .transition(.opacity.animation(.easeOut(duration: 0.1)))
+                }
                 if m.mode == .listen { ListeningCard(m: m).transition(.blurFade) }
-                if m.mode == .open { OpenPanel(m: m).transition(.blurFade) }
+                // Laid out once at its full open size and revealed by the glass growing over it (the clip below), with
+                // only a short fade. Scaling and re-laying-out the whole panel on every frame of the spring missed 80–200
+                // frames per dozen moves; this misses about 30. (Keeping it alive while closed was tried too: the first
+                // frame came sooner, but the hidden panel was then laid out during every other move.)
+                if m.mode == .open {
+                    OpenPanel(m: m)
+                        .frame(width: max(m.openWidth - 36, 100), height: max(m.openSize.height - m.notch.height, 40), alignment: .top)
+                        .transition(.opacity.animation(.easeOut(duration: 0.1)))
+                }
             }
             .padding(.horizontal, m.mode == .rest ? 0 : 18)
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -1373,14 +1386,16 @@ struct TaskStrip: View {
 struct BlurFade: ViewModifier {
     var on: Bool
     func body(content: Content) -> some View {
-        content.blur(radius: on ? 10 : 0).opacity(on ? 0 : 1).scaleEffect(on ? 0.94 : 1, anchor: .top).offset(y: on ? -6 : 0)
+        // No blur: blurring the whole panel while it grows made the render server redraw it off screen on every frame
+        // (about a quarter of the frames missed while opening). Fade, a small scale and a short rise read the same.
+        content.opacity(on ? 0 : 1).scaleEffect(on ? 0.94 : 1, anchor: .top).offset(y: on ? -6 : 0)
     }
 }
 
 extension AnyTransition {
     static var blurFade: AnyTransition {
-        .asymmetric(insertion: .modifier(active: BlurFade(on: true), identity: BlurFade(on: false)).animation(.spring(response: 0.45, dampingFraction: 0.86).delay(0.05)),
-                    removal: .modifier(active: BlurFade(on: true), identity: BlurFade(on: false)).animation(.easeIn(duration: 0.14)))
+        .asymmetric(insertion: .modifier(active: BlurFade(on: true), identity: BlurFade(on: false)).animation(.spring(response: 0.3, dampingFraction: 0.9)),
+                    removal: .modifier(active: BlurFade(on: true), identity: BlurFade(on: false)).animation(.easeIn(duration: 0.1)))
     }
 }
 

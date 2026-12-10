@@ -236,6 +236,25 @@ final class NotchModel: ObservableObject {
     var live: Bool { tucked || mood == .happy || mood == .proud || mood == .sorry || !activities.isEmpty || swiped != nil || activity != .idle || playing?.playing == true || timer != nil || dropHover }
 
     /// The shape's size now. The middle `notch.width` is the camera housing: nothing is drawn there but black.
+    /// The peek card's size, whatever the notch is showing now.
+    var peekSize: CGSize {
+        if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
+        if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
+        let rows = CGFloat(min(activities.count, 3)) * 42
+        return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
+    }
+
+    /// The open panel's size, whatever the notch is showing now (the panel is kept laid out at this size while hidden).
+    var openSize: CGSize {
+        // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
+        var body = openChrome
+        if showClips { return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
+        // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
+        body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
+        return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
+    }
+    var openWidth: CGFloat { openSize.width }
+
     var size: CGSize {
         switch mode {
         case .rest:
@@ -247,21 +266,11 @@ final class NotchModel: ObservableObject {
             let lean: CGFloat = hover ? 1 : 0
             return live ? CGSize(width: notch.width + Self.ear * 2 + 10 * lean, height: notch.height + 3 * lean)
                 : CGSize(width: notch.width + Self.ear * 1.2 * gaze + 22 * lean, height: notch.height + 3 * lean)
-        case .peek:
-            if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
-            if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
-            let rows = CGFloat(min(activities.count, 3)) * 42
-            return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
+        case .peek: return peekSize
         case .listen:
             // One line of words, a second once you've said a sentence's worth: it grows downward as you talk.
             return CGSize(width: max(notch.width + Self.ear * 2 + 150, 470), height: notch.height + (heard.count > 46 ? 92 : 70))
-        case .open:
-            // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
-            var body = openChrome
-            if showClips { return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
-            // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
-            body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
-            return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
+        case .open: return openSize
         }
     }
 
@@ -296,10 +305,10 @@ enum Theme {
     /// San Francisco as Apple sets it: the standard design (not rounded), which the system switches between its Text
     /// and Display cuts and tracks by size on its own. Regular reads a touch light on dark glass, so it's nudged up.
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight == .regular && size < 14 ? .medium : weight, design: .default) }
-    static let spring = Animation.spring(response: 0.46, dampingFraction: 0.76) // a little give at the end, like the island
+    static let spring = Animation.spring(response: 0.34, dampingFraction: 0.82) // quick, with a little give at the end (was 0.46/0.76: it took half a second to land)
     static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.72)
     /// Summoning by voice: quick out of the notch with a soft overshoot, so it feels like it's leaning in to hear you.
-    static let island = Animation.spring(response: 0.38, dampingFraction: 0.7, blendDuration: 0.1)
+    static let island = Animation.spring(response: 0.3, dampingFraction: 0.78, blendDuration: 0.1)
 
     static func clock(_ seconds: Double) -> String {
         let s = max(0, Int(seconds.rounded(.down)))
