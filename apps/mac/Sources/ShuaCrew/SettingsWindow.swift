@@ -336,6 +336,7 @@ struct SettingsView: View {
                         Toggle("", isOn: $prefs.meetingAlerts).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Row("Morning brief when you first unlock", symbol: "sun.max.fill", color: .orange) { Toggle("", isOn: $prefs.morningBrief).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("One useful offer when you unlock", symbol: "hand.wave.fill", color: .mint) { Toggle("", isOn: $prefs.unlockOffer).labelsHidden().toggleStyle(GlassSwitch()) }
                     Row("Focus-aware: take the Focus's colour, keep nudges quiet, switch a Dock profile with its name", symbol: "moon.fill", color: .indigo) {
                         Toggle("", isOn: Binding(get: { FocusWatch.enabled }, set: { FocusWatch.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }

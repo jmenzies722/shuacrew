@@ -102,6 +102,8 @@ final class Prefs: ObservableObject {
     /// Minutes before a meeting for the heads-up.
     @Published var meetingLead: Int { didSet { save("meetingLead", meetingLead) } }
     @Published var morningBrief: Bool { didSet { save("morningBrief", morningBrief) } }
+    /// On unlock or login, offer one useful thing (resume work, a meeting soon, something due). Twice a day at most.
+    @Published var unlockOffer: Bool { didSet { save("unlockOffer", unlockOffer) } }
     /// Opening the lid or waking the Mac shows the time, battery and next meeting for a moment.
     @Published var peekOnWake: Bool { didSet { save("peekOnWake", peekOnWake) } }
     /// Nudges are said out loud, not only shown.
@@ -153,6 +155,7 @@ final class Prefs: ObservableObject {
         meetingAlerts = bool("meetingAlerts", true)
         meetingLead = d.object(forKey: "shua.meetingLead") as? Int ?? 5
         morningBrief = bool("morningBrief", true)
+        unlockOffer = bool("unlockOffer", true)
         peekOnWake = bool("peekOnWake", true)
         speakNudges = bool("speakNudges", true)
         coachNudges = bool("coachNudges", true)

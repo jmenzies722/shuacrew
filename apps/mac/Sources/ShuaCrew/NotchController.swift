@@ -150,9 +150,30 @@ final class NotchController {
             if self.model.mode == .peek { self.set(.rest) }
         }
         proactive.isLocked = { [weak self] in self?.model.locked ?? true }
+        proactive.offer = { [weak self] offer in self?.show(offer) }
+        model.takeOffer = { [weak self] offer in
+            guard let self else { return }
+            self.model.offer = nil; self.model.wakeGlance = false
+            Log.line("offer taken: \(offer.kind.rawValue)")
+            self.ask(offer.ask, spoken: false)
+        }
+        model.dismissOffer = { [weak self] in
+            guard let self else { return }
+            Log.line("offer dismissed")
+            withAnimation(Theme.island) { self.model.offer = nil }
+            if self.model.mode == .peek, self.model.wakeGlance { self.set(.rest) }
+        }
         proactive.start()
         lockWatch = model.$locked.removeDuplicates().dropFirst().sink { [weak self] locked in
-            if !locked { Task { @MainActor in self?.glanceOnWake(); self?.proactive.unlocked() } }
+            if locked { self?.proactive.awaySince = Date(); self?.model.offer = nil }
+            else { Task { @MainActor in self?.proactive.unlocked(); self?.glanceOnWake() } }
+        }
+        // Logging in (the app starting with the session) counts as coming back too.
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil, ProcessInfo.processInfo.systemUptime < 600 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, !self.model.locked else { return }
+                self.proactive.offerOnUnlock(briefing: false, afterLogin: true)
+            }
         }
         // Opening the lid (or waking the display) without a lock in between: the same glance.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -918,8 +939,16 @@ final class NotchController {
     }
 
     /// The Mac woke or unlocked: the time, battery and next meeting slide out of the notch for a few seconds.
-    func glanceOnWake() {
-        guard Prefs.shared.peekOnWake, !model.locked, model.mode == .rest, model.activity == .idle, model.brief == nil,
+    /// The unlock offer: it rides under the wake glance and waits a little longer than the glance alone would.
+    private func show(_ offer: UnlockOffer) {
+        guard !model.locked, model.activity == .idle, model.brief == nil, model.mode == .rest || model.wakeGlance else { return }
+        withAnimation(Theme.island) { model.offer = offer }
+        if model.mode == .rest { glanceOnWake(force: true) }
+    }
+
+    func glanceOnWake(force: Bool = false) {
+        if model.wakeGlance && model.mode == .peek { return } // already showing (the offer opened it)
+        guard Prefs.shared.peekOnWake || force || model.offer != nil, !model.locked, model.mode == .rest, model.activity == .idle, model.brief == nil,
               CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
         model.wakeGlance = true
         set(.peek)
@@ -928,7 +957,8 @@ final class NotchController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self, self.model.wakeGlance, self.model.mode == .peek else { return }
                 // Stay while the pointer is on it; otherwise four seconds is enough.
-                if Date().timeIntervalSince(shown) > 4.2 && !self.shapeRect(margin: 2).contains(NSEvent.mouseLocation) { self.set(.rest) } else { later() }
+                // An offer gets nine seconds to be read; unanswered, it just goes (and still counts for today).
+                if Date().timeIntervalSince(shown) > (self.model.offer == nil ? 4.2 : 9) && !self.shapeRect(margin: 2).contains(NSEvent.mouseLocation) { self.model.offer = nil; self.set(.rest) } else { later() }
             }
         }
         later()

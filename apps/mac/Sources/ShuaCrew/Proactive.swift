@@ -1,3 +1,4 @@
+import ShuaCrewCore
 import AppKit
 import Foundation
 
@@ -86,8 +87,51 @@ final class Proactive {
         }
     }
 
+    /// Show the one offer for this unlock in the notch.
+    var offer: (UnlockOffer) -> Void = { _ in }
+    /// When the Mac was last locked (or this launch, for a login).
+    var awaySince = Date()
+
+    /// The one useful thing for this unlock or login, if any: chosen on the Mac from what's already here (reminders,
+    /// the next meeting, an interrupted task, the app you were working in), counted against two a day.
+    func offerOnUnlock(briefing: Bool, afterLogin: Bool = false) {
+        guard Prefs.shared.unlockOffer, !isLocked() else { return }
+        let d = UserDefaults.standard, now = Date()
+        let today = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
+        let shown = d.string(forKey: "shua.offerDay") == today ? d.integer(forKey: "shua.offerCount") : 0
+        let next = reminders.filter { $0.at > now }.min { $0.at < $1.at }
+        var task: String?
+        if let data = FileManager.default.contents(atPath: NSHomeDirectory() + "/.shuacrew/tasks.json"),
+           let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            task = list.last { $0["state"] as? String == "interrupted" }?["title"] as? String
+        }
+        let input = UnlockOffers.Input(now: now, awayMinutes: afterLogin ? 60 : now.timeIntervalSince(awaySince) / 60, shownToday: shown,
+                                       lastShown: d.object(forKey: "shua.offerAt") as? Date, briefing: briefing,
+                                       reminder: next.map { ($0.text, $0.at) }, meeting: Prefs.shared.meetingAlerts ? NextEvent.read() : nil,
+                                       meetingLead: Double(Prefs.shared.meetingLead), interruptedTask: task, lastWork: Activity.shared.lastWork())
+        guard let pick = UnlockOffers.pick(input) else { return }
+        d.set(today, forKey: "shua.offerDay"); d.set(shown + 1, forKey: "shua.offerCount"); d.set(now, forKey: "shua.offerAt")
+        Log.line("offer on unlock: \(pick.kind.rawValue) (\(shown + 1) of \(UnlockOffers.perDay) today)")
+        offer(pick)
+    }
+
     /// The Mac was just unlocked: the first time each morning, Shua briefs you.
     func unlocked() {
+        let briefing = willBrief()
+        offerOnUnlock(briefing: briefing)
+        guard briefing else { return }
+        runBrief()
+    }
+
+    private func willBrief() -> Bool {
+        guard Prefs.shared.morningBrief else { return false }
+        let hour = Calendar.current.component(.hour, from: Date())
+        guard (5..<12).contains(hour) else { return false }
+        let today = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        return UserDefaults.standard.string(forKey: "shua.lastBrief") != today
+    }
+
+    private func runBrief() {
         guard Prefs.shared.morningBrief else { return }
         let hour = Calendar.current.component(.hour, from: Date())
         guard (5..<12).contains(hour) else { return }

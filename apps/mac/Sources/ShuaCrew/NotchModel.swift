@@ -71,6 +71,10 @@ final class NotchModel: ObservableObject {
     @Published var listenStarted: Date?
     /// The Mac just woke or unlocked: a few seconds of the time, battery and what's next.
     @Published var wakeGlance = false
+    /// The one thing Shua offers when you unlock; shown under the wake glance, gone when dismissed or acted on.
+    @Published var offer: UnlockOffer?
+    var takeOffer: (UnlockOffer) -> Void = { _ in }
+    var dismissOffer: () -> Void = {}
     /// The morning brief, slid down from the notch as a sheet (weather, first meeting, email, today's focus).
     @Published var brief: AnswerCard?
     var dismissBrief: () -> Void = {}
@@ -203,7 +207,7 @@ final class NotchModel: ObservableObject {
                 : CGSize(width: notch.width + Self.ear * 1.2 * gaze + 22 * lean, height: notch.height + 3 * lean)
         case .peek:
             if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
-            if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84) }
+            if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
             let rows = CGFloat(min(activities.count, 3)) * 42
             return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 170 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
         case .listen:
@@ -247,7 +251,9 @@ enum Theme {
     static let dim = Color.white.opacity(0.70)
     static let faint = Color.white.opacity(0.08)
     static let line = Color.white.opacity(0.10)
-    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .rounded) }
+    /// San Francisco as Apple sets it: the standard design (not rounded), which the system switches between its Text
+    /// and Display cuts and tracks by size on its own. Regular reads a touch light on dark glass, so it's nudged up.
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight == .regular && size < 14 ? .medium : weight, design: .default) }
     static let spring = Animation.spring(response: 0.46, dampingFraction: 0.76) // a little give at the end, like the island
     static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.72)
     /// Summoning by voice: quick out of the notch with a soft overshoot, so it feels like it's leaning in to hear you.

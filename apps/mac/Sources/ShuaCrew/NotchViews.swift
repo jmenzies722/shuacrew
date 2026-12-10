@@ -484,7 +484,12 @@ struct PeekCard: View {
     var body: some View {
         Group {
             if let brief = m.brief { BriefSheet(m: m, card: brief) }
-            else if m.wakeGlance { WakeGlance() }
+            else if m.wakeGlance {
+                VStack(spacing: 10) {
+                    WakeGlance()
+                    if let offer = m.offer { OfferStrip(offer: offer, take: { m.takeOffer(offer) }, dismiss: m.dismissOffer).transition(.liquid) }
+                }
+            }
             else {
                 VStack(spacing: 6) {
                     ForEach(m.activities.suffix(3).reversed()) { a in ActivityRow(a: a) { m.endActivity(a.id) } }

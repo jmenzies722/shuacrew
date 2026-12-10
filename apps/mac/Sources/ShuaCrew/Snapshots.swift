@@ -271,6 +271,17 @@ enum Snapshots {
         withAnimation(Theme.spring) { m.turns = [seen] }
         await pause(5000)
         await shot(notch, "\(base)-pictures.png")
+        // The unlock offer, under the wake glance.
+        withAnimation(Theme.spring) { m.turns = []; m.mode = .rest }
+        await pause(500)
+        m.offer = UnlockOffers.pick(.init(now: Date(), awayMinutes: 45, shownToday: 0, lastWork: ("Xcode", "NotchViews.swift — ShuaCrew", 38)))
+        m.wakeGlance = true
+        withAnimation(Theme.island) { m.mode = .peek }
+        await pause(900)
+        await shot(notch, "\(base)-offer.png")
+        m.offer = nil; m.wakeGlance = false
+        withAnimation(Theme.spring) { m.mode = .rest }
+        await pause(400)
         withAnimation(Theme.spring) { m.turns = savedTurns; m.mode = .rest }
         m.playing = real
         await pause(600)

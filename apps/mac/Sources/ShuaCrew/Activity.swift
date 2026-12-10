@@ -38,6 +38,12 @@ final class Activity {
     }
 
     /// "10:02 Xcode — NotchViews.swift (6 min) · 10:08 Safari — Swift docs (2 min) …", newest last.
+    /// What you spent the most time in during the last stretch before now (for "pick up where you left off").
+    func lastWork() -> (app: String, window: String, minutes: Int)? {
+        guard Self.enabled, let top = entries.suffix(8).max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }) else { return nil }
+        return (top.app, top.window, Int(top.end.timeIntervalSince(top.start) / 60))
+    }
+
     func summary() -> String {
         guard Self.enabled else { return "" }
         sample()
