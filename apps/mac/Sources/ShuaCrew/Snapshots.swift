@@ -414,6 +414,41 @@ enum Snapshots {
         for _ in 1...3 { if await capture(wide, "\(base)-app-wide.png") { break }; await pause(400) }
         Log.line("app rehearsal: related pages \(SettingsPage.related(to: m.turns.last?.asked ?? "").map(\.rawValue)); window resizable \(NSApp.windows.contains { $0.styleMask.contains(.resizable) && $0.collectionBehavior.contains(.fullScreenAllowsTiling) })")
         m.turns = []
+        // The new glances, with made-up values (your battery, calendar and week are not photographed).
+        SettingsWindow.shared.hide()
+        for a in [LiveActivity(id: "battery", symbol: "battery.25", title: "Battery at 20%", detail: "Plug in soon", short: "20%", progress: 0.2, tint: .orange),
+                  LiveActivity(id: "headphones", symbol: "airpodspro", title: "Shua Airpods", detail: "L 80% · R 85% · Case 60%", short: "80%", tint: .teal),
+                  LiveActivity(id: "meeting", symbol: "video.fill", title: "Design review", detail: "Started 3:00 PM", short: "12m", tint: .green)] { notch.showActivity(a) }
+        let wasPlaying = m.playing; m.playing = nil
+        notch.set(.peek)
+        await pause(900)
+        await shot(notch, "\(base)-glances.png")
+        for id in ["battery", "headphones", "meeting"] { notch.endActivity(id) }
+        notch.showActivity(LiveActivity(id: "handoff", symbol: "iphone", title: "From your iPhone", detail: "Table for 4 at 8, Friday", short: "Ask", tint: .indigo, ask: "x"))
+        notch.showActivity(LiveActivity(id: "rain", symbol: "cloud.rain.fill", title: "Take an umbrella", detail: "70% chance of rain around Dentist", short: "70%", tint: .blue))
+        await pause(900)
+        await shot(notch, "\(base)-glances-2.png")
+        notch.endActivity("handoff"); notch.endActivity("rain")
+        m.playing = wasPlaying
+        let days = [WeekWrap.Day(date: "a", seconds: ["Xcode": 41_000, "Safari": 16_000, "Figma": 9_000], asks: 46, songs: Array(repeating: "Lo Mein — Lil Uzi Vert", count: 31))]
+        if let card = Glances.shared.weekCard(days, streak: 5) {
+            let was = notch.frozen; notch.frozen = true
+            _ = notch.showSheet(card, force: true); await pause(1100); await shot(notch, "\(base)-week.png"); m.dismissBrief()
+            if let day = AnswerCard(["kind": "brief", "title": "Rest of today", "subtitle": "Thursday, 10 December", "items": [
+                ["title": "Design review", "detail": "3:00 – 3:30 PM · Zoom", "symbol": "record.circle"], ["title": "Dentist", "detail": "5:15 – 6:00 PM · High St", "symbol": "calendar"]]]) {
+                await pause(500); _ = notch.showSheet(day, force: true); await pause(1100); await shot(notch, "\(base)-day-plan.png"); m.dismissBrief()
+            }
+            notch.frozen = was; await pause(400)
+        }
+        let dry = NSTemporaryDirectory() + "shua-note-dry.html"
+        setenv("SHUACREW_NOTE_DRY", dry, 1)
+        let noted = await QuickNote.save("Landlord called about the boiler")
+        unsetenv("SHUACREW_NOTE_DRY")
+        let guestSaid = notch.setGuest(true); let hidEye = !m.eye
+        await pause(300)
+        notch.openPanel(.nudge); await pause(700); await shot(notch, "\(base)-guest.png")
+        notch.setGuest(false); notch.close(); await pause(400)
+        Log.line("ideas rehearsal: note \(noted ?? "failed") (\((try? String(contentsOfFile: dry, encoding: .utf8))?.contains("Landlord") == true)); guest on \(guestSaid.hasPrefix("Guest mode is on")), eye off \(hidEye), back \(!m.guest && !Guest.on); day card \(DayPlan.card() != nil); browser video \(SparkHands.browserRunning() ? "browser open" : "no browser") (not read)")
         // Shua's own cursor, on a made-up button: nothing is clicked and your pointer isn't touched.
         let ghost = await GhostHands.shared.demo()
         await pause(250)

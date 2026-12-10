@@ -32,7 +32,7 @@ final class ScreenRewind {
 
     private func tick() async {
         guard Self.enabled else { if !store.moments.isEmpty { store.forget() }; return }
-        guard !locked, !busy else { return }
+        guard !locked, !busy, !Guest.on else { return }
         _ = await readNow()
     }
 

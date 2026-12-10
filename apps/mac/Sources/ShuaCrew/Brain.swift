@@ -206,6 +206,11 @@ final class Brain {
     }
 
     /// The Mac has been locked a while: at night, with jobs queued, the overnight shift starts (the brain decides).
+    func guest(_ on: Bool) {
+        guard ready else { return }
+        Task { _ = try? await URLSession.shared.data(for: request("/guest", ["on": on])) }
+    }
+
     func night(locked: Bool) {
         guard ready else { return }
         Task { _ = try? await URLSession.shared.data(for: request("/night", ["locked": locked])) }

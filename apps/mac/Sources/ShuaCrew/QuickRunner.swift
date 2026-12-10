@@ -9,7 +9,7 @@ enum QuickRunner {
     static func allowedLocked(_ c: QuickCommand) -> Bool {
         switch c {
         case .media, .volume, .volumeStep, .mute, .time, .date, .timer, .cancelTimer: true
-        case .open, .darkMode, .undo, .remind: false
+        case .open, .darkMode, .undo, .remind, .focus, .note, .guest, .day: false
         }
     }
 
@@ -20,6 +20,11 @@ enum QuickRunner {
         default: true
         }
     }
+
+    /// Set by the notch: guest mode and the day sheet live there.
+    static var onGuest: (Bool) -> String = { _ in "" }
+    static var onDay: () -> String? = { nil }
+    static var isPlaying: () -> Bool = { false }
 
     static func run(_ c: QuickCommand, timer: (Double, String?) -> String, remind: (String, Date) -> String = { _, _ in "" }) async -> String? {
         switch c {
@@ -58,6 +63,14 @@ enum QuickRunner {
             return "I'll remind you to \(text.prefix(1).lowercased() + text.dropFirst()) in \(mins >= 60 && mins % 60 == 0 ? "\(mins / 60) hour\(mins == 60 ? "" : "s")" : mins > 0 ? "\(mins) minute\(mins == 1 ? "" : "s")" : "\(seconds) seconds")."
         case .undo:
             return await UndoLog.shared.undo()
+        case .focus(let minutes):
+            return FocusSession.start(minutes: minutes, timer: timer, playing: isPlaying())
+        case .note(let text):
+            return await QuickNote.save(text)
+        case .guest(let on):
+            return onGuest(on)
+        case .day:
+            return onDay()
         case .time:
             return "It's " + Date().formatted(date: .omitted, time: .shortened) + "."
         case .date:

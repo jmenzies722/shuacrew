@@ -16,6 +16,10 @@ public enum QuickCommand: Equatable, Sendable {
     case date
     case undo
     case remind(seconds: Int, text: String)
+    case focus(minutes: Int)      // a focus session: timer, soundtrack, your Focus shortcut
+    case note(String)             // straight into Notes, with where you were
+    case guest(Bool)              // guest mode on/off
+    case day                      // the rest of today, as a sheet
 
     public static func parse(_ raw: String) -> QuickCommand? {
         var s = raw.lowercased()
@@ -26,12 +30,27 @@ public enum QuickCommand: Equatable, Sendable {
         for tail in [" please", " thanks", " thank you", " for me", " shua"] where s.hasSuffix(tail) { s = String(s.dropLast(tail.count)) }
         s = s.trimmingCharacters(in: .whitespaces)
         let words = s.split(separator: " ").map(String.init)
+        // "note that the landlord called", "take a note: buy filters": your own words, kept as you said them.
+        for lead in ["make a note that ", "make a note ", "take a note that ", "take a note ", "quick note ", "note that ", "note to self ", "note "] where s.replacingOccurrences(of: ":", with: "").hasPrefix(lead) {
+            let low = raw.lowercased()
+            guard let r = low.range(of: lead.trimmingCharacters(in: .whitespaces)) else { break }
+            let said = String(raw[raw.index(raw.startIndex, offsetBy: low.distance(from: low.startIndex, to: r.upperBound))...])
+                .trimmingCharacters(in: CharacterSet(charactersIn: " :,.-"))
+            return said.count >= 3 ? .note(said) : nil
+        }
         // "remind me in 20 minutes to stretch", "remind me to drink water in an hour": a relative time only.
         if s.hasPrefix("remind me ") { return reminder(s) }
         // Short and single: "and", "then", "but" mean there's more to do than one quick thing.
         guard !words.isEmpty, words.count <= 7, !words.contains(where: { ["and", "then", "but", "also", "after", "if", "why", "who", "how"].contains($0) }) else { return nil }
 
+        // "focus", "pomodoro", "focus for 50 minutes", "start a focus session"
+        if s.range(of: #"^(start )?(a )?(focus|pomodoro)( session| timer| mode)?( for)?( \d+( minutes?| mins?)?)?$"#, options: .regularExpression) != nil {
+            return .focus(minutes: max(1, min(180, number(in: words) ?? 25)))
+        }
         switch s {
+        case "guest mode", "guest mode on", "turn on guest mode", "start guest mode": return .guest(true)
+        case "guest mode off", "turn off guest mode", "end guest mode", "stop guest mode": return .guest(false)
+        case "my day", "show my day", "what's left today", "what's on today", "rest of my day", "what's next today": return .day
         case "pause", "pause the music", "pause music", "pause it", "stop the music", "stop music", "pause the song": return .media("pause")
         case "play", "resume", "play music", "resume music", "resume the music", "unpause", "play the music", "keep playing": return .media("play")
         case "next", "next song", "next track", "skip", "skip this", "skip song", "skip this song", "skip it", "skip track": return .media("next")

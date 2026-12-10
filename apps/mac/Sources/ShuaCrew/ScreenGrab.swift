@@ -85,6 +85,7 @@ struct GrabChips: View {
         ("text.magnifyingglass", "Explain", "Explain what's in this screenshot, simply. If it's an error, say the cause and the fix."),
         ("character.bubble", "Translate", "Translate the text in this screenshot into English (or, if it's already English, into the language I most likely want). Show the translation as a note card."),
         ("doc.on.doc", "Copy text", "Copy all the text in this screenshot to my clipboard, exactly, and say how many words it was."),
+        ("ticket", "File a ticket", "Write a ticket from this screenshot: a clear title, what happened, what was expected and the steps, with the exact text from the picture. Show it to me first; create it in Linear only after I say yes."),
         ("bolt.fill", "Do it", "Act on what's in this screenshot: if it's an error, fix it; if it's a task, a form or a link, do it for me. Ask before anything that sends, buys or deletes."),
     ]
     var body: some View {

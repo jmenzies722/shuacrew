@@ -174,6 +174,12 @@ final class NotchController {
         proactive.night = { [weak self] in self?.brain.night(locked: true) }
         proactive.nightSheet = { [weak self] in await self?.brain.nightSheet().flatMap { AnswerCard($0) } }
         proactive.nightShown = { [weak self] in self?.brain.nightShown() }
+        QuickRunner.onGuest = { [weak self] on in self?.setGuest(on) ?? "" }
+        QuickRunner.onDay = { [weak self] in self?.showDay() == true ? "Here's the rest of today." : nil }
+        QuickRunner.isPlaying = { [weak self] in self?.model.playing?.playing == true }
+        model.setGuest = { [weak self] on in _ = self?.setGuest(on) }
+        ClipHistory.shared.onRemote = { text in Glances.shared.handoff(text) }
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil { Glances.shared.start(self) }
         TrophyCase.shared.load()
         TrophyCase.shared.onWin = { [weak self] _ in self?.flash(.proud); self?.celebrate() }
         Soundtrack.shared.isLocked = { [weak self] in self?.model.locked ?? true }
@@ -428,7 +434,7 @@ final class NotchController {
         close()
     }
 
-    private func set(_ mode: NotchModel.Mode) {
+    func set(_ mode: NotchModel.Mode) {
         if mode != .rest && model.mode == .rest && model.playing != nil { refreshMusic() } // fresh position for the scrubber
         withAnimation(mode == .listen || model.mode == .listen ? Theme.island : Theme.spring) {
             model.mode = mode
@@ -536,6 +542,27 @@ final class NotchController {
             self.model.dismissBrief()
         }
         return true
+    }
+
+    var micOurs: Bool { voice.listening || dictating }
+
+    /// Guest mode: the screen isn't sent, nothing is remembered or kept, and the conversation starts clean both ways.
+    @discardableResult func setGuest(_ on: Bool) -> String {
+        guard on != model.guest else { return on ? "Guest mode is already on." : "Guest mode is already off." }
+        Guest.on = on
+        if on { eyeBeforeGuest = model.eye; model.eye = false } else { model.eye = eyeBeforeGuest }
+        withAnimation(Theme.spring) { model.guest = on; model.turns = [] }
+        brain.guest(on)
+        Log.line("guest mode \(on ? "on" : "off")")
+        return on ? "Guest mode is on. Nothing is remembered, and I won't look at the screen unless asked." : "Guest mode is off. Welcome back."
+    }
+    private var eyeBeforeGuest = true
+
+    /// The rest of today, as a sheet under the notch.
+    @discardableResult func showDay() -> Bool {
+        guard !model.locked, let card = DayPlan.card() else { return false }
+        if model.mode == .open { close() }
+        return showSheet(card, force: true)
     }
 
     private var planWork: DispatchWorkItem?
@@ -779,6 +806,8 @@ final class NotchController {
         } else if swipe.y > 45 && swipe.y > abs(swipe.x) * 1.4 {
             // Fingers moved down: pull Shua open.
             swipeDone = true
+            // Already open with nothing asked: a second pull shows the rest of today.
+            if model.mode == .open, model.turns.isEmpty, model.attachments.isEmpty { showDay(); return }
             showSwipe("open")
             openPanel()
         } else if swipe.y < -45 && model.mode == .peek {
@@ -983,7 +1012,8 @@ final class NotchController {
                 withAnimation(Theme.snappy) { self.model.playing = p }
             }
             if command == "love" { withAnimation(Theme.snappy) { self.model.loved = true } }
-            Task.detached { _ = SparkHands.media(["command": command]) }
+            if let app = self.model.playing?.app, SparkHands.browsers.contains(app) { Task.detached { SparkHands.browserCommand(app, command) } }
+            else { Task.detached { _ = SparkHands.media(["command": command]) } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.refreshMusic() }
         }
         model.mediaDo = { [weak self] args in
@@ -1012,10 +1042,11 @@ final class NotchController {
         model.seek = { [weak self] seconds in
             guard let self else { return }
             if var p = self.model.playing { p.position = seconds; p.stamp = Date(); self.model.playing = p }
-            Task.detached { _ = SparkHands.media(["command": "seek", "seconds": seconds]) }
+            if let app = self.model.playing?.app, SparkHands.browsers.contains(app) { Task.detached { SparkHands.browserCommand(app, "seek", seconds: seconds) } }
+            else { Task.detached { _ = SparkHands.media(["command": "seek", "seconds": seconds]) } }
         }
         model.openPlayer = { [weak self] in
-            let id = self?.model.playing?.app == "Spotify" ? "com.spotify.client" : "com.apple.Music"
+            let id = ["Spotify": "com.spotify.client", "Google Chrome": "com.google.Chrome", "Safari": "com.apple.Safari"][self?.model.playing?.app ?? ""] ?? "com.apple.Music"
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
@@ -1462,8 +1493,7 @@ final class NotchController {
             }
             SpeedLog.shared.add(answer: Int(Date().timeIntervalSince(askedAt) * 1000))
             SpeedLog.shared.finish(brainMs: ms, failed: false)
-            ChatHistory.shared.add(model.turns[i])
-            TrophyCase.shared.asked()
+            if !model.guest { ChatHistory.shared.add(model.turns[i]); TrophyCase.shared.asked() }
             if !speak { Sounds.play(.done) } // a spoken answer is its own "done"
             flash(.happy)
             if speak { voice.flush() }
@@ -1511,7 +1541,11 @@ final class NotchController {
 
     func refreshMusic() {
         Task {
-            let now = await Task.detached { SparkHands.nowPlaying() }.value
+            var found = await Task.detached { SparkHands.nowPlaying() }.value
+            // Nothing playing in Music or Spotify: a video in the browser counts too.
+            if Glances.on("browserPlaying"), found?["playing"] as? Bool != true, let tab = await Task.detached(operation: { SparkHands.browserPlaying() }).value,
+               found == nil || tab["playing"] as? Bool == true { found = tab }
+            let now = found
             guard let now else { withAnimation(Theme.spring) { model.playing = nil }; return }
             let title = now["title"] as? String ?? "", artist = now["artist"] as? String ?? ""
             let sameTrack = model.playing?.title == title && model.playing?.artist == artist
@@ -1528,7 +1562,7 @@ final class NotchController {
             playing.tint = sameTrack && model.playing?.art != nil ? model.playing!.tint : art.map(Theme.tint(of:)) ?? Theme.accent
             playing.position = now["position"] as? Double ?? 0
             playing.duration = now["duration"] as? Double ?? 0
-            if !sameTrack { model.loved = false }
+            if !sameTrack { model.loved = false; if playing.playing { Glances.shared.song(title, artist) } }
             withAnimation(Theme.spring) { model.playing = playing }
         }
     }

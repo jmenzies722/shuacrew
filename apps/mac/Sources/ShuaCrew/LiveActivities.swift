@@ -19,6 +19,8 @@ struct LiveActivity: Identifiable, Equatable {
     var tint: Color = .blue
     var finished = false
     var updated = Date()
+    /// Tapping the row asks Shua this.
+    var ask: String? = nil
 }
 
 @MainActor
@@ -124,6 +126,7 @@ struct ActivityGlyph: View {
 struct ActivityRow: View {
     var a: LiveActivity
     var end: () -> Void
+    var tap: (() -> Void)? = nil
     var body: some View {
         HStack(spacing: 9) {
             ActivityGlyph(a: a, size: 22)
@@ -138,6 +141,8 @@ struct ActivityRow: View {
         }
         .padding(.horizontal, 9).frame(height: 36)
         .glass(12, tint: a.tint)
+        .contentShape(Rectangle())
+        .onTapGesture { tap?() }
     }
 }
 

@@ -146,6 +146,9 @@ final class NotchModel: ObservableObject {
     @Published var volume: Double = 50
     @Published var sleepUntil: Date?
     var mediaDo: ([String: Any]) -> Void = { _ in }
+    /// Guest mode: someone else is using the Mac.
+    @Published var guest = false
+    var setGuest: (Bool) -> Void = { _ in }
     var setVolume: (Double) -> Void = { _ in }
     var setSleep: (MediaSmart.Sleep?) -> Void = { _ in }
     var readPlayerModes: () -> Void = {}

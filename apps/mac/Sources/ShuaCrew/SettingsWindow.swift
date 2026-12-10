@@ -184,7 +184,15 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             // Up under the title bar, so the window buttons sit inside the glass, as in Apple's own apps.
             sidebar.ignoresSafeArea(.container, edges: .top)
-            if page == .chats {
+            if notch.guest && [.chats, .brain, .knowledge].contains(page) {
+                VStack(spacing: 10) {
+                    Image(systemName: "person.fill.questionmark").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                    Text("Guest mode is on").font(Theme.font(18, .bold))
+                    Text("Chats, memory and what Shua knows about this Mac are hidden.").font(Theme.font(13)).foregroundStyle(.white.opacity(0.6))
+                    Button("End guest mode") { notch.setGuest(false) }.buttonStyle(PillStyle(primary: true)).padding(.top, 6)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if page == .chats {
                 ChatsPane(notch: notch, history: ChatHistory.shared).transition(.opacity)
             } else if page == .brain {
                 BrainPane(notch: notch).ignoresSafeArea(.container, edges: .top).transition(.opacity)
@@ -553,6 +561,17 @@ struct SettingsView: View {
                 }
                 Row("Expressive eyes", symbol: "face.smiling", color: .yellow) { Toggle("", isOn: $prefs.moods).labelsHidden().toggleStyle(GlassSwitch()) }
                     .help("Sleepy late at night, a squint on long jobs, a smile when an answer lands, a wink when a background task finishes.")
+                ForEach([("glances", "Battery and headphones glance", "battery.75", "The battery at 20% and 10%, charging, and your headphones' levels when they connect, in the notch for a few seconds."),
+                         ("weatherEdge", "Rain before you leave", "cloud.rain.fill", "Up to an hour before your next event, the notch says if rain is likely. Uses your location only if you've already allowed it; a rounded position goes to Open-Meteo."),
+                         ("handoff", "Copied on your iPhone", "iphone", "Copy on your iPhone and the notch offers to do something with it. Tap the row to ask Shua."),
+                         ("meetingMode", "Meeting mode", "video.fill", "While a call app is using the microphone, the notch shows the call and how long it has run, then offers to start notes."),
+                         ("browserPlaying", "YouTube in the player", "play.rectangle.fill", "A YouTube video in Chrome or Safari shows in the notch player. Needs Allow JavaScript from Apple Events in that browser."),
+                         ("focusMusic", "Music with a focus session", "headphones", "Say \"focus\" or \"focus for 50 minutes\": a timer starts, music for deep work plays if nothing is playing, and a shortcut named Shua Focus runs if you have one."),
+                         ("weekWrap", "Your week on Sunday", "calendar.badge.clock", "Sunday evening: time at the Mac, top apps, songs and your streak. Kept on this Mac in ~/.shuacrew/week.json.")], id: \.0) { key, title, symbol, help in
+                    Row(title, symbol: symbol, color: .teal) {
+                        Toggle("", isOn: Binding(get: { Glances.on(key) }, set: { UserDefaults.standard.set($0, forKey: "shua." + key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }.help(help)
+                }
                 Row("Pet eyes", symbol: "eyes", color: .mint) { Toggle("", isOn: $prefs.pet).labelsHidden().toggleStyle(GlassSwitch()) }
                     .help("Left alone, the notch's eyes follow your pointer, look around when it has been still a while, and doze off after five minutes. Moving the pointer wakes it.")
                 Row("Confetti and dancing", symbol: "party.popper.fill", color: .pink) { Toggle("", isOn: $prefs.celebrate).labelsHidden().toggleStyle(GlassSwitch()) }

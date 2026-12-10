@@ -523,7 +523,8 @@ struct MoreMenu: View {
             menu.addItem(i)
         }
         item(m.muted ? "Unmute Shua" : "Mute Shua", m.muted ? "speaker.wave.2" : "speaker.slash") { m.muted.toggle() }
-        item("All Chats", "bubble.left.and.bubble.right") { m.openChats() }
+        item(m.guest ? "End Guest Mode" : "Guest Mode", m.guest ? "person.fill.checkmark" : "person.fill.questionmark") { m.setGuest(!m.guest) }
+        if !m.guest { item("All Chats", "bubble.left.and.bubble.right") { m.openChats() } }
         menu.addItem(.separator())
         item("Settings…", "gearshape") { m.openSettings() }
         item("Close", "xmark") { m.close() }
@@ -547,7 +548,7 @@ struct PeekCard: View {
             }
             else {
                 VStack(spacing: 6) {
-                    ForEach(m.activities.suffix(3).reversed()) { a in ActivityRow(a: a) { m.endActivity(a.id) } }
+                    ForEach(m.activities.suffix(3).reversed()) { a in ActivityRow(a: a, end: { m.endActivity(a.id) }, tap: a.ask.map { q in { m.endActivity(a.id); m.submit(q) } }) }
                     if let p = m.playing { music(p) } else { idle }
                 }
             }
@@ -1255,7 +1256,7 @@ struct InputBar: View {
                 if m.activity == .listening {
                     LiveTranscript(text: m.heard, placeholder: "Listening…", size: 14, lines: 1, maxChars: 58)
                 } else {
-                    TextField("", text: $m.input, prompt: Text(m.turns.isEmpty ? "Ask Shua anything, or hold ⌃⌥ to talk" : "Reply, or ask something new").foregroundStyle(Theme.dim))
+                    TextField("", text: $m.input, prompt: Text(m.guest ? "Guest mode: nothing is remembered" : m.turns.isEmpty ? "Ask Shua anything, or hold ⌃⌥ to talk" : "Reply, or ask something new").foregroundStyle(Theme.dim))
                         .textFieldStyle(.plain)
                         .font(Theme.font(14.5))
                         .foregroundStyle(Theme.ink)

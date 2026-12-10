@@ -81,6 +81,7 @@ struct SmartRow: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            if p.app == "Music" || p.app == "Spotify" {
             Control(symbol: "shuffle", size: 12.5, width: 32, tint: m.shuffle ? p.tint : .white.opacity(0.5), help: m.shuffle ? "Shuffle is on" : "Shuffle") {
                 withAnimation(Theme.snappy) { m.shuffle.toggle() }
                 m.mediaDo(["command": "shuffle", "on": m.shuffle])
@@ -89,6 +90,7 @@ struct SmartRow: View {
                     help: m.repeatMode == "off" ? "Repeat" : m.repeatMode == "one" ? "Repeating this song" : "Repeating all") {
                 withAnimation(Theme.snappy) { m.repeatMode = MediaSmart.nextRepeat(m.repeatMode) }
                 m.mediaDo(["command": "repeat", "mode": m.repeatMode])
+            }
             }
             Menu {
                 Button("Stop in 15 minutes") { m.setSleep(.minutes(15)) }

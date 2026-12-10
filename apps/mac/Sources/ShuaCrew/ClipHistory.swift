@@ -45,7 +45,7 @@ final class ClipHistory: ObservableObject {
         let board = NSPasteboard.general
         guard board.changeCount != seen else { return }
         seen = board.changeCount
-        guard Self.enabled, Date() > skipUntil else { return }
+        guard Self.enabled, !Guest.on, Date() > skipUntil else { return }
         let types = Set((board.types ?? []).map(\.rawValue))
         guard types.isDisjoint(with: Self.secret) else { return }
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
@@ -61,7 +61,10 @@ final class ClipHistory: ObservableObject {
         clips.removeAll { ($0.text != nil && $0.text == clip.text) || (!$0.files.isEmpty && $0.files == clip.files) }
         clips.insert(clip, at: 0)
         if clips.count > 10 { clips.removeLast(clips.count - 10) }
+        // Copied on your iPhone or iPad (Universal Clipboard marks it): the notch offers to do something with it.
+        if types.contains("com.apple.is-remote-clipboard"), let text = clip.text { onRemote(text) }
     }
+    var onRemote: (String) -> Void = { _ in }
 
     /// Put a clip back on the clipboard (it becomes the newest).
     func copy(_ clip: Clip) {
@@ -139,6 +142,16 @@ struct ClipboardPanel: View {
             Spacer(minLength: 4)
             if copied == clip.id {
                 Label("Copied", systemImage: "checkmark").font(Theme.font(11, .semibold)).foregroundStyle(Color.green).transition(.opacity)
+            }
+            if let text = clip.text {
+                Menu {
+                    Button("Paste as plain text") { m.showClips = false; Task { _ = await PromptPaste.paste(text) } }
+                    Button("Paste a summary") { m.showClips = false; m.submit("Summarize this in two sentences, then paste only the summary into the field I'm in with the prompt tool. No commentary.\n\n\(text.prefix(6000))") }
+                    Button("Paste in English") { m.showClips = false; m.submit("Translate this into English (if it's already English, into Spanish), then paste only the translation into the field I'm in with the prompt tool. No commentary.\n\n\(text.prefix(6000))") }
+                } label: {
+                    Label("Paste as", systemImage: "doc.on.clipboard").font(Theme.font(11, .semibold)).foregroundStyle(Theme.ink.opacity(0.75))
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Paste it plain, as a summary, or translated")
             }
             if clip.text != nil {
                 Button {

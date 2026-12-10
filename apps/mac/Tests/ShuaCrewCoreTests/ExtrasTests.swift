@@ -1,0 +1,56 @@
+import Foundation
+import Testing
+@testable import ShuaCrewCore
+
+@Suite struct ExtrasTests {
+    @Test func batteryAlertsOnceEachWay() {
+        #expect(Glance.batteryAlert(percent: 20, charging: false, last: 21) == 20)
+        #expect(Glance.batteryAlert(percent: 19, charging: false, last: 20) == nil)
+        #expect(Glance.batteryAlert(percent: 9, charging: false, last: 11) == 10)
+        #expect(Glance.batteryAlert(percent: 9, charging: true, last: 11) == nil)
+        #expect(Glance.batteryAlert(percent: 20, charging: false, last: nil) == nil)
+    }
+    @Test func podsBattery() {
+        let json = #"{"SPBluetoothDataType":[{"device_connected":[{"Shua Airpods":{"device_batteryLevelLeft":"80%","device_batteryLevelRight":"85%","device_batteryLevelCase":"60%"}}],"device_not_connected":[{"Mouse":{}}]}]}"#
+        #expect(Glance.pods(json: Data(json.utf8), named: "Shua Airpods") == "L 80% · R 85% · Case 60%")
+        #expect(Glance.pods(json: Data(json.utf8), named: "Mouse") == nil)
+    }
+    @Test func rainInTheHour() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let at = cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 15, minute: 40))!
+        #expect(Glance.rain(times: ["2026-12-10T14:00", "2026-12-10T15:00"], chances: [10, 70], at: at, calendar: cal) == 70)
+        #expect(Glance.rainLine(chance: 70, event: "Dentist") == "70% chance of rain around Dentist")
+        #expect(Glance.rainLine(chance: 30, event: "Dentist") == nil)
+    }
+    @Test func handoff() {
+        #expect(Glance.handoffAsk("https://swift.org/blog").contains("short version"))
+        #expect(Glance.handoffAsk("Table for 4 at 8").contains("most useful thing"))
+    }
+    @Test func meetingNeedsTwoLooks() {
+        var m = MeetingMode(); let t = Date(timeIntervalSince1970: 0)
+        #expect(m.tick(inCall: true, now: t) == nil)
+        #expect(m.tick(inCall: true, now: t) == .started)
+        #expect(m.tick(inCall: false, now: t.addingTimeInterval(600)) == nil)
+        #expect(m.tick(inCall: true, now: t.addingTimeInterval(605)) == nil) // a blip isn't the end
+        #expect(m.tick(inCall: false, now: t.addingTimeInterval(1200)) == nil)
+        #expect(m.tick(inCall: false, now: t.addingTimeInterval(1205)) == .ended(minutes: 20))
+    }
+    @Test func weekWrap() {
+        let days = [WeekWrap.Day(date: "2026-12-08", seconds: ["Xcode": 7200, "Safari": 1800], asks: 4, songs: ["Lo Mein — Lil Uzi Vert", "XO Tour Llif3 — Lil Uzi Vert"]),
+                    WeekWrap.Day(date: "2026-12-09", seconds: ["Xcode": 3600], asks: 2, songs: ["Nights — Frank Ocean"])]
+        let rows = WeekWrap.rows(days, streak: 5)
+        #expect(rows.map(\.title) == ["3 h 30 min at the Mac", "Xcode", "Safari", "Shua helped 6 times", "3 songs", "5 days in a row"])
+        #expect(rows[4].detail == "Most played: Lil Uzi Vert")
+        #expect(WeekWrap.rows([WeekWrap.Day(date: "x", seconds: ["A": 60])], streak: 0).isEmpty)
+        #expect(WeekWrap.due(weekday: 1, hour: 17, shown: "", today: "d")); #expect(!WeekWrap.due(weekday: 2, hour: 18, shown: "", today: "d")); #expect(!WeekWrap.due(weekday: 1, hour: 18, shown: "d", today: "d"))
+    }
+    @Test func quickWords() {
+        #expect(QuickCommand.parse("Note that the landlord called about the Boiler") == .note("the landlord called about the Boiler"))
+        #expect(QuickCommand.parse("take a note: buy filters and tape") == .note("buy filters and tape"))
+        #expect(QuickCommand.parse("focus for 50 minutes") == .focus(minutes: 50)); #expect(QuickCommand.parse("pomodoro") == .focus(minutes: 25))
+        #expect(QuickCommand.parse("focus music") == nil)
+        #expect(QuickCommand.parse("guest mode") == .guest(true)); #expect(QuickCommand.parse("turn off guest mode") == .guest(false))
+        #expect(QuickCommand.parse("what's left today?") == .day)
+        #expect(QuickNoteText.html("Buy <filters>", app: "Safari", window: "Amazon", when: "Thu 3:00 pm").contains("in Safari — Amazon"))
+    }
+}

@@ -201,3 +201,15 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `SettingsPage.related(to:)` page chips. Ghost cursor is a frosted round dot with a dark name tag and a rounded
   highlight that wraps the control (no arrow, no brackets); after a hand action your real pointer is warped back
   (`shua.keepPointer`, on by default; AX presses never move it). The ghost panel is capturable only in snapshot runs.
+- More ideas (2026-12-10, `MoreIdeas.swift`, `ShuaCrewCore/Extras.swift`; NOT `Extras.swift`, which holds the timer):
+  `Glances` (60 s and 6 s timers, each a `shua.*` toggle in Settings, default on): battery at 20/10% and charging,
+  headphone levels on connect (`system_profiler`), rain before the next event (Open-Meteo, only if location is already
+  allowed), "From your iPhone" (Universal Clipboard marker in `ClipHistory`; row tap asks Shua via `LiveActivity.ask`),
+  meeting mode (`MeetingMode`: a call app holding the mic, two looks; notes offer after 3+ min), weekly wrap
+  (`~/.shuacrew/week.json`, Sunday 17:00 sheet). Quick commands: `note …` → `QuickNote` (Notes, with app/window;
+  `SHUACREW_NOTE_DRY=<file>`), `focus`/`pomodoro` → `FocusSession` (timer, deep-work music if nothing plays, runs a
+  shortcut named "Shua Focus" if present), `guest mode` → `NotchController.setGuest` (`Guest.on`: eye off, no chat
+  history/trophies/clips/rewind/week, brain `/guest` resets with no memory, profile, lessons or skills), `my day` →
+  `DayPlan.card` (also a second pull-down on the empty open notch). Clipboard rows have "Paste as" (plain, summary,
+  English). Grab chips add "File a ticket". YouTube in Chrome/Safari shows in the player (`SparkHands.browserPlaying`,
+  needs Allow JavaScript from Apple Events; polled only while nothing else plays).

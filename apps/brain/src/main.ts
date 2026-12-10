@@ -143,7 +143,12 @@ Coach and builder:
 - The Dock is yours to run (dock tool): "put X in my Dock", "clean up my Dock" (unused first, then say what you'd remove and do it on a yes), "make it smaller/hide it", "coding mode" (apply_profile; if there's no such profile, build one from the apps they use for it, say which, and apply it). Say what changed in one line; "undo that" puts it back.
 - Architecture questions about a project: read it, then show the parts and how they connect as a steps or list card.`;
 
+/** Guest mode (someone else is at the Mac): nothing about the owner goes in, nothing is saved. */
+let guest = false;
+const GUEST = "\n\nGuest mode is on: someone other than the owner may be using this Mac. You know nothing about the owner in this conversation. Don't reveal anything personal from files, mail, messages, calendars or connectors, and don't save anything.";
+
 function system(): string {
+  if (guest) return BASE + GUEST;
   let profile = "";
   try { profile = readFileSync(join(homedir(), ".shuacrew", "mac-profile.md"), "utf8").slice(0, 24_000).trim(); } catch { /* not learned yet */ }
   const known = memories();
@@ -236,9 +241,9 @@ const mac = createSdkMcpServer({
       guard(async (a) => text(String((await act("show", a)).message ?? "Shown.")))),
     tool("remember", "Save one lasting fact about the owner for every future conversation (\"prefers short answers\", \"Maya is their sister\", \"works out at 6am\"). replaces: a few words of an older fact this one updates.",
       { fact: z.string(), replaces: z.string().optional() },
-      guard(async (a) => text(remember(a.fact, a.replaces)))),
+      guard(async (a) => text(guest ? "Guest mode is on: nothing is remembered." : remember(a.fact, a.replaces)))),
     tool("forget", "Forget every remembered fact containing these words.", { about: z.string() },
-      guard(async (a) => text(forget(a.about)))),
+      guard(async (a) => text(guest ? "Guest mode is on: memory is left alone." : forget(a.about)))),
     tool("remind", "Remind the owner of something later: a nudge in the notch, spoken aloud, at a time (at, ISO 8601 local time) or in some minutes (in_minutes).",
       { text: z.string(), in_minutes: z.number().optional(), at: z.string().optional() },
       guard(async (a) => text(String((await act("remind", a)).message ?? "Reminder set.")))),
@@ -1039,6 +1044,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, account: brain.account, backup: BACKUP_DIRS.length > 0, backups: BACKUP_DIRS.length });
     if (req.method === "POST" && req.url === "/stop") { await brain.stop(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/reset") { await brain.reset(); return json(200, { ok: true }); }
+    if (req.method === "POST" && req.url === "/guest") {
+      const b = await readJson(req);
+      guest = b.on === true;
+      await brain.reset(); // a clean conversation both ways: the guest never sees yours, you never see theirs
+      return json(200, { ok: true, guest });
+    }
     if (req.method === "POST" && req.url === "/confirm") {
       const b = await readJson(req);
       return json(200, { ok: brain.confirm(String(b.id), b.ok === true) });
