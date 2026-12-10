@@ -118,7 +118,7 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
  */
 export function judgeLocked(tool: string, input: Record<string, unknown>): Verdict {
   const name = tool.replace(/^mcp__mac__/, "");
-  if (name === "media" || name === "WebSearch" || name === "WebFetch" || name === "timer" || name === "show" || name === "live") return { kind: "allow" };
+  if (name === "media" || name === "WebSearch" || name === "WebFetch" || name === "timer" || name === "show" || name === "live" || name === "weather") return { kind: "allow" };
   // Web search is loaded on demand: let it (and only it) be loaded.
   if (name === "ToolSearch" && /^select:(WebSearch|WebFetch)(,(WebSearch|WebFetch))*$/.test(String(input.query ?? "").replace(/\s/g, ""))) return { kind: "allow" };
   if (name === "system" && /^(volume|mute)$/.test(String(input.action ?? ""))) return { kind: "allow" };

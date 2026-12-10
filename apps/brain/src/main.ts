@@ -17,12 +17,18 @@ import { learn } from "./learning.ts";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { judge, judgeLocked } from "./policy.ts";
+import { pickModel } from "./route.ts";
+import { card as weatherCard, forecast, summary as weatherSummary } from "./weather.ts";
 
 const PORT = Number(process.env.SHUA_PORT ?? 7460);
 const TOKEN = process.env.SHUA_TOKEN ?? "";
 const ACT = process.env.SHUA_ACT_URL ?? ""; // the app's own action server: screen, clicks, keys, media
 const ACT_TOKEN = process.env.SHUA_ACT_TOKEN ?? "";
 const MODEL = process.env.SHUA_MODEL ?? "claude-opus-5-5";
+// Routing simple questions to a second, faster model (route.ts) is OFF unless SHUA_FAST_MODEL names one. Measured
+// 2026-12-10 against Sonnet 5.5 as the main model: Haiku 5.5 answered the same simple asks in 1.8 s instead of 0.9 s
+// (each model keeps its own prompt cache, so the switch re-reads the conversation). Worth it only under Opus.
+const FAST_MODEL = process.env.SHUA_FAST_MODEL && process.env.SHUA_FAST_MODEL !== "off" ? process.env.SHUA_FAST_MODEL : undefined;
 const EFFORT = (process.env.SHUA_EFFORT ?? "low") as "low" | "medium" | "high";
 const AUTO_LEARN = process.env.SHUA_AUTO_LEARN !== "0";
 const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude");
@@ -63,6 +69,9 @@ How you answer:
 - Never say something is done until the tool's result says it worked. If a result says it failed, didn't take or isn't verified, say that plainly instead.
 - Search lean: use WebSearch mode standard unless a standard search came back thin; one search is usually enough, and read a page only when the results don't already answer it.
 - Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
+- Searches run side by side: if a question has more than one part to look up (a comparison, "A and B", several items, a fact plus its source), write every WebSearch call in the SAME message so they run at once. Each search takes about five seconds; two in a row doubles the wait, two together doesn't. Never search a second time just to find a link or a picture for each item: use the pages the first results already gave you (a card row may go without a url).
+- Weather: use the weather tool, never a web search or a command; it shows the card itself.
+- Cards come last: say your one short sentence first, then call show as the final thing you do, and write nothing after it (no recap, no "Sources:" list; put sources on the card as links or actions). Every extra word after a card is a second the owner waits.
 
 Research first:
 - Your training has a cutoff and the world has moved on. For anything that could have changed since (news, prices, scores, weather, releases and versions, laws, people's roles, products, APIs, "latest", "current", "best"), search the web with WebSearch and read the best source with WebFetch before answering, then answer from what you found and name the source in a few words. Don't answer those from memory, and don't say you can't know: look it up.
@@ -281,6 +290,13 @@ const mac = createSdkMcpServer({
       guard(async (a) => text(startJob(a.title, a.prompt, a.kind, a.folder)))),
     tool("tasks", "The background tasks: which are running, and the results of finished ones.", {},
       guard(async () => text(listJobs()))),
+    tool("weather", "The weather for a place, right now and the next five days, in a quarter of a second (no web search needed). It shows the weather card in the notch itself and returns the facts: say one short sentence from them and stop; don't call show or search as well. For the owner's own weather with no place named, use location first (or the city from what you know about them).",
+      { place: z.string().describe("City, optionally with region or country: \"Brooklyn\", \"Paris, France\""), unit: z.enum(["F", "C"]).optional().describe("Leave out to use the Mac's region") },
+      guard(async (a) => {
+        const f = await forecast(a.place, a.unit);
+        await act("show", weatherCard(f));
+        return text(weatherSummary(f) + " The card is already on screen.");
+      })),
     tool("timer", "Start a timer that counts down live in the notch and chimes and speaks when it ends (\"10 minute timer for the pasta\", \"focus for 25 minutes\"). seconds 0 cancels the running one.",
       { seconds: z.number(), label: z.string().optional() },
       guard(async (a) => text(String((await act("timer", a)).message ?? "timer set")))),
@@ -582,6 +598,7 @@ class Conversation {
     // instead of every question waiting on the slowest of ~36 servers.
     env.MCP_CONNECTION_NONBLOCKING = "true";
     env.MCP_TIMEOUT ??= "15000";
+    this.model = MODEL;
     this.q = query({
       prompt: prompt(),
       options: {
@@ -757,8 +774,17 @@ class Conversation {
 
   get configDir() { return this.dir; }
 
-  ask(content: SDKUserMessage["message"]["content"], turn: Turn, locked = false, remote = false) {
-    if (!this.q) this.start();
+  private model = MODEL;
+
+  ask(content: SDKUserMessage["message"]["content"], turn: Turn, locked = false, remote = false, route?: { text: string; files?: number; selection?: boolean }) {
+    if (!this.q) { this.start(); this.model = MODEL; }
+    // Simple questions go to the fast model, everything else to the main one; switching happens between turns.
+    const want = route ? pickModel({ ...route, locked, remote }, MODEL, FAST_MODEL) : MODEL;
+    if (want !== this.model) {
+      this.model = want;
+      void this.q?.setModel(want).catch((e) => { log("model switch failed:", e instanceof Error ? e.message : e); this.model = MODEL; });
+    }
+    if (FAST_MODEL) log(`model ${want === MODEL ? "main" : "fast"} (${want})`);
     this.turn = turn;
     this.locked = locked;
     this.remote = remote;
@@ -861,7 +887,8 @@ const server = http.createServer(async (req, res) => {
       };
       const done = () => { if (open) { open = false; res.end(); log(`turn ${Date.now() - t0} ms`); } };
       req.on("close", () => { open = false; });
-      brain.ask(content as SDKUserMessage["message"]["content"], { send, done }, locked);
+      brain.ask(content as SDKUserMessage["message"]["content"], { send, done }, locked, false,
+        { text: said, files: Array.isArray(b.files) ? b.files.length : 0, selection: typeof b.selection === "string" && b.selection.trim().length > 0 });
       return;
     }
     json(404, { ok: false });
