@@ -9,7 +9,7 @@ enum QuickRunner {
     static func allowedLocked(_ c: QuickCommand) -> Bool {
         switch c {
         case .media, .volume, .volumeStep, .mute, .time, .date, .timer, .cancelTimer: true
-        case .open, .darkMode, .undo: false
+        case .open, .darkMode, .undo, .remind: false
         }
     }
 
@@ -21,7 +21,7 @@ enum QuickRunner {
         }
     }
 
-    static func run(_ c: QuickCommand, timer: (Double, String?) -> String) async -> String? {
+    static func run(_ c: QuickCommand, timer: (Double, String?) -> String, remind: (String, Date) -> String = { _, _ in "" }) async -> String? {
         switch c {
         case .media(let command):
             let r = await Task.detached { SparkHands.media(["command": command]) }.value
@@ -51,6 +51,11 @@ enum QuickRunner {
             let r = SparkHands.system(a)
             if r.ok { UndoLog.shared.record(.darkMode(previous: before), "switched the appearance") }
             return r.ok ? r.message : nil
+        case .remind(let seconds, let text):
+            let at = Date().addingTimeInterval(Double(seconds))
+            _ = remind(text, at)
+            let mins = seconds / 60
+            return "I'll remind you to \(text.prefix(1).lowercased() + text.dropFirst()) in \(mins >= 60 && mins % 60 == 0 ? "\(mins / 60) hour\(mins == 60 ? "" : "s")" : mins > 0 ? "\(mins) minute\(mins == 1 ? "" : "s")" : "\(seconds) seconds")."
         case .undo:
             return await UndoLog.shared.undo()
         case .time:

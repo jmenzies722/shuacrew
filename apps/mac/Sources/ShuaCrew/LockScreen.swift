@@ -1,3 +1,4 @@
+import ShuaCrewCore
 import AppKit
 import EventKit
 import IOKit.ps
@@ -40,7 +41,7 @@ final class LockScreen {
         refresh()
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
         // A tall transparent canvas; the card sits at its top and grows down as Shua answers.
-        let size = CGSize(width: LockCard.width + 40, height: 520)
+        let size = CGSize(width: LockCard.width + 40, height: 760)
         let frame = NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.minY + screen.frame.height * Prefs.shared.lockSpot.top - size.height, width: size.width, height: size.height)
         if Prefs.shared.soundOnLock { NSSound(named: "Bottle")?.play() }
         let p = panel ?? makePanel()
@@ -177,7 +178,7 @@ struct LockCard: View {
                 .buttonStyle(PressStyle()).help(listening ? "Done" : "Talk to Shua")
             }
             if let turn, !turn.reply.isEmpty {
-                Text(LocalizedStringKey(turn.reply)).font(Theme.font(14)).foregroundStyle(.white.opacity(0.94))
+                Text(LocalizedStringKey(AnswerText.prepare(turn.reply, streaming: !turn.done))).font(Theme.font(14)).tint(Theme.accent).foregroundStyle(.white.opacity(0.94))
                     .lineSpacing(2).lineLimit(6).fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             } else if thinking {
@@ -189,7 +190,7 @@ struct LockCard: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
-            if !listening && !thinking {
+            if !listening && !thinking && !(notch.showLyrics && notch.playing != nil) {
                 // No keyboard on the lock screen: one tap asks, and Shua answers out loud.
                 HStack(spacing: 6) {
                     ForEach(LockCard.asks, id: \.1) { a in
@@ -208,8 +209,18 @@ struct LockCard: View {
             }
         }
         .padding(.leading, 12).padding(.trailing, 7).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color.white.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(LinearGradient(colors: [Color.white.opacity(0.11), Color.white.opacity(0.05)], startPoint: .top, endPoint: .bottom))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+        .overlay {
+            // Listening, thinking or answering: the Apple Intelligence glow runs round the bubble.
+            if listening || thinking || notch.activity == .speaking {
+                AIGlow(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), intensity: 1, level: CGFloat(notch.level), width: 1.8)
+                    .transition(.opacity)
+            }
+        }
     }
 }
 

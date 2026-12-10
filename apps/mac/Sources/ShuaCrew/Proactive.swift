@@ -12,6 +12,8 @@ final class Proactive {
     var nudge: (String, String?) -> Void = { _, _ in }
     /// Ask Shua for the morning brief.
     var brief: () -> Void = {}
+    /// The Mac is locked right now (coach nudges wait for you to be there).
+    var isLocked: () -> Bool = { false }
     private(set) var reminders: [Reminder] = []
     private var alerted = Set<String>()
     private var timer: Timer?
@@ -30,6 +32,14 @@ final class Proactive {
         return "Reminder set for \(Self.when(at))."
     }
 
+    /// Remove reminders whose text contains `text` (the scorecard tidies up after itself). Returns how many went.
+    @discardableResult func remove(containing text: String) -> Int {
+        let before = reminders.count
+        reminders.removeAll { $0.text.localizedCaseInsensitiveContains(text) }
+        if reminders.count != before { save() }
+        return before - reminders.count
+    }
+
     static func when(_ date: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = Calendar.current.isDateInToday(date) ? "h:mm a" : "EEEE h:mm a"
@@ -45,6 +55,7 @@ final class Proactive {
             // A reminder more than a day late (the Mac was off) still shows, but says so.
             for r in due { nudge(now.timeIntervalSince(r.at) > 3600 ? "Earlier reminder: \(r.text)" : "Reminder: \(r.text)", nil) }
         }
+        coach(now)
         if Prefs.shared.meetingAlerts, let next = NextEvent.read() {
             let lead = Double(Prefs.shared.meetingLead) * 60
             let left = next.when.timeIntervalSince(now)
@@ -54,6 +65,24 @@ final class Proactive {
                 let minutes = max(1, Int((left / 60).rounded()))
                 nudge("\(next.title) starts in \(minutes) minute\(minutes == 1 ? "" : "s").", nil)
             }
+        }
+    }
+
+    /// Coach nudges, only once you're learning something with Shua: a daily drill in the evening, and on Sunday
+    /// afternoon an offer of the weekly learning report. Each at most once a day, and only while you're at the Mac.
+    private func coach(_ now: Date) {
+        guard Prefs.shared.coachNudges, !isLocked(), FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.shuacrew/learning.json") else { return }
+        let cal = Calendar.current, hour = cal.component(.hour, from: now)
+        let today = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
+        let d = UserDefaults.standard
+        if cal.component(.weekday, from: now) == 1, (17..<21).contains(hour), d.string(forKey: "shua.lastWeekly") != today {
+            d.set(today, forKey: "shua.lastWeekly")
+            nudge("Want your weekly learning report? Say “weekly report”.", nil)
+            return
+        }
+        if (18..<22).contains(hour), d.string(forKey: "shua.lastDrill") != today {
+            d.set(today, forKey: "shua.lastDrill")
+            nudge("Time for today's 10-minute drill. Say “drill me” when you're ready.", nil)
         }
     }
 

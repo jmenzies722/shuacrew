@@ -40,7 +40,10 @@ import ShuaCrewCore
                         guard let self else { return }
                         let pixels = RegionBox.pixels(rect,view:viewSize,image:CGSize(width:image.width,height:image.height))
                         guard let crop = image.cropping(to:pixels), let jpeg = NSBitmapImageRep(cgImage:crop).representation(using:.jpeg,properties:[.compressionFactor:0.9]) else { self.finish(["error":"Could not capture that area."]); return }
-                        self.finish(["data":jpeg.base64EncodedString(),"width":crop.width,"height":crop.height])
+                        // Where it was on screen (AppKit coordinates), so the crop can be animated from there.
+                        let global = rect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+                        self.finish(["data":jpeg.base64EncodedString(),"width":crop.width,"height":crop.height,
+                                     "x":Double(global.minX),"y":Double(global.minY),"w":Double(global.width),"h":Double(global.height)])
                     }
                     view.canceled = { [weak self] in self?.cancel() }
                     panel.contentView = view; panels.append(panel); panel.orderFrontRegardless()
@@ -84,7 +87,7 @@ private final class SelectionPanel: NSPanel { override var canBecomeKey: Bool { 
             NSImage(cgImage:image,size:bounds.size).draw(in:bounds); NSGraphicsContext.restoreGraphicsState()
             NSColor.systemBlue.setStroke(); let path=NSBezierPath(rect:selection); path.lineWidth=2; path.stroke()
         }
-        let text="Drag a box around what Shua should analyze · Esc cancels" as NSString
+        let text="Drag a box around anything for Shua · Esc cancels" as NSString
         text.draw(at:CGPoint(x:24,y:bounds.height-48),withAttributes:[.font:NSFont.systemFont(ofSize:17,weight:.medium),.foregroundColor:NSColor.white,.backgroundColor:NSColor.black.withAlphaComponent(0.7)])
     }
 }

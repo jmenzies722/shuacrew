@@ -1,3 +1,4 @@
+import ShuaCrewCore
 import AppKit
 import ServiceManagement
 import SwiftUI
@@ -7,6 +8,11 @@ import SwiftUI
 final class SettingsNav: ObservableObject {
     static let shared = SettingsNav()
     @Published var page: SettingsPage = .home
+    @Published var search = ""
+    func matches(_ p: SettingsPage) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty || p.title.lowercased().contains(q) || p.keywords.contains(q)
+    }
 }
 
 @MainActor
@@ -68,33 +74,43 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case home, chats, general, shua, senses, knowledge, notch, playing, lock, permissions, about
+    case home, chats, brain, general, shua, senses, knowledge, notch, playing, lock, dock, power, permissions, about
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .home: "Home"; case .chats: "Chats"
+        case .home: "Home"; case .chats: "Chats"; case .brain: "Brain"
         case .general: "General"; case .shua: "Shua"; case .senses: "Screen & Camera"; case .knowledge: "Mac Knowledge"
-        case .notch: "Notch"; case .playing: "Now Playing"; case .lock: "Lock Screen"; case .permissions: "Permissions"; case .about: "About"
+        case .notch: "Notch"; case .playing: "Now Playing"; case .lock: "Lock Screen"; case .dock: "Dock"; case .power: "Power"; case .permissions: "Permissions"; case .about: "About"
         }
     }
     var symbol: String {
         switch self {
-        case .home: "house.fill"; case .chats: "bubble.left.and.bubble.right.fill"
+        case .home: "house.fill"; case .chats: "bubble.left.and.bubble.right.fill"; case .brain: "brain"
         case .general: "gearshape.fill"; case .shua: "sparkles"; case .senses: "eye.fill"; case .knowledge: "brain.head.profile"
-        case .notch: "rectangle.topthird.inset.filled"; case .playing: "play.fill"; case .lock: "lock.fill"
+        case .notch: "rectangle.topthird.inset.filled"; case .playing: "play.fill"; case .lock: "lock.fill"; case .dock: "dock.rectangle"; case .power: "bolt.fill"
         case .permissions: "hand.raised.fill"; case .about: "info.circle.fill"
         }
     }
     var color: Color {
         switch self {
-        case .home: Color(red: 0.3, green: 0.5, blue: 1); case .chats: .green
+        case .home: Color(red: 0.3, green: 0.5, blue: 1); case .chats: .green; case .brain: Color(red: 1, green: 0.4, blue: 0.62)
         case .general: .gray; case .shua: Color(red: 0.35, green: 0.55, blue: 1); case .senses: .teal; case .knowledge: .purple
-        case .notch: .indigo; case .playing: .pink; case .lock: Color(white: 0.25); case .permissions: .orange; case .about: .blue
+        case .notch: .indigo; case .playing: .pink; case .lock: Color(white: 0.25); case .dock: .cyan; case .power: .yellow; case .permissions: .orange; case .about: .blue
+        }
+    }
+    /// Words people search for that live on this page.
+    var keywords: String {
+        switch self {
+        case .home: "today overview"; case .chats: "history conversations"; case .brain: "memory map knowledge graph"
+        case .general: "accent colour launch login haptics speed sounds pictures images cards"; case .shua: "model opus sonnet haiku voice speech mute whisper auto talk ghost hands memory accounts claude backup touch id approve research coach"
+        case .senses: "screen camera eye look to talk"; case .knowledge: "profile learn mac apps projects"; case .notch: "hover peek size look glass shadow outline"
+        case .playing: "music player album art ears equalizer"; case .lock: "lock screen card"; case .dock: "dock apps profiles restore"
+        case .power: "developer engineer effort tasks background model logs debug permissions tools latency"; case .permissions: "accessibility privacy access"; case .about: "version logs"
         }
     }
     var group: String {
         switch self {
-        case .home, .chats: ""; case .shua, .senses, .knowledge: "Assistant"; case .notch, .playing, .lock: "Surfaces"; case .general, .permissions, .about: "ShuaCrew"
+        case .home, .chats, .brain: ""; case .shua, .senses, .knowledge: "Assistant"; case .notch, .playing, .lock, .dock: "Surfaces"; case .general, .power, .permissions, .about: "ShuaCrew"
         }
     }
 }
@@ -107,6 +123,8 @@ struct SettingsView: View {
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var memory = MemoryStore.shared
     private var page: SettingsPage { nav.page }
+    @Namespace private var pill
+    @State private var hovered: SettingsPage?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -114,15 +132,18 @@ struct SettingsView: View {
             sidebar.ignoresSafeArea(.container, edges: .top)
             if page == .chats {
                 ChatsPane(notch: notch, history: ChatHistory.shared).transition(.opacity)
+            } else if page == .brain {
+                BrainPane(notch: notch).ignoresSafeArea(.container, edges: .top).transition(.opacity)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         HStack(spacing: 10) {
-                            Tile(symbol: page.symbol, color: page.color, size: 26)
-                            Text(page.title).font(Theme.font(20, .bold))
+                            Tile(symbol: page.symbol, color: page.color, size: 28)
+                            Text(page.title).font(Theme.font(21, .bold)).contentTransition(.opacity)
                         }
+                        .id(page).transition(.liquid)
                         .padding(.top, 6)
-                        detail.id(page).transition(.opacity.combined(with: .offset(y: 8)))
+                        detail.id(page).transition(.liquid)
                     }
                     .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 30)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -131,7 +152,7 @@ struct SettingsView: View {
                 .defaultScrollAnchor(SettingsWindow.shared.snapshotBottom ? .bottom : .top)
             }
         }
-        .frame(width: 820, height: 600)
+        .frame(width: 980, height: 680)
         .background(backdrop)
         .environment(\.colorScheme, .dark)
         .tint(Theme.accent)
@@ -139,19 +160,20 @@ struct SettingsView: View {
         .animation(Theme.snappy, value: page)
     }
 
-    private var backdrop: some View {
-        ZStack {
-            Frost(material: .hudWindow)
-            Color(red: 0.02, green: 0.03, blue: 0.07).opacity(0.72)
-            RadialGradient(colors: [Theme.accent.opacity(0.16), .clear], center: .topLeading, startRadius: 0, endRadius: 560)
-        }
-        .ignoresSafeArea()
-    }
+    private var backdrop: some View { Theme.backdrop.ignoresSafeArea() }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Spacer().frame(height: 44)
-            ForEach(Array(Dictionary(grouping: SettingsPage.allCases, by: \.group).sorted { order($0.key) < order($1.key) }), id: \.key) { group, pages in
+            Spacer().frame(height: 40)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
+                TextField("Search", text: $nav.search).textFieldStyle(.plain).font(Theme.font(12.5))
+                if !nav.search.isEmpty { Button { nav.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4)) }.buttonStyle(.plain) }
+            }
+            .padding(.horizontal, 9).frame(height: 28)
+            .glass(9, level: .inset)
+            .padding(.horizontal, 2).padding(.bottom, 6)
+            ForEach(Array(Dictionary(grouping: SettingsPage.allCases.filter { nav.matches($0) }, by: \.group).sorted { order($0.key) < order($1.key) }), id: \.key) { group, pages in
                 if !group.isEmpty {
                     Text(group).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.4)).padding(.leading, 12).padding(.top, 12).padding(.bottom, 3)
                 }
@@ -163,10 +185,15 @@ struct SettingsView: View {
                             Spacer()
                         }
                         .padding(.horizontal, 8).frame(height: 32)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(page == p ? Color.white.opacity(0.11) : .clear))
+                        .background {
+                            // One pane of glass that slides to the page you pick.
+                            if page == p { Color.clear.glass(9, tint: p.color).matchedGeometryEffect(id: "pill", in: pill) }
+                            else if hovered == p { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.05)).transition(.opacity) }
+                        }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
+                    .onHover { h in withAnimation(Theme.hover) { if h { hovered = p } else if hovered == p { hovered = nil } } }
                 }
             }
             Spacer()
@@ -186,7 +213,7 @@ struct SettingsView: View {
     @ViewBuilder private var detail: some View {
         switch page {
         case .home: HomePane(notch: notch, lock: lock, history: ChatHistory.shared, profile: MacProfile.shared)
-        case .chats: EmptyView()
+        case .chats, .brain: EmptyView()
         case .general: general
         case .shua: shua
         case .senses: senses
@@ -194,6 +221,8 @@ struct SettingsView: View {
         case .notch: notchPage
         case .playing: playing
         case .lock: lockPage
+        case .dock: DockPane()
+        case .power: PowerPane()
         case .permissions: PermissionsPane()
         case .about: about
         }
@@ -207,10 +236,13 @@ struct SettingsView: View {
                 Row("Open at login", symbol: "power", color: .green) {
                     Toggle("", isOn: Binding(get: { SMAppService.mainApp.status == .enabled }, set: { on in
                         try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-                    })).labelsHidden().toggleStyle(.switch)
+                    })).labelsHidden().toggleStyle(GlassSwitch())
                 }
-                Row("Hold ⌃ Control + ⌥ Option to talk", symbol: "mic.fill", color: .blue) { Toggle("", isOn: $prefs.holdToTalk).labelsHidden().toggleStyle(.switch) }
-                Row("Hold right ⌥ Option to dictate anywhere", symbol: "text.cursor", color: .green) { Toggle("", isOn: $prefs.dictate).labelsHidden().toggleStyle(.switch) }
+                Row("Hold ⌃ Control + ⌥ Option to talk", symbol: "mic.fill", color: .blue) { Toggle("", isOn: $prefs.holdToTalk).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Hold right ⌥ Option to dictate anywhere", symbol: "text.cursor", color: .green) { Toggle("", isOn: $prefs.dictate).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Real pictures on cards", symbol: "photo.fill", color: .teal) {
+                    Toggle("", isOn: Binding(get: { LinkPreview.enabled }, set: { UserDefaults.standard.set($0, forKey: LinkPreview.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                }
                 Row("⌥ Space opens Shua", symbol: "keyboard", color: .gray) { Text("Always on").font(Theme.font(12)).foregroundStyle(.white.opacity(0.5)) }
             }
             Section("Speed") { SpeedCard() }
@@ -248,20 +280,30 @@ struct SettingsView: View {
             Section("Voice") {
                 Card {
                     Row("Natural voice", symbol: "waveform", color: .purple) {
-                        Toggle("", isOn: Binding(get: { Voice.natural }, set: { Voice.natural = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                        Toggle("", isOn: Binding(get: { Voice.natural }, set: { Voice.natural = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Row("Speaking speed", symbol: "gauge.with.dots.needle.50percent", color: .teal) {
-                        Slider(value: $prefs.speechRate, in: 0.85...1.25).frame(width: 160)
+                        GlassSlider(value: $prefs.speechRate, in: 0.85...1.25).frame(width: 160)
                         Text(String(format: "%.2f×", prefs.speechRate)).font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 44)
                     }
-                    Row("Mute Shua", symbol: "speaker.slash.fill", color: .gray) { Toggle("", isOn: $notch.muted).labelsHidden().toggleStyle(.switch) }
+                    Row("Mute Shua", symbol: "speaker.slash.fill", color: .gray) { Toggle("", isOn: $notch.muted).labelsHidden().toggleStyle(GlassSwitch()) }
                     Row("Whisper dictation", symbol: "text.bubble.fill", color: .green) {
-                        Toggle("", isOn: Binding(get: { Whisper.enabled }, set: { Whisper.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                        Toggle("", isOn: Binding(get: { Whisper.enabled }, set: { Whisper.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Row("Auto-talk: keep listening after answers", symbol: "bubble.left.and.text.bubble.right.fill", color: .blue) { Toggle("", isOn: $prefs.autoTalk).labelsHidden().toggleStyle(.switch) }
+                    Row("Sounds for listening, done and errors", symbol: "waveform.badge.plus", color: .purple) {
+                        Toggle("", isOn: Binding(get: { Sounds.enabled }, set: { Sounds.enabled = $0; notch.objectWillChange.send(); if $0 { Sounds.play(.done) } })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    if Sounds.enabled {
+                        Row("Sound", symbol: "music.quarternote.3", color: .purple) {
+                            Picker("", selection: Binding(get: { SparkSounds.shared.pack }, set: { SparkSounds.shared.pack = $0; notch.objectWillChange.send(); Sounds.play(.listen) })) {
+                                ForEach(EarconSynth.Pack.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                            }.labelsHidden().frame(width: 120)
+                        }
+                    }
+                    Row("Auto-talk: keep listening after answers", symbol: "bubble.left.and.text.bubble.right.fill", color: .blue) { Toggle("", isOn: $prefs.autoTalk).labelsHidden().toggleStyle(GlassSwitch()) }
                     Note("After Shua answers out loud it listens again by itself, so you can just keep talking. Say “yes” or “no” when it asks before doing something. Five quiet seconds end the conversation.")
                     Row("Ghost hands: show where Shua clicks", symbol: "cursorarrow.motionlines", color: .purple) {
-                        Toggle("", isOn: Binding(get: { GhostHands.enabled }, set: { UserDefaults.standard.set($0, forKey: GhostHands.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                        Toggle("", isOn: Binding(get: { GhostHands.enabled }, set: { UserDefaults.standard.set($0, forKey: GhostHands.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Note("A glowing ring glides to each spot before Shua clicks, scrolls or types. Move the mouse or press a key and you're back in control: Shua stops at once. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {
@@ -272,7 +314,7 @@ struct SettingsView: View {
                             UserDefaults.standard.set(on, forKey: LookToTalk.key)
                             if on && LookToTalk.calibration == nil { notch.calibrateLook() }
                             notch.objectWillChange.send()
-                        })).labelsHidden().toggleStyle(.switch)
+                        })).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Note("Glance at the notch and it starts to glow; keep looking for a moment and Shua listens. Look away before you speak and it goes back to sleep. The first time, Shua learns your look in about five seconds. Frames are read on this Mac and dropped, never saved or sent. The green camera light stays on while it watches; it switches off when the Mac is locked or asleep, and during calls.")
                 }
@@ -286,20 +328,31 @@ struct SettingsView: View {
             }
             Section("Speaks first") {
                 Card {
+                    Row("Coach: evening drill and Sunday report", symbol: "graduationcap.fill", color: .indigo) { Toggle("", isOn: $prefs.coachNudges).labelsHidden().toggleStyle(GlassSwitch()) }
                     Row("Heads-up before meetings", symbol: "calendar.badge.clock", color: .red) {
                         if prefs.meetingAlerts {
                             Picker("", selection: $prefs.meetingLead) { ForEach([1, 2, 5, 10, 15], id: \.self) { Text("\($0) min").tag($0) } }.labelsHidden().frame(width: 90)
                         }
-                        Toggle("", isOn: $prefs.meetingAlerts).labelsHidden().toggleStyle(.switch)
+                        Toggle("", isOn: $prefs.meetingAlerts).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Row("Morning brief when you first unlock", symbol: "sun.max.fill", color: .orange) { Toggle("", isOn: $prefs.morningBrief).labelsHidden().toggleStyle(.switch) }
-                    Row("Say nudges out loud", symbol: "speaker.wave.2.fill", color: .blue) { Toggle("", isOn: $prefs.speakNudges).labelsHidden().toggleStyle(.switch) }
+                    Row("Morning brief when you first unlock", symbol: "sun.max.fill", color: .orange) { Toggle("", isOn: $prefs.morningBrief).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Focus-aware: take the Focus's colour, keep nudges quiet, switch a Dock profile with its name", symbol: "moon.fill", color: .indigo) {
+                        Toggle("", isOn: Binding(get: { FocusWatch.enabled }, set: { FocusWatch.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row("Show downloads live in the notch", symbol: "arrow.down.circle.fill", color: .blue) {
+                        Toggle("", isOn: Binding(get: { LiveDownloads.enabled }, set: { LiveDownloads.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row("Clipboard history (⌃⌥V, kept in memory only)", symbol: "doc.on.clipboard", color: .indigo) {
+                        Toggle("", isOn: Binding(get: { ClipHistory.enabled }, set: { ClipHistory.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row("Peek at the time and what's next on wake", symbol: "macbook", color: .teal) { Toggle("", isOn: $prefs.peekOnWake).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Say nudges out loud", symbol: "speaker.wave.2.fill", color: .blue) { Toggle("", isOn: $prefs.speakNudges).labelsHidden().toggleStyle(GlassSwitch()) }
                     Note("Reminders (“remind me at 4 to call the bank”), meetings, finished background tasks and your morning brief appear in the notch on their own, with a chime. Shua never talks over you or a locked Mac.")
                 }
             }
             Section("Memory") {
                 Card {
-                    Row("Learn about me as we talk", symbol: "brain.fill", color: .pink) { Toggle("", isOn: $prefs.autoLearn).labelsHidden().toggleStyle(.switch) }
+                    Row("Learn about me as we talk", symbol: "brain.fill", color: .pink) { Toggle("", isOn: $prefs.autoLearn).labelsHidden().toggleStyle(GlassSwitch()) }
                     Note("Shua keeps lasting things you mention (people, preferences, projects, routines) and uses them in every conversation. Say “remember…” or “forget…” any time. Kept only on this Mac.")
                     MemoryList(store: memory)
                 }
@@ -314,7 +367,7 @@ struct SettingsView: View {
                         if prefs.texts && !TextsAccess.granted {
                             Button("Allow") { TextsAccess.open() }.buttonStyle(PillStyle(primary: false))
                         }
-                        Toggle("", isOn: $prefs.texts).labelsHidden().toggleStyle(.switch)
+                        Toggle("", isOn: $prefs.texts).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Note(TextsAccess.granted || !prefs.texts
                          ? "Text yourself in Messages (your own number) from anywhere and Shua answers in that thread, marked ◆. Works on the Watch and with glasses that read your messages aloud. Anything that sends, deletes or pays waits until you're back at the Mac."
@@ -333,7 +386,7 @@ struct SettingsView: View {
             }
             Section("Safety") {
                 Card {
-                    Row(Approval.hasTouchID ? "Approve with Touch ID" : "Approve with your password", symbol: "touchid", color: .red) { Toggle("", isOn: $prefs.touchToApprove).labelsHidden().toggleStyle(.switch) }
+                    Row(Approval.hasTouchID ? "Approve with Touch ID" : "Approve with your password", symbol: "touchid", color: .red) { Toggle("", isOn: $prefs.touchToApprove).labelsHidden().toggleStyle(GlassSwitch()) }
                     Note("When Shua asks before sending, deleting, pushing or paying, allowing it needs your fingerprint, so nobody else at your Mac can say yes for you.")
                 }
             }
@@ -342,12 +395,17 @@ struct SettingsView: View {
                     Row(Accounts.main?.email ?? "Main account", symbol: "person.crop.circle.fill", color: .blue) {
                         Text("Main").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
                     }
-                    if let backup = Accounts.backup {
-                        Row(backup.email, symbol: "person.crop.circle.badge.clock", color: .gray) {
-                            Toggle("", isOn: Binding(get: { Accounts.useBackup }, set: { Accounts.useBackup = $0; notch.objectWillChange.send(); Prefs.shared.onBrainChange() }))
-                                .labelsHidden().toggleStyle(.switch)
+                    if !Accounts.backups.isEmpty {
+                        ForEach(Array(Accounts.backups.enumerated()), id: \.offset) { i, backup in
+                            Row(backup.email, symbol: "person.crop.circle.badge.clock", color: .gray) {
+                                Text(i == 0 ? "Backup" : "Backup \(i + 1)").font(Theme.font(12, .medium)).foregroundStyle(.white.opacity(0.55))
+                            }
                         }
-                        Note("Backup: when the main plan runs out of usage, Shua moves to this login for five hours, then goes back. Your work login is never used.")
+                        Row("Use the backups when a plan runs out", symbol: "arrow.triangle.2.circlepath", color: .green) {
+                            Toggle("", isOn: Binding(get: { Accounts.useBackup }, set: { Accounts.useBackup = $0; notch.objectWillChange.send(); Prefs.shared.onBrainChange() }))
+                                .labelsHidden().toggleStyle(GlassSwitch())
+                        }
+                        Note("When a plan runs out of usage, Shua moves to the next login in this list for five hours, carrying the conversation along, then goes back to the main one. The Nectar login comes last.")
                     }
                 }
             }
@@ -363,16 +421,16 @@ struct SettingsView: View {
     private var senses: some View {
         VStack(alignment: .leading, spacing: 18) {
             Card {
-                Row("Watch the screen", symbol: "eye.fill", color: .teal) { Toggle("", isOn: $notch.eye).labelsHidden().toggleStyle(.switch) }
+                Row("Watch the screen", symbol: "eye.fill", color: .teal) { Toggle("", isOn: $notch.eye).labelsHidden().toggleStyle(GlassSwitch()) }
                 Note("Every question comes with a picture of your screen, so “this”, “here” and “what am I looking at” just work.")
                 Row("Remember what I've been doing", symbol: "clock.arrow.circlepath", color: .indigo) {
-                    Toggle("", isOn: Binding(get: { Activity.enabled }, set: { UserDefaults.standard.set($0, forKey: "shua.watch"); notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                    Toggle("", isOn: Binding(get: { Activity.enabled }, set: { UserDefaults.standard.set($0, forKey: "shua.watch"); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                 }
                 Note("The apps and windows you used in the last 30 minutes, kept in memory only, sent with each question.")
             }
             Card {
                 Row("Camera", symbol: "camera.fill", color: .green) {
-                    Toggle("", isOn: Binding(get: { Camera.enabled }, set: { UserDefaults.standard.set($0, forKey: "shua.camera"); notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                    Toggle("", isOn: Binding(get: { Camera.enabled }, set: { UserDefaults.standard.set($0, forKey: "shua.camera"); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                 }
                 Note("Say “look at me”, “what am I holding” or “read this label” and Shua takes one photo with the camera to see you and the world around you. The green camera light shows while it looks; nothing is recorded or kept, and it never looks from the lock screen.")
             }
@@ -390,19 +448,19 @@ struct SettingsView: View {
             }
             Card {
                 Row("Size when open", symbol: "arrow.left.and.right", color: .indigo) {
-                    Picker("", selection: $prefs.notchSize) { ForEach(Prefs.NotchSize.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).frame(width: 180).labelsHidden()
+                    GlassSegments(selection: $prefs.notchSize, options: Prefs.NotchSize.allCases.map { ($0, $0.name) }).frame(width: 190)
                 }
-                Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(.switch) }
-                Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(.switch) }
+                Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(GlassSwitch()) }
             }
             Card {
-                Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(.switch) }
+                Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Peek delay", symbol: "timer", color: .gray) {
-                    Slider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)
+                    GlassSlider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)
                     Text("\(Int(prefs.hoverDelay * 1000)) ms").font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 50)
                 }
-                Row("Haptic tap on peek", symbol: "hand.tap.fill", color: .orange) { Toggle("", isOn: $prefs.haptics).labelsHidden().toggleStyle(.switch) }
-                Row("Close when the pointer leaves", symbol: "arrow.down.right.and.arrow.up.left", color: .teal) { Toggle("", isOn: $prefs.autoCollapse).labelsHidden().toggleStyle(.switch) }
+                Row("Haptic tap on peek", symbol: "hand.tap.fill", color: .orange) { Toggle("", isOn: $prefs.haptics).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Close when the pointer leaves", symbol: "arrow.down.right.and.arrow.up.left", color: .teal) { Toggle("", isOn: $prefs.autoCollapse).labelsHidden().toggleStyle(GlassSwitch()) }
             }
         }
     }
@@ -416,9 +474,9 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
             }
             Card {
-                Row("Cover and bars beside the notch", symbol: "music.note", color: .pink) { Toggle("", isOn: $prefs.musicEars).labelsHidden().toggleStyle(.switch) }
-                Row("Glow in the song's colours", symbol: "paintpalette.fill", color: .purple) { Toggle("", isOn: $prefs.glowFromArtwork).labelsHidden().toggleStyle(.switch) }
-                Row("Fade music while Shua listens and talks", symbol: "speaker.wave.1.fill", color: .blue) { Toggle("", isOn: $prefs.duckMusic).labelsHidden().toggleStyle(.switch) }
+                Row("Cover and bars beside the notch", symbol: "music.note", color: .pink) { Toggle("", isOn: $prefs.musicEars).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Glow in the song's colours", symbol: "paintpalette.fill", color: .purple) { Toggle("", isOn: $prefs.glowFromArtwork).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Fade music while Shua listens and talks", symbol: "speaker.wave.1.fill", color: .blue) { Toggle("", isOn: $prefs.duckMusic).labelsHidden().toggleStyle(GlassSwitch()) }
                 Note("Works with Apple Music and Spotify. The speaker button switches where the sound plays: the Mac, AirPods, a display or AirPlay.")
             }
         }
@@ -427,12 +485,12 @@ struct SettingsView: View {
     private var lockPage: some View {
         VStack(alignment: .leading, spacing: 18) {
             Card {
-                Row("Show on the lock screen", symbol: "lock.fill", color: .green) { Toggle("", isOn: $prefs.lockCard).labelsHidden().toggleStyle(.switch) }
+                Row("Show on the lock screen", symbol: "lock.fill", color: .green) { Toggle("", isOn: $prefs.lockCard).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Position", symbol: "arrow.up.and.down", color: .gray) {
-                    Picker("", selection: $prefs.lockSpot) { ForEach(Prefs.LockSpot.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).frame(width: 200).labelsHidden()
+                    GlassSegments(selection: $prefs.lockSpot, options: Prefs.LockSpot.allCases.map { ($0, $0.name) }).frame(width: 210)
                 }
-                Row("Sound on lock", symbol: "speaker.wave.2.fill", color: .pink) { Toggle("", isOn: $prefs.soundOnLock).labelsHidden().toggleStyle(.switch) }
-                Row("Sound on unlock", symbol: "speaker.wave.3.fill", color: .pink) { Toggle("", isOn: $prefs.soundOnUnlock).labelsHidden().toggleStyle(.switch) }
+                Row("Sound on lock", symbol: "speaker.wave.2.fill", color: .pink) { Toggle("", isOn: $prefs.soundOnLock).labelsHidden().toggleStyle(GlassSwitch()) }
+                Row("Sound on unlock", symbol: "speaker.wave.3.fill", color: .pink) { Toggle("", isOn: $prefs.soundOnUnlock).labelsHidden().toggleStyle(GlassSwitch()) }
             }
             Section("Look") {
                 HStack(spacing: 10) {
@@ -454,8 +512,8 @@ struct SettingsView: View {
             }
             Section("On the card") {
                 Card {
-                    Row("Now Playing", symbol: "play.fill", color: .pink) { Toggle("", isOn: $prefs.lockPlayer).labelsHidden().toggleStyle(.switch) }
-                    Row("Ask Shua", symbol: "sparkles", color: .blue) { Toggle("", isOn: $prefs.lockShua).labelsHidden().toggleStyle(.switch) }
+                    Row("Now Playing", symbol: "play.fill", color: .pink) { Toggle("", isOn: $prefs.lockPlayer).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Ask Shua", symbol: "sparkles", color: .blue) { Toggle("", isOn: $prefs.lockShua).labelsHidden().toggleStyle(GlassSwitch()) }
                 }
             }
             Section("Preview") {
@@ -637,12 +695,30 @@ struct Tile: View {
     var symbol: String
     var color: Color
     var size: CGFloat
+    /// A tile of black glass with its colour in the glyph: lit from above, the colour glowing up from below, a
+    /// hairline rim brighter at the top.
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(LinearGradient(colors: [color.opacity(0.95), color.opacity(0.7)], startPoint: .top, endPoint: .bottom)))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+        let shape = RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
+        let glyph = Self.mix(color, .white, 0.32)
+        ZStack {
+            shape.fill(Color.black.opacity(0.55))
+            shape.fill(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom))
+            shape.fill(RadialGradient(colors: [color.opacity(0.55), color.opacity(0.08), .clear], center: .bottom, startRadius: 0, endRadius: size * 0.85))
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.48, weight: .semibold))
+                .foregroundStyle(LinearGradient(colors: [.white, glyph], startPoint: .top, endPoint: .bottom))
+                .shadow(color: color.opacity(0.7), radius: size * 0.12)
+        }
+        .frame(width: size, height: size)
+        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.34), .white.opacity(0.07), color.opacity(0.35)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.35), radius: size * 0.08, y: size * 0.05)
+    }
+
+    static func mix(_ a: Color, _ b: Color, _ t: CGFloat) -> Color {
+        let x = NSColor(a).usingColorSpace(.sRGB) ?? .gray, y = NSColor(b).usingColorSpace(.sRGB) ?? .gray
+        return Color(red: x.redComponent + (y.redComponent - x.redComponent) * t,
+                     green: x.greenComponent + (y.greenComponent - x.greenComponent) * t,
+                     blue: x.blueComponent + (y.blueComponent - x.blueComponent) * t)
     }
 }
 
@@ -650,9 +726,8 @@ struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glass(16)
     }
 }
 
@@ -679,12 +754,21 @@ struct Row<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Tile(symbol: symbol, color: color, size: 24)
-            Text(title).font(Theme.font(13, .medium))
+            Text(title).font(Theme.font(13, .medium)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 10)
             trailing
         }
-        .padding(.horizontal, 14).frame(minHeight: 46)
-        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5).padding(.leading, 50) }
+        .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 48)
+        .modifier(RowHover())
+        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.07)).frame(height: 0.5).padding(.leading, 50) }
+    }
+}
+
+/// A settings row answers the pointer with the faintest lift of light, edge to edge.
+struct RowHover: ViewModifier {
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        content.background(Color.white.opacity(hover ? 0.035 : 0)).onHover { hover = $0 }.animation(Theme.hover, value: hover)
     }
 }
 
@@ -712,8 +796,7 @@ struct Choice: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(selected ? 0.10 : 0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Theme.accent : .white.opacity(0.07), lineWidth: selected ? 1.5 : 1))
+            .glass(16, tint: selected ? Theme.accent : nil, selected: selected, interactive: true)
         }
         .buttonStyle(PressStyle())
     }
@@ -735,26 +818,21 @@ struct VoiceChip: View {
                 Text(note).font(Theme.font(11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(selected ? 0.10 : 0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Theme.accent : .white.opacity(0.07), lineWidth: selected ? 1.5 : 1))
+            .glass(13, tint: selected ? Theme.accent : nil, selected: selected, interactive: true)
         }
         .buttonStyle(PressStyle()).help("Hear \(name)")
     }
 }
 
 
-/// The sidebar as Apple draws it since macOS 26: a Liquid Glass panel floating a few points in from the window's edges,
-/// above the content. Earlier systems get the behind-window vibrancy that was there before.
+/// The sidebar: its own pane of the same black glass, floating a few points in from the window's edges, so the
+/// window buttons sit inside it and it matches every other surface (the system's glass is lighter and greyer).
 struct FloatingSidebar: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content
-                .padding(.vertical, 2)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(8)
-        } else {
-            content.background(Color.black.opacity(0.18))
-        }
+        content
+            .padding(.vertical, 2)
+            .glass(20, level: .floating)
+            .padding(8)
     }
 }
 
@@ -792,8 +870,7 @@ struct NotchLookChoice: View {
                 .padding(.horizontal, 2)
             }
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(selected ? 0.10 : 0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2))
+            .glass(16, tint: selected ? Theme.accent : nil, selected: selected, interactive: true)
         }
         .buttonStyle(PressStyle())
     }
@@ -848,5 +925,155 @@ struct SpeedCard: View {
     private func value(_ list: [Int]) -> some View {
         Text(list.isEmpty ? "No data yet" : SpeedLog.show(SpeedLog.median(list)) + "  ·  \(list.count) asked")
             .font(Theme.font(12, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6))
+    }
+}
+
+/// Your Dock, run by Shua: what's in it, saved profiles to switch between, and a way back to how it was.
+struct DockPane: View {
+    @State private var layout: DockLayout?
+    @State private var profiles: [DockProfile] = []
+    @State private var newName = ""
+    @State private var message = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if let d = layout {
+                Section("Now") {
+                    Card {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(Array((d.apps + d.others).enumerated()), id: \.offset) { _, t in
+                                    VStack(spacing: 4) {
+                                        Image(nsImage: NSWorkspace.shared.icon(forFile: t.path)).resizable().frame(width: 40, height: 40)
+                                        Text(t.label).font(Theme.font(10)).foregroundStyle(.white.opacity(0.6)).lineLimit(1).frame(width: 58)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                        }
+                        Note("Size \(d.size), \(d.position), \(d.autohide ? "hides when not in use" : "always shown"). Ask Shua to change anything: “put Xcode in my Dock”, “hide the Dock”, “clean up my Dock”.")
+                    }
+                }
+            }
+            Section("Profiles") {
+                Card {
+                    if profiles.isEmpty { Note("No profiles yet. Save this Dock below, or ask Shua: “make a coding Dock with Xcode, Terminal and Safari”.") }
+                    ForEach(profiles, id: \.name) { p in
+                        Row(p.name, symbol: "dock.rectangle", color: .cyan) {
+                            Text("\(p.apps.count) apps").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.5))
+                            Button("Use") { run(["op": "apply_profile", "name": p.name]) }
+                            Button(role: .destructive) { run(["op": "delete_profile", "name": p.name]) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        }
+                    }
+                    Row("Save this Dock as", symbol: "square.and.arrow.down.fill", color: .blue) {
+                        TextField("Coding", text: $newName).textFieldStyle(.roundedBorder).frame(width: 140)
+                        Button("Save") { run(["op": "save_profile", "name": newName]); newName = "" }.disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            Card {
+                Row("Put back the Dock from before Shua", symbol: "arrow.uturn.backward", color: .gray) {
+                    Button("Restore") {
+                        let file = NSHomeDirectory() + "/.shuacrew/dock-before-shua.plist"
+                        message = FileManager.default.fileExists(atPath: file) && DockControl.restore(file) ? "Your original Dock is back." : "There's no saved original Dock."
+                        refresh(after: 1.2)
+                    }
+                }
+                Note("Every change Shua makes to the Dock can be undone: say “undo that”. The Dock blinks for a second while it applies a change.")
+            }
+            if !message.isEmpty { Text(message).font(Theme.font(12)).foregroundStyle(.white.opacity(0.6)) }
+        }
+        .onAppear { refresh() }
+    }
+
+    private func run(_ a: [String: Any]) {
+        message = DockControl.perform(a).message
+        refresh(after: 1.2)
+    }
+
+    private func refresh(after delay: Double = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            layout = DockControl.read()
+            profiles = DockControl.profiles()
+        }
+    }
+}
+
+/// For the engineer in you: what runs where, how fast, what Shua may do on its own, and the logs.
+struct PowerPane: View {
+    @AppStorage("shua.taskModel") private var taskModel = Prefs.Brain.opus.rawValue
+    @AppStorage("shua.effort") private var effort = "low"
+    @State private var log = "notch"
+    @State private var lines = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Section("Models") {
+                Card {
+                    Row("Background tasks and builds", symbol: "hammer.fill", color: .blue) {
+                        Picker("", selection: $taskModel) { ForEach(Prefs.Brain.allCases) { Text($0.name).tag($0.rawValue) } }.labelsHidden().frame(width: 140)
+                    }
+                    Row("How hard Shua thinks in chat", symbol: "brain", color: .pink) {
+                        GlassSegments(selection: $effort, options: [("low", "Low"), ("medium", "Medium"), ("high", "High")]).frame(width: 210)
+                    }
+                    Note("Chat uses the model picked on the Shua page. Low effort answers fastest; high thinks longer before the first word. Changes restart Shua's brain (a second or two).")
+                }
+                .onChange(of: taskModel) { _, _ in Prefs.shared.onBrainChange() }
+                .onChange(of: effort) { _, _ in Prefs.shared.onBrainChange() }
+            }
+            Section("Speed") { SpeedCard() }
+            Section("What Shua may do") {
+                Card {
+                    Row("On its own", symbol: "checkmark.seal.fill", color: .green) { Text("Reading, searching, music, volume, apps, files it can undo").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.55)) }
+                    Row("Asks you first", symbol: "hand.raised.fill", color: .orange) { Text("Sending, deleting, pushing, paying, texts, calls").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.55)) }
+                    Row("Never", symbol: "xmark.octagon.fill", color: .red) { Text("Terminal windows, typing card numbers, work projects").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.55)) }
+                    Note("Locked Mac: only answers, web search, timers, music and volume. Remote texts: nothing that needs a yes.")
+                }
+            }
+            Section("Shortcuts and Focus") {
+                Card {
+                    ForEach([("Ask Shua anything", "shuacrew://ask?q=What%27s%20next%20today"), ("Start talking", "shuacrew://talk"), ("Switch the Dock", "shuacrew://dock?profile=Everyday")], id: \.0) { item in
+                        Row(item.0, symbol: "link", color: .indigo) {
+                            Text(item.1).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                            Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(item.1, forType: .string) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy")
+                        }
+                    }
+                    Note("In Shortcuts, use Open URLs with one of these. For a Dock that follows your Focus: Shortcuts → Automation → When a Focus turns on → Open URLs → shuacrew://dock?profile=<name>.")
+                    Row("Open Shortcuts", symbol: "square.stack.3d.up.fill", color: .pink) {
+                        Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Shortcuts.app")) }
+                    }
+                }
+            }
+            Section("Logs") {
+                Card {
+                    HStack {
+                        GlassSegments(selection: $log, options: [("notch", "Notch"), ("brain", "Brain")]).frame(width: 160)
+                        Spacer()
+                        Button("Refresh") { load() }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: NSHomeDirectory() + "/.shuacrew/\(log).log")]) }
+                    }
+                    .padding(12)
+                    ScrollView {
+                        Text(lines.isEmpty ? "Nothing yet." : lines).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.75))
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(height: 220)
+                    .padding(.bottom, 10)
+                }
+                .onChange(of: log) { _, _ in load() }
+            }
+        }
+        .onAppear { load() }
+    }
+
+    private func load() {
+        let path = NSHomeDirectory() + "/.shuacrew/\(log).log"
+        guard let h = FileHandle(forReadingAtPath: path) else { lines = ""; return }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: size > 24_000 ? size - 24_000 : 0)
+        let text = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
+        lines = text.split(separator: "\n").suffix(80).joined(separator: "\n")
     }
 }

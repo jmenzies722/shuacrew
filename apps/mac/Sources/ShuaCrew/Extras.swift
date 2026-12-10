@@ -48,6 +48,8 @@ struct TimerText: View {
 /// The notch's view host, which also takes files dropped on the notch: they go to Shua with your next question.
 final class DropHost<Content: View>: NSHostingView<Content> {
     var onHover: (Bool) -> Void = { _ in }
+    /// The files being dragged over the notch, so it can show them before they're dropped.
+    var onPreview: ([URL]) -> Void = { _ in }
     var onDrop: ([URL]) -> Void = { _ in }
 
     required init(rootView: Content) {
@@ -56,13 +58,16 @@ final class DropHost<Content: View>: NSHostingView<Content> {
     }
     @MainActor required init?(coder: NSCoder) { fatalError() }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { onHover(true); return .copy }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onPreview(sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+        onHover(true)
+        return .copy
+    }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
     override func draggingExited(_ sender: NSDraggingInfo?) { onHover(false) }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        onHover(false)
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        guard !urls.isEmpty else { return false }
+        guard !urls.isEmpty else { onHover(false); return false }
         onDrop(urls)
         return true
     }

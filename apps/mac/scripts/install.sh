@@ -30,6 +30,9 @@ cp Resources/AppIcon.icns "$STAGE/Contents/Resources/"
 mkdir -p "$STAGE/Contents/Resources/speech"
 cp "$ROOT/apps/speech/kokoro_worker.py" "$STAGE/Contents/Resources/speech/"
 
+# The daily backup of ~/.shuacrew (run by the app: Backup.swift).
+cp "$ROOT/apps/mac/scripts/backup.sh" "$STAGE/Contents/Resources/backup.sh"
+
 # The brain: source plus a flat, self-contained node_modules (no links back into this checkout).
 BRAIN="$STAGE/Contents/Resources/brain"
 (cd "$ROOT" && pnpm --filter @shuacrew/brain deploy --prod --legacy --config.node-linker=hoisted "$BRAIN" >/dev/null)

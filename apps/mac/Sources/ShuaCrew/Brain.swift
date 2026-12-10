@@ -9,6 +9,8 @@ final class Brain {
         case delta(String)
         case tool(name: String, label: String)
         case step
+        /// Research as it happens: a web search ("search") or a page being read ("page").
+        case source(kind: String, value: String)
         case confirm(id: String, reason: String, detail: String)
         case done(ms: Int?, ttft: Int?)
         case error(String)
@@ -62,7 +64,12 @@ final class Brain {
         env["SHUA_TEXTS"] = (UserDefaults.standard.object(forKey: "shua.texts") as? Bool ?? true) ? "1" : "0"
         env["SHUA_AUTO_LEARN"] = (UserDefaults.standard.object(forKey: "shua.autoLearn") as? Bool ?? true) ? "1" : "0"
         if let model = UserDefaults.standard.string(forKey: "shua.model"), !model.isEmpty { env["SHUA_MODEL"] = model }
-        if let backup = Accounts.backup, Accounts.useBackup { env["SHUA_CLAUDE_BACKUP_DIR"] = backup.dir }
+        if let model = UserDefaults.standard.string(forKey: "shua.taskModel"), !model.isEmpty { env["SHUA_TASK_MODEL"] = model }
+        if let effort = UserDefaults.standard.string(forKey: "shua.effort"), ["low", "medium", "high"].contains(effort) { env["SHUA_EFFORT"] = effort }
+        if Accounts.useBackup, !Accounts.backups.isEmpty {
+            env["SHUA_CLAUDE_BACKUP_DIR"] = Accounts.backups[0].dir
+            env["SHUA_CLAUDE_BACKUP_DIRS"] = Accounts.backups.map(\.dir).joined(separator: ":")
+        }
         p.environment = env
         let out = Pipe()
         p.standardOutput = out
@@ -161,6 +168,7 @@ final class Brain {
                     case "delta": onEvent(.delta(e["text"] as? String ?? ""))
                     case "tool": onEvent(.tool(name: e["name"] as? String ?? "", label: e["label"] as? String ?? "Working"))
                     case "step": onEvent(.step)
+                    case "source": onEvent(.source(kind: e["kind"] as? String ?? "", value: e["value"] as? String ?? ""))
                     case "confirm": onEvent(.confirm(id: e["id"] as? String ?? "", reason: e["reason"] as? String ?? "", detail: e["detail"] as? String ?? ""))
                     case "done": onEvent(.done(ms: e["ms"] as? Int, ttft: e["ttft"] as? Int))
                     case "error": onEvent(.error(e["message"] as? String ?? "Something went wrong."))

@@ -80,7 +80,10 @@ final class LookToTalk: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     /// Gathers ~1.5 s of frames while you hold one look.
     func collect(seconds: Double = 1.5) async -> [GazeSample] {
-        await withCheckedContinuation { cont in
+        // The camera takes a moment to start: wait (up to 3 s) for its first frames before counting.
+        let start = Date()
+        while frames == 0, Date().timeIntervalSince(start) < 3 { try? await Task.sleep(for: .milliseconds(100)) }
+        return await withCheckedContinuation { cont in
             queue.async {
                 var got: [GazeSample] = []
                 self.collecting = { got.append($0) }
@@ -105,6 +108,8 @@ final class LookToTalk: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         guard now.timeIntervalSince(lastFrame) >= 0.12, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
         lastFrame = now
         let read = Self.read(buffer)
+        frames += 1
+        if read != nil { faces += 1 }
         if let collecting { if let read { collecting(read) }; return }
         guard let model else { return }
         let isLooking = read.map(model.looking) == true
@@ -124,17 +129,25 @@ final class LookToTalk: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         lastLooking = isLooking
     }
     private var lastLooking = false
+    /// Frames seen and faces read since the camera started (why a calibration got nothing).
+    private(set) var frames = 0, faces = 0
+    nonisolated(unsafe) static var lastMiss = ""
 
     /// The biggest face in the frame, as head pose plus where the pupils sit in the eyes. Nil if no face is close.
     private static func read(_ buffer: CVPixelBuffer) -> GazeSample? {
+        // Head pose comes from the face-rectangles request (revision 3); the landmarks request gives the eyes.
+        let rects = VNDetectFaceRectanglesRequest()
+        rects.revision = VNDetectFaceRectanglesRequestRevision3
         let request = VNDetectFaceLandmarksRequest()
         request.revision = VNDetectFaceLandmarksRequestRevision3
         let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .upMirrored)
-        guard (try? handler.perform([request])) != nil,
-              let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
-              face.boundingBox.width > 0.12, // roughly within arm's length of the screen
-              let pitch = face.pitch?.doubleValue, let yaw = face.yaw?.doubleValue,
-              let marks = face.landmarks else { return nil }
+        guard (try? handler.perform([rects, request])) != nil else { lastMiss = "vision failed"; return nil }
+        guard let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }) else { lastMiss = "no face"; return nil }
+        guard face.boundingBox.width > 0.08 else { lastMiss = "face too far (\(Int(face.boundingBox.width * 100))%)"; return nil } // roughly arm's length
+        let box = rects.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width })
+        let pitch = (face.pitch ?? box?.pitch)?.doubleValue ?? 0
+        let yaw = (face.yaw ?? box?.yaw)?.doubleValue ?? 0
+        guard let marks = face.landmarks else { lastMiss = "no eyes"; return nil }
         func inEye(_ eye: VNFaceLandmarkRegion2D?, _ pupil: VNFaceLandmarkRegion2D?) -> (Double, Double)? {
             guard let eye, let p = pupil?.normalizedPoints.first, eye.pointCount > 2 else { return nil }
             let pts = eye.normalizedPoints
@@ -143,7 +156,7 @@ final class LookToTalk: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return (Double((p.x - minX) / (maxX - minX)), Double((p.y - minY) / (maxY - minY)))
         }
         let eyes = [inEye(marks.leftEye, marks.leftPupil), inEye(marks.rightEye, marks.rightPupil)].compactMap { $0 }
-        guard !eyes.isEmpty else { return nil }
+        guard !eyes.isEmpty else { lastMiss = "no pupils"; return nil }
         let px = eyes.map(\.0).reduce(0, +) / Double(eyes.count), py = eyes.map(\.1).reduce(0, +) / Double(eyes.count)
         return GazeSample(pitch: pitch, yaw: yaw, pupilY: py, pupilX: px)
     }

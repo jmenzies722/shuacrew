@@ -5,7 +5,7 @@
 
 import http from "node:http";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
@@ -13,6 +13,7 @@ import { forget, memories, remember } from "./memory.ts";
 import { watchTexts } from "./imessage.ts";
 import { carrySession } from "./accounts.ts";
 import { backupBeforeWrite } from "./undo.ts";
+import { learn } from "./learning.ts";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { judge, judgeLocked } from "./policy.ts";
@@ -28,6 +29,8 @@ const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude
 const CLAUDE_DIR = process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2");
 /** A second Claude login, used only while the main one is out of usage (the app passes it when it's turned on). */
 const BACKUP_DIR = process.env.SHUA_CLAUDE_BACKUP_DIR ?? "";
+/** Every backup login, in order: when one runs out too, the turn moves on to the next. */
+const BACKUP_DIRS = (process.env.SHUA_CLAUDE_BACKUP_DIRS ?? BACKUP_DIR).split(":").filter((d) => d && d !== (process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2")));
 /** When the backup switch ends (survives restarts). */
 const BACKUP_STATE = join(process.env.SHUACREW_HOME ?? join(homedir(), ".shuacrew"), "backup-account.json");
 /** How a plan running out shows up: an error tag on the reply, or the CLI's own "limit" text. */
@@ -56,6 +59,9 @@ How you answer:
 - Act, don't describe. When asked to do something, do it, then say in a few words what you did. Ask only when a request is truly ambiguous.
 - Be honest: if something failed or you couldn't check it, say so. Never claim you did what you didn't.
 - "Undo that" or "put it back": call undo (once per change).
+- Talk first: the owner hears your first words the moment you write them. Before ANY tool call, even a fast one (files, Dock, reminders, timers, background tasks, connectors), write one short line first, in the same message: the answer if you already know it, or what you're doing in a few words ("Converting it now.", "Starting that in the background."). Never let a tool be the first thing; text first, then the tools.
+- Never say something is done until the tool's result says it worked. If a result says it failed, didn't take or isn't verified, say that plainly instead.
+- Search lean: use WebSearch mode standard unless a standard search came back thin; one search is usually enough, and read a page only when the results don't already answer it.
 - Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
 
 Research first:
@@ -69,6 +75,7 @@ How you act on the Mac (fastest first):
 2. Only when there's no direct route: look at the screen, then click by the button's visible label (click with label) and type/key. Look again after acting if you need to confirm it worked.
 - Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
 - "this" or "it" with selected text means the selected text: explain, translate, rewrite or answer it. Dropped files are what "these" refers to.
+- Real pictures: after a web search, show what you found as a links card (or an images card when it's about how things look: places, products, people, food, designs) and give every item the url of the page it came from. The app fetches each page's own picture and shows it, so you never need to find image addresses; never invent one.
 - Show, don't just tell: when an answer has structure (weather, lists, options, steps, comparisons, numbers, sources, a plan for the day), call show with the right card, with buttons for the obvious next moves, and say only one short sentence. Plain chat answers stay plain.
 - Timers, reminders-in-minutes and focus sessions: use timer, so it counts down in the notch.
 - Use camera when they want you to see them or the real world: "look at me", "what am I holding", "how do I look", "read this label". Describe what you see plainly and help with it.
@@ -99,11 +106,29 @@ function netshua(): Record<string, { type: "http"; url: string; headers: Record<
 const LEARN = `
 - Learn on your own: when you notice something lasting about the owner (a preference, a person in their life and who they are to them, a project, a routine, a place, how they like answers), call remember quietly in the same turn, as one short fact in the third person. Don't save passing details, anything they'd find creepy, secrets, passwords or health or money specifics, and never anything from the work login or Nectar. If a fact changed, pass the old one's words as replaces. Never mention that you saved it unless asked.`;
 
+/** Coach and builder: how Shua teaches and builds with the owner (Phase 2). */
+const COACH = `
+
+Coach and builder:
+- The owner wants to get elite at building things. When they ask to learn something, or say "teach me", "coach me", "walk me through", you're their coach: keep it hands-on, in their real tools, one step at a time.
+- Coach mode, each step: say in one or two sentences what we're doing and why, show a lesson card (show kind lesson: items are the steps, progress 1 on done ones, value "2/6", actions "Show me", "Check my work", "Do it for me", "Next"), then let them do it. "Show me" → point at where to click or what to type (point tool), don't click. "Check my work" → look at the screen or read the file, say what's right, then the one thing to fix. "Do it for me" → do that step, then explain what you did. Never jump ahead.
+- New topic: plan a path first (learn start_path with 4-12 concrete, project-based lessons for their level) and say the first lesson. "How am I doing" or "my skills" → learn progress, shown as a progress card.
+- After a lesson: one or two quick quiz questions as a choices card whose items ask "My answer: <option>"; record each with learn quiz. Missed ones come back as revision; "revise" or "drill me" → learn due, ask them one at a time, record with learn review_done.
+- "Explain it back": they explain a concept out loud; you say what was right and what they missed, kindly and precisely.
+- Finished something real → offer to add it to their portfolio (learn portfolio_add).
+- "Weekly report": learn progress, plus what they built this week (git log --since="7 days ago" in their ~/Code/personal projects) and the one thing to focus on next week, as a progress card and two spoken sentences.
+- "Drill me" or "daily drill": a 10-minute exercise at their level from their current path (revision due first), one question or task at a time.
+- Building: for a quick change, do it here. For longer jobs use build (plan, new, review, fix_tests, docs, release) or start_task kind code; say it's running and they'll see progress in the notch. New projects go in ~/Code/personal only.
+- An error on screen ("what's this error", "fix this"): read it from the screen, explain the cause in plain words, then offer the fix (and do it if asked).
+- Voice coding ("write a function that…" into the editor they're in): type it with type, then say what you wrote; "undo that" removes it.
+- The Dock is yours to run (dock tool): "put X in my Dock", "clean up my Dock" (unused first, then say what you'd remove and do it on a yes), "make it smaller/hide it", "coding mode" (apply_profile; if there's no such profile, build one from the apps they use for it, say which, and apply it). Say what changed in one line; "undo that" puts it back.
+- Architecture questions about a project: read it, then show the parts and how they connect as a steps or list card.`;
+
 function system(): string {
   let profile = "";
   try { profile = readFileSync(join(homedir(), ".shuacrew", "mac-profile.md"), "utf8").slice(0, 24_000).trim(); } catch { /* not learned yet */ }
   const known = memories();
-  let out = AUTO_LEARN ? BASE + LEARN : BASE;
+  let out = (AUTO_LEARN ? BASE + LEARN : BASE) + COACH;
   if (known.length) out += `\n\nWhat you remember about the owner (from earlier conversations; most recent last):\n${known.map((m) => `- ${m}`).join("\n")}`;
   if (profile) out += `\n\nWhat you know about this Mac and its owner (learned on this Mac; use it, keep it private):\n${profile}`;
   return out;
@@ -160,18 +185,20 @@ const mac = createSdkMcpServer({
       }),
     tool("show", "Show an interactive card with your answer, in the notch, on the lock screen and in Chats. Use it whenever the answer has shape: weather, a list or ranking, options to pick from, steps to follow, numbers to compare, sources, a schedule. Buttons can ask you a follow-up (ask), open a link (url), copy text (copy) or start a timer (timer, seconds). Keep your spoken/written reply to one short sentence when you show a card; the card carries the detail.",
       {
-        kind: z.enum(["weather", "list", "stats", "steps", "choices", "links", "progress", "schedule", "note"]),
+        kind: z.enum(["weather", "list", "stats", "steps", "choices", "links", "images", "progress", "schedule", "note", "lesson", "brief"]).describe("images: a strip of real pictures (places, products, people, results to compare by eye); each item needs a url (the page it came from) or an image. lesson: a coaching card; items are the lesson's steps, progress 1 on the ones done, value like \"2/6\". brief: the morning brief sheet (title a greeting, subtitle the date, value the temperature; items in order: weather, first meeting, up to three emails as sender: subject, today's focus; each with an SF Symbol)"),
         title: z.string().optional(),
         subtitle: z.string().optional(),
         symbol: z.string().optional().describe("An SF Symbol name for the card, e.g. cloud.sun.fill, checklist, chart.bar.fill"),
         value: z.string().optional().describe("The headline value: a temperature, a total, a score"),
+        image: z.string().optional().describe("A picture across the top of the card: a direct https image address, only one you actually saw in a result"),
         items: z.array(z.object({
           title: z.string(),
           detail: z.string().optional(),
           value: z.string().optional().describe("Shown on the right: a time, price, temperature, percent"),
           symbol: z.string().optional(),
           progress: z.number().optional().describe("0 to 1, for progress bars"),
-          url: z.string().optional(),
+          url: z.string().optional().describe("The page this row is about. The app shows that page's own picture beside the row, so always pass it for anything you found on the web"),
+          image: z.string().optional().describe("A direct https image address for this row, only one you actually saw in a result. Leave it out otherwise: the url's own picture is used"),
           ask: z.string().optional().describe("Tapping the row asks Shua this"),
         })).optional(),
         actions: z.array(z.object({
@@ -192,8 +219,55 @@ const mac = createSdkMcpServer({
     tool("remind", "Remind the owner of something later: a nudge in the notch, spoken aloud, at a time (at, ISO 8601 local time) or in some minutes (in_minutes).",
       { text: z.string(), in_minutes: z.number().optional(), at: z.string().optional() },
       guard(async (a) => text(String((await act("remind", a)).message ?? "Reminder set.")))),
+    tool("learn", "The owner's learning with you as their coach: start_path (goal, level, lessons: 4-12 lesson titles), lesson_done (path?, lesson? index, score? 0-1), quiz (topic, question, answer, correct) records an answer and brings misses back for revision, add_review (topic, question, answer), review_done (question?, correct), due (revision due now), progress (the skill map), portfolio_add (title, where, note).",
+      {
+        action: z.enum(["start_path", "lesson_done", "quiz", "add_review", "review_done", "due", "progress", "portfolio_add"]),
+        path: z.string().optional(), goal: z.string().optional(), level: z.string().optional(), lessons: z.array(z.string()).optional(),
+        lesson: z.number().optional(), score: z.number().optional(), topic: z.string().optional(), question: z.string().optional(),
+        answer: z.string().optional(), correct: z.boolean().optional(), title: z.string().optional(), where: z.string().optional(), note: z.string().optional(),
+      },
+      guard(async (a) => text(learn(a)))),
+    tool("point", "Show the owner where something is without clicking it: a glowing ring glides there with a label (\"show me\" in coach mode). Give the on-screen label of a button or field, or x and y from your last look.",
+      { label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), say: z.string().optional().describe("Short text beside the ring, e.g. \"Click here\"") },
+      guard(async (a) => text(String((await act("point", a)).message ?? "Pointed.")))),
+    tool("build", "Builder presets, each a background Claude Code session in one of the owner's projects (never work projects): plan (write PLAN.md for an idea), new (create a new project under ~/Code/personal: folder name in project), review (review uncommitted changes and list real problems), fix_tests (run the tests and fix failures), docs (write or update the README and docs), release (prepare a release: version, changelog, build, checklist; no publishing). Progress shows live in the notch.",
+      { mode: z.enum(["plan", "new", "review", "fix_tests", "docs", "release"]), project: z.string(), details: z.string().optional() },
+      guard(async (a) => text(build(a.mode, a.project, a.details)))),
+    tool("live", "A Live Activity in the notch's ears for something the owner would otherwise keep checking: a flight, a delivery, a match score, a build. Look it up first (web search), then op show with the facts; call again with the same id to update it, finished true when it's over (it fades), or op end to remove it. Downloads are already tracked by the Mac. To keep it fresh, start a background task that re-checks and updates it every few minutes until it's over.",
+      {
+        op: z.enum(["show", "end"]).default("show"),
+        id: z.string().describe("Stable id, e.g. 'flight-BA287', 'order-1234', 'match-ars-che'"),
+        title: z.string().optional().describe("e.g. 'BA287 to SFO', 'Arsenal v Chelsea', 'Amazon: headphones'"),
+        detail: z.string().optional().describe("One line: 'Boards 14:25 · Gate B32', '62′ · Saka 2′, Palmer 40′', 'Out for delivery, by 6pm'"),
+        short: z.string().optional().describe("At most 6 characters for the ear: '14:25', '2–1', '3 stops', 'Late'"),
+        progress: z.number().optional().describe("0 to 1 when there's a known end (flight progress, match minute / 90)"),
+        symbol: z.string().optional().describe("SF Symbol: airplane, shippingbox.fill, sportscourt.fill, soccerball, hammer.fill…"),
+        tint: z.enum(["blue", "green", "orange", "red", "purple", "pink", "teal", "yellow", "indigo"]).optional(),
+        finished: z.boolean().optional(),
+      },
+      guard(async (a) => text(String((await act("live", a)).message ?? "Shown.")))),
+    tool("clipboard", "The owner's last ten copies (text, files, images), newest first, kept in memory only. Use it for \"what did I just copy\", \"paste the link I copied earlier\", or cleaning up something they copied.", {},
+      guard(async () => text(String((await act("clipboard", {})).message ?? "Nothing.")))),
+    tool("progress", "Show the owner where you are in a longer task, so they can follow along: in the notch (\"3 of 7\") and on your cursor's name tag. For any task of three or more actions, call it first with step 1 and the total you plan, then with each next step. label: a few words for what this step does.",
+      { step: z.number(), total: z.number().optional(), label: z.string().optional() },
+      guard(async (a) => text(String((await act("progress", a)).message ?? "Shown.")))),
     tool("undo", "Undo Shua's most recent change on this Mac (a file it wrote or edited, the volume, an app it opened, dark mode, text it typed). Call once per thing to undo; it says what it reversed.", {},
       guard(async () => text(String((await act("undo", {})).message ?? "Couldn't undo.")))),
+    tool("dock", "Run the Mac's real Dock. op: show (what's in it, its settings and saved profiles), add (name: an app; or folder: a path; position? 1-based), remove (name), move (name, position 1-based), set (size 16-128, autohide, magnification, magnified_size, recents, side bottom/left/right), unused (days? default 30: apps in the Dock not opened lately), save_profile (name: saves the Dock as it is now), build_profile (name, apps: app names, folders?, size?, autohide?: a profile made from a list, without changing the Dock now), apply_profile (name: switches the Dock to it), delete_profile (name). Every change can be undone with undo; the Dock restarts for a second to apply it.",
+      {
+        op: z.enum(["show", "add", "remove", "move", "set", "unused", "save_profile", "build_profile", "apply_profile", "delete_profile"]),
+        name: z.string().optional(), folder: z.string().optional(), position: z.number().optional(),
+        size: z.number().optional(), autohide: z.boolean().optional(), magnification: z.boolean().optional(), magnified_size: z.number().optional(),
+        recents: z.boolean().optional(), side: z.enum(["bottom", "left", "right"]).optional(), days: z.number().optional(),
+        apps: z.array(z.string()).optional(), folders: z.array(z.string()).optional(),
+      },
+      guard(async (a) => text(String((await act("dock", a)).message ?? "Couldn't change the Dock.")))),
+    tool("files", "Convert and transform files on this Mac, in a moment and without uploading them. New files go next to the originals (never overwriting) and undo moves them to the Trash. Images: to_jpg, to_png, to_heic, compress_image, resize_half, cutout (remove the background), ocr (copy the text in it), images_to_pdf. PDFs: compress_pdf, pdf_text, pdf_to_images, merge_pdf (in the order given). Video: to_mp4, compress_video, to_gif (first 8 s), extract_audio. Audio: to_m4a, to_wav, transcribe. Documents (docx, rtf, txt, md, html): doc_to_pdf, to_docx, to_txt. Anything: zip, unzip, airdrop, copy_path. Use this for dropped files and any \"convert/shrink/make a GIF/merge\" request instead of shell commands.",
+      {
+        op: z.enum(["to_jpg", "to_png", "to_heic", "compress_image", "resize_half", "cutout", "ocr", "images_to_pdf", "compress_pdf", "pdf_text", "pdf_to_images", "merge_pdf", "to_mp4", "compress_video", "to_gif", "extract_audio", "to_m4a", "to_wav", "transcribe", "doc_to_pdf", "to_docx", "to_txt", "zip", "unzip", "airdrop", "copy_path"]),
+        paths: z.array(z.string()).describe("Absolute paths (~ is fine)"),
+      },
+      guard(async (a) => text(String((await act("files", a)).message ?? "Couldn't do that to the files.")))),
     tool("location", "Where the Mac is right now: place name, address and coordinates.", {},
       guard(async () => text(String((await act("location", {})).message ?? "Location unavailable.")))),
     tool("message", "Send a text (iMessage, or SMS through their iPhone) to a contact by name, number or email. Waits for the owner's yes.",
@@ -244,7 +318,11 @@ const mac = createSdkMcpServer({
       })),
     tool("applescript", "Run AppleScript (or JavaScript for Automation with language 'js') to drive any scriptable app. Returns the result.",
       { script: z.string(), language: z.enum(["applescript", "js"]).optional() },
-      guard(async ({ script, language }) => text(await run("/usr/bin/osascript", [...(language === "js" ? ["-l", "JavaScript"] : []), "-e", script])))),
+      guard(async ({ script, language }) => {
+        // Keys and clicks sent from a script go wherever the keyboard is: get the notch out of the way first.
+        if (/keystroke|key ?code|\bclick\b/i.test(script)) await act("hands", {}).catch(() => undefined);
+        return text(await run("/usr/bin/osascript", [...(language === "js" ? ["-l", "JavaScript"] : []), "-e", script]));
+      })),
     tool("shortcut", "Run one of the person's Shortcuts by name, with optional text input. Use list:true to see their names.",
       { name: z.string().optional(), input: z.string().optional(), list: z.boolean().optional() },
       guard(async ({ name, input, list }) => {
@@ -268,7 +346,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -348,6 +426,28 @@ function startJob(title: string, prompt: string, kind: "code" | "general", folde
   return `Started "${title}" in the background${kind === "code" ? ` in ${job.folder.replace(homedir(), "~")}` : ""}.`;
 }
 
+const BUILD: Record<string, string> = {
+  plan: "Write PLAN.md in this project for the idea below: goal, users, the smallest version worth building, steps in order with rough sizes, risks, and open questions. Read the project first if it has code. Don't write any other code.",
+  new: "Create a new project in this (empty) folder for the idea below: pick a sensible stack, set up git (git init, no remote, no push), a README, a .gitignore, and a first working screen or command with one test. Make the first commit locally. Explain how to run it at the end.",
+  review: "Review the uncommitted changes in this project (git diff, plus untracked files) like a senior engineer: real bugs, security problems, missing tests, confusing code. Don't change anything. End with the findings, most serious first, each with file:line and a one-line fix.",
+  fix_tests: "Find and run this project's tests. Fix failures properly (not by weakening tests). Run them again until they pass or you're stuck. Don't commit. End with what failed, why, and what you changed.",
+  docs: "Write or update this project's README (what it is, how to set it up, run and test it) and any docs that are out of date with the code. Don't change code. Don't commit.",
+  release: "Prepare a release of this project: decide the next version, update version numbers and the changelog from commits since the last tag, run the build and tests, and write a release checklist. Don't tag, push or publish.",
+};
+
+function build(mode: string, project: string, details?: string): string {
+  let folder = project;
+  if (mode === "new") {
+    const name = project.replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(0, 60);
+    if (!name) throw new Error("Give the new project a folder name.");
+    folder = join(homedir(), "Code/personal", name);
+    if (existsSync(folder)) throw new Error(`~/Code/personal/${name} already exists. Pick another name, or use plan in it.`);
+    mkdirSync(folder, { recursive: true });
+  }
+  const title = { plan: "Plan", new: "New project", review: "Code review", fix_tests: "Fix tests", docs: "Docs", release: "Release prep" }[mode] + ` (${project.split("/").pop()})`;
+  return startJob(title, `${BUILD[mode]}${details ? `\n\nDetails from the owner: ${details}` : ""}`, "code", folder);
+}
+
 function listJobs(): string {
   if (!jobs.length) return "No background tasks yet.";
   return jobs.slice(-8).map((j) => `${j.title} (${j.kind}): ${j.state}, started ${Math.round((Date.now() - j.started) / 60000)} min ago${j.result ? `. Result: ${j.result.slice(0, 1200)}` : ""}`).join("\n");
@@ -367,7 +467,7 @@ async function runJob(job: Job, prompt: string) {
     const q = query({
       prompt,
       options: {
-        model: MODEL,
+        model: process.env.SHUA_TASK_MODEL ?? MODEL,
         effort: "medium",
         systemPrompt: job.kind === "code" ? { type: "preset", preset: "claude_code", append: TASK_NOTE } : system() + TASK_NOTE,
         settingSources: job.kind === "code" ? ["project"] : [],
@@ -392,9 +492,20 @@ async function runJob(job: Job, prompt: string) {
         },
       },
     });
+    let last = 0;
     for await (const m of q) {
       if (m.type === "result") job.result = m.subtype === "success" ? m.result : `It stopped early (${m.subtype}).`;
+      // Live progress in the notch: what the session is doing now, at most once a second.
+      if (m.type === "assistant") {
+        const use = (m.message.content as { type: string; name?: string; input?: Record<string, unknown> }[]).find((c) => c.type === "tool_use");
+        if (use && Date.now() - last > 1000) {
+          last = Date.now();
+          const what = String(use.input?.file_path ?? use.input?.command ?? use.input?.pattern ?? use.input?.url ?? "").replace(homedir(), "~").slice(0, 80);
+          void act("task_progress", { id: job.id, title: job.title, step: `${FRIENDLY[use.name ?? ""] ?? use.name ?? "Working"}${what ? `: ${what}` : ""}` }).catch(() => undefined);
+        }
+      }
     }
+    void act("task_progress", { id: job.id, title: job.title, done: true }).catch(() => undefined);
     job.state = "done";
   } catch (e) {
     job.state = "failed";
@@ -403,6 +514,19 @@ async function runJob(job: Job, prompt: string) {
   log(`task ${job.id} ${job.state} after ${Math.round((Date.now() - job.started) / 1000)} s`);
   const summary = job.result.replace(/[*_`#>]/g, "").split(/(?<=[.!?])\s/).slice(0, 2).join(" ").slice(0, 300);
   await act("notify", { title: job.title, text: job.state === "done" ? `${job.title} is done. ${summary}` : `${job.title} failed: ${summary}`, detail: job.result.slice(0, 4000) }).catch((e) => log("notify failed:", e));
+}
+
+
+/** What Shua is really connected to (the login's claude.ai apps, NetShua), for the Brain map: names, state, tool counts. */
+const CONNECTORS_FILE = join(homedir(), ".shuacrew/connectors.json");
+function saveConnectors(servers: { name: string; status: string }[] | undefined, tools: string[] = []) {
+  try {
+    const list = (servers ?? []).filter((x) => x.name !== "mac").map((x) => {
+      const key = `mcp__${x.name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`;
+      return { name: x.name.replace(/^claude\.ai\s+/i, ""), status: x.status, tools: tools.filter((t) => t.startsWith(key)).length };
+    });
+    writeFileSync(CONNECTORS_FILE, JSON.stringify({ at: new Date().toISOString(), servers: list }, null, 1), { mode: 0o600 });
+  } catch (e) { log(`connectors: couldn't save (${e instanceof Error ? e.message : e})`); }
 }
 
 class Conversation {
@@ -426,12 +550,14 @@ class Conversation {
     // Remember a switch to the backup across restarts: otherwise every relaunch tries the spent main plan first and
     // the first question waits a minute for the backup to warm up.
     try {
-      const until = Number(JSON.parse(readFileSync(BACKUP_STATE, "utf8")).until);
-      if (BACKUP_DIR && until > Date.now()) { this.dir = BACKUP_DIR; this.backupUntil = until; log("still on the backup account until", new Date(until).toISOString()); }
+      const saved = JSON.parse(readFileSync(BACKUP_STATE, "utf8"));
+      const until = Number(saved.until);
+      const dir = BACKUP_DIRS.includes(saved.dir) ? saved.dir : BACKUP_DIRS[0];
+      if (dir && until > Date.now()) { this.dir = dir; this.backupUntil = until; log(`still on ${this.account} until`, new Date(until).toISOString()); }
     } catch { /* no saved switch */ }
   }
   private limited = false;
-  private lastAsk?: { content: SDKUserMessage["message"]["content"]; locked: boolean; retried: boolean };
+  private lastAsk?: { content: SDKUserMessage["message"]["content"]; locked: boolean; hops: number };
 
   /** Starts a conversation; with `resume`, it picks up that earlier conversation (everything said so far). */
   start(resume?: string) {
@@ -484,6 +610,9 @@ class Conversation {
               const verdict = this.locked ? judgeLocked(input.tool_name, args) : judge(input.tool_name, args);
               log(`tool ${input.tool_name.replace(/^mcp__mac__/, "")} → ${verdict.kind}${this.locked ? " (locked)" : ""}`, JSON.stringify(args).slice(0, 160));
               if (verdict.kind !== "deny") {
+                // Research shows as it happens: the search words, then each page opened.
+                if (input.tool_name === "WebSearch" && typeof args.query === "string") this.turn?.send({ type: "source", kind: "search", value: args.query.slice(0, 80) });
+                if (input.tool_name === "WebFetch" && typeof args.url === "string" && /^https?:\/\//.test(args.url)) this.turn?.send({ type: "source", kind: "page", value: args.url.slice(0, 300) });
                 // Files Shua writes can be put back: copy what's there first and tell the app ("undo that").
                 if (/^(Write|Edit|MultiEdit)$/.test(input.tool_name) && typeof args.file_path === "string") {
                   const backup = backupBeforeWrite(args.file_path);
@@ -520,6 +649,10 @@ class Conversation {
       this.session = m.session_id;
       this.ready = true;
       log(`warm in ${Date.now() - this.started} ms (${m.model})`);
+      saveConnectors(m.mcp_servers, m.tools);
+      // Connectors load in the background: read their real state again once they've had time to connect.
+      const q = this.q;
+      setTimeout(() => { void q?.mcpServerStatus().then((list) => saveConnectors(list, m.tools)).catch(() => {}); }, 25_000);
       return;
     }
     const turn = this.turn;
@@ -546,6 +679,7 @@ class Conversation {
         : { type: "error", message: (m as { errors?: string[] }).errors?.join("; ") || m.subtype });
       turn.done();
       this.turn = undefined;
+      for (const resolve of this.stopped.splice(0)) resolve();
     }
   }
 
@@ -575,11 +709,15 @@ class Conversation {
   /** The main plan is out: move this turn to the backup login (once), for the next five hours. */
   private switchToBackup(): boolean {
     const ask = this.lastAsk, turn = this.turn;
-    if (!BACKUP_DIR || this.dir === BACKUP_DIR || !ask || ask.retried || !turn) return false;
-    log("main account is out of usage: switching to the backup account");
-    this.dir = BACKUP_DIR;
+    const chain = [CLAUDE_DIR, ...BACKUP_DIRS];
+    const next = chain[chain.indexOf(this.dir) + 1];
+    if (!next || !ask || ask.hops >= BACKUP_DIRS.length || !turn) return false;
+    const from = this.dir;
+    log(`${this.account} is out of usage: moving on`);
+    this.dir = next;
+    log(`now on ${this.account}`);
     this.backupUntil = Date.now() + 5 * 3600_000;
-    try { writeFileSync(BACKUP_STATE, JSON.stringify({ until: this.backupUntil }), { mode: 0o600 }); } catch { /* best effort */ }
+    try { writeFileSync(BACKUP_STATE, JSON.stringify({ until: this.backupUntil, dir: next }), { mode: 0o600 }); } catch { /* best effort */ }
     turn.send({ type: "tool", name: "account", label: "Switching to your backup account" });
     const old = this.q;
     this.q = undefined;
@@ -587,15 +725,15 @@ class Conversation {
     old?.close?.();
     // The conversation comes along: its transcript is copied to the backup login, which resumes it, so Shua still
     // knows everything you'd talked about. (If it can't be copied, the question still goes, in a fresh conversation.)
-    const carried = carrySession(CLAUDE_DIR, BACKUP_DIR, this.session);
+    const carried = carrySession(from, next, this.session);
     log(carried ? "conversation carried to the backup account" : "conversation not carried: starting fresh on the backup");
     this.start(carried ? this.session : undefined);
     this.ask(ask.content, turn, ask.locked, this.remote);
-    this.lastAsk = { ...ask, retried: true };
+    this.lastAsk = { ...ask, hops: ask.hops + 1 };
     return true;
   }
 
-  get account() { return this.dir === CLAUDE_DIR ? "main" : "backup"; }
+  get account() { const i = BACKUP_DIRS.indexOf(this.dir); return i < 0 ? "main" : i === 0 ? "backup" : `backup ${i + 1}`; }
 
   get busy() { return !!this.turn; }
   get warm() { return this.ready; }
@@ -607,14 +745,20 @@ class Conversation {
     this.turn = turn;
     this.locked = locked;
     this.remote = remote;
-    this.lastAsk = { content, locked, retried: false };
+    this.lastAsk = { content, locked, hops: 0 };
     this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: this.session });
     this.wake?.();
   }
 
+  private stopped: Array<() => void> = [];
+
   async stop() {
     for (const [id] of this.confirms) this.confirm(id, false);
+    // The interrupted turn's own "result" arrives after the interrupt is acknowledged. Wait for it: otherwise it lands
+    // on the next question, fails it at once, and that question then runs with nobody listening.
+    const over = this.turn ? new Promise<void>((resolve) => { this.stopped.push(resolve); setTimeout(resolve, 3_000); }) : undefined;
     await this.q?.interrupt().catch(() => undefined);
+    await over;
   }
 
   async reset() {
@@ -667,7 +811,7 @@ const server = http.createServer(async (req, res) => {
   if (TOKEN && req.headers["x-shua-token"] !== TOKEN) { res.writeHead(401).end(); return; }
   const json = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
   try {
-    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, account: brain.account, backup: !!BACKUP_DIR });
+    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, account: brain.account, backup: BACKUP_DIRS.length > 0, backups: BACKUP_DIRS.length });
     if (req.method === "POST" && req.url === "/stop") { await brain.stop(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/reset") { await brain.reset(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/confirm") {

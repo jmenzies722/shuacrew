@@ -15,6 +15,7 @@ public enum QuickCommand: Equatable, Sendable {
     case time
     case date
     case undo
+    case remind(seconds: Int, text: String)
 
     public static func parse(_ raw: String) -> QuickCommand? {
         var s = raw.lowercased()
@@ -25,6 +26,8 @@ public enum QuickCommand: Equatable, Sendable {
         for tail in [" please", " thanks", " thank you", " for me", " shua"] where s.hasSuffix(tail) { s = String(s.dropLast(tail.count)) }
         s = s.trimmingCharacters(in: .whitespaces)
         let words = s.split(separator: " ").map(String.init)
+        // "remind me in 20 minutes to stretch", "remind me to drink water in an hour": a relative time only.
+        if s.hasPrefix("remind me ") { return reminder(s) }
         // Short and single: "and", "then", "but" mean there's more to do than one quick thing.
         guard !words.isEmpty, words.count <= 7, !words.contains(where: { ["and", "then", "but", "also", "after", "if", "why", "who", "how"].contains($0) }) else { return nil }
 
@@ -61,12 +64,31 @@ public enum QuickCommand: Equatable, Sendable {
         // "open notion", "launch safari", "open up spotify", "switch to xcode"
         for verb in ["open up ", "open ", "launch ", "start ", "switch to ", "go to "] where s.hasPrefix(verb) {
             let name = String(s.dropFirst(verb.count)).trimmingCharacters(in: .whitespaces)
+            // "the thing", "it", "that one": too vague to guess an app; Shua asks which.
+            let bare = name.replacingOccurrences(of: #"^(the|that|this|my|a)\s+"#, with: "", options: .regularExpression)
+            if ["thing", "it", "that", "this", "one", "stuff", "something", "app", "the app", "thing i was using", "that one", "this one"].contains(bare) || ["it", "that", "this"].contains(name) { return nil }
             // A file, a link or a folder is a job for the brain, not an app launch.
             guard !name.isEmpty, name.split(separator: " ").count <= 3, !name.contains("/"), !name.contains("."), !name.contains("file"),
                   !name.contains("folder"), !name.contains("email"), !name.contains("link"), !name.contains("tab"), !name.contains("website") else { return nil }
             return .open(name)
         }
         return nil
+    }
+
+    static func reminder(_ s: String) -> QuickCommand? {
+        var rest = String(s.dropFirst("remind me ".count))
+        let words = rest.split(separator: " ").map(String.init)
+        guard words.count <= 12, !words.contains(where: { ["and", "then", "tomorrow", "tonight", "at", "on", "every", "next"].contains($0) }) else { return nil }
+        // The "in <duration>" part, wherever it sits.
+        guard let r = rest.range(of: #"\bin (an?|half an|\d+|[a-z-]+)( [a-z]+)?( (hour|hours|minute|minutes|min|mins|second|seconds))?\b"#, options: .regularExpression) else { return nil }
+        let when = String(rest[r]).split(separator: " ").map(String.init)
+        guard let seconds = duration(Array(when.dropFirst())), seconds >= 30 else { return nil }
+        rest.removeSubrange(r)
+        var text = rest.trimmingCharacters(in: .whitespaces)
+        for lead in ["to ", "that "] where text.hasPrefix(lead) { text = String(text.dropFirst(lead.count)) }
+        text = text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        return .remind(seconds: seconds, text: text.capitalizedFirst)
     }
 
     static let numberWords = ["zero": 0, "one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,

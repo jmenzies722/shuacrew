@@ -20,6 +20,12 @@ final class ActionServer {
     /// Shua speaking first: a background task finished, or something worth a nudge.
     var onNotify: @MainActor (String, String?) -> Void = { _, _ in }
     var onRemind: @MainActor (String, Date) -> String = { _, _ in "" }
+    /// A background task's live step (nil step = finished).
+    var onTaskProgress: @MainActor (String, String, String?) -> Void = { _, _, _ in }
+    /// Shua's place in a task it planned: step n of total, and what it's doing now.
+    var onProgress: @MainActor (Int, Int?, String?) -> Void = { _, _, _ in }
+    /// A Live Activity from the brain: shown/updated, or ended (nil).
+    var onLive: @MainActor (String, LiveActivity?) -> Void = { _, _ in }
     /// What the last look saw, so x/y in its screenshot can be turned back into a place on screen.
     private var lastLook: (screen: NSScreen, width: Double, height: Double)?
 
@@ -160,9 +166,12 @@ final class ActionServer {
         case "location":
             let r = await Location.shared.describe()
             return ["ok": r.ok, "message": r.message]
-        case "click", "type", "key", "scroll" where GhostHands.shared.refusing:
+        case _ where ["click", "type", "key", "scroll"].contains(name) && GhostHands.shared.refusing:
             return ["ok": false, "message": "The owner just took back control of the mouse and keyboard. Stop using your hands; say in one sentence where you got to and ask whether to carry on."]
         case "click": return await click(a)
+        case "hands": // the brain is about to click or type some other way (AppleScript)
+            await GhostHands.shared.clearTheWay()
+            return ["ok": true, "message": "Clear."]
         case "type":
             await focus()
             let app = SparkHands.target
@@ -186,6 +195,50 @@ final class ActionServer {
             return ["ok": true, "message": "Scrolled \(direction)"]
         case "undo":
             return ["ok": true, "message": await UndoLog.shared.undo()]
+        case "files":
+            let paths = (a["paths"] as? [String]) ?? []
+            let r = await FileWorks.run(a["op"] as? String ?? "", paths)
+            return ["ok": r.ok, "message": r.message + (r.outputs.isEmpty ? "" : "\nNew files: " + r.outputs.joined(separator: ", "))]
+        case "dock":
+            let r = DockControl.perform(a)
+            // Only report a change once the Dock really shows it.
+            if r.ok, !(await DockControl.confirmLastWrite()) {
+                return ["ok": false, "message": "I changed the Dock's settings, but the Dock didn't take the change. Say it didn't work; don't claim it's done."]
+            }
+            return ["ok": r.ok, "message": r.message]
+        case "live":
+            let id = "brain:" + ((a["id"] as? String) ?? (a["title"] as? String) ?? "activity").lowercased()
+            if (a["op"] as? String) == "end" { onLive(id, nil); return ["ok": true, "message": "Ended."] }
+            let progress = (a["progress"] as? Double) ?? (a["progress"] as? Int).map(Double.init)
+            let activity = LiveActivity(id: id, symbol: (a["symbol"] as? String) ?? "dot.radiowaves.left.and.right",
+                                        title: (a["title"] as? String) ?? "Live", detail: (a["detail"] as? String) ?? "",
+                                        short: String(((a["short"] as? String) ?? "").prefix(7)), progress: progress.map { min(1, max(0, $0)) },
+                                        tint: .named(a["tint"] as? String), finished: (a["finished"] as? Bool) ?? false)
+            onLive(id, activity)
+            return ["ok": true, "message": "Showing it in the notch's ears."]
+        case "clipboard":
+            return ["ok": true, "message": ClipHistory.enabled ? ClipHistory.shared.summary() : "Clipboard history is turned off in Settings."]
+        case "progress":
+            let step = (a["step"] as? Int) ?? Int(a["step"] as? Double ?? 1)
+            let total = (a["total"] as? Int) ?? (a["total"] as? Double).map { Int($0) }
+            onProgress(max(1, step), total, a["label"] as? String)
+            GhostHands.shared.progress(step: max(1, step), total: total)
+            return ["ok": true, "message": "Showing step \(step)\(total.map { " of \($0)" } ?? "")."]
+        case "task_progress":
+            guard let id = a["id"] as? String else { return ["ok": false, "message": "No task."] }
+            onTaskProgress(id, a["title"] as? String ?? "Task", (a["done"] as? Bool) == true ? nil : (a["step"] as? String ?? "Working"))
+            return ["ok": true, "message": "Shown."]
+        case "point":
+            let say = (a["say"] as? String) ?? (a["label"] as? String) ?? "Here"
+            if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, a["x"] == nil {
+                guard AXIsProcessTrusted() else { return ["ok": false, "message": "Shua needs Accessibility access to find things on screen."] }
+                guard let found = SparkPress.find(label) else { return ["ok": false, "message": "Couldn't find “\(label)” on screen. Look first, then point by x/y."] }
+                await GhostHands.shared.point(at: found.center, say)
+                return ["ok": true, "message": "Pointing at “\(found.name)”. Nothing was clicked."]
+            }
+            guard let x = a["x"] as? Double, let y = a["y"] as? Double, let look = lastLook else { return ["ok": false, "message": "Give a label, or x and y from your last look."] }
+            await GhostHands.shared.point(at: SparkHands.eventPoint(x: x / look.width, y: y / look.height, on: look.screen), say)
+            return ["ok": true, "message": "Pointing there. Nothing was clicked."]
         case "undo_push":
             // The brain backed up a file before writing it: "undo that" can put it back.
             guard let path = a["path"] as? String, path.hasPrefix(NSHomeDirectory() + "/") || path.hasPrefix("/tmp/") || path.hasPrefix("/private/") else { return ["ok": false, "message": "No path."] }

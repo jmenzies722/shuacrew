@@ -1,4 +1,5 @@
 import AppKit
+import ShuaCrewCore
 import SwiftUI
 
 /// Shua's face: a dark visor with two amber eyes. They blink now and then, glance side to side while Shua works,
@@ -14,7 +15,7 @@ struct ShuaFace: View {
     var body: some View {
         let listening = activity == .listening, speaking = activity == .speaking
         let thinking: Bool = { if case .thinking = activity { return true } else { return false } }()
-        let open = listening ? 1 + CGFloat(level) * 0.9 : speaking ? (pulse ? 1.25 : 0.85) : 1
+        let open = listening ? 1 + CGFloat(level) * 0.9 : speaking ? (level > 0.01 ? 0.8 + CGFloat(level) * 0.8 : (pulse ? 1.25 : 0.85)) : 1
         ZStack {
             Capsule()
                 .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.07)], startPoint: .top, endPoint: .bottom))
@@ -79,7 +80,8 @@ struct Bars: View {
     private func height(_ i: Int, _ t: Double) -> CGFloat {
         switch activity {
         case .listening: return 3 + CGFloat(level) * 13 * CGFloat(0.55 + 0.45 * Self.flow(i, t, speed: 4.2))
-        case .speaking: return 4 + 10 * CGFloat(Self.flow(i, t, speed: 3.4))
+        // Speaking: the bars follow Shua's real voice, with a gentle wave so they never sit perfectly still.
+        case .speaking: return 3 + 3 * CGFloat(Self.flow(i, t, speed: 3.4)) + 10 * CGFloat(level) * CGFloat(0.6 + 0.4 * Self.flow(i, t, speed: 5.1))
         case .thinking: return 3 + 9 * CGFloat(max(0, sin(t * 5 - Double(i) * 0.7)))
         case .idle:
             guard music else { return 3 }
@@ -108,7 +110,8 @@ struct NotchView: View {
 
     var body: some View {
         let size = m.size
-        let shape = NotchShape(top: m.mode == .rest ? 6 : 12, bottom: m.bottomRadius)
+        // Open, the sides fall straight from the top of the screen (no outward flare), like one piece of glass growing out of the notch.
+        let shape = NotchShape(top: m.mode == .rest ? 6 : 0, bottom: m.bottomRadius)
         ZStack(alignment: .top) {
             if musicEars, let p = m.playing {
                 // The beat, glowing out from under the notch in the song's colour.
@@ -116,8 +119,8 @@ struct NotchView: View {
                     let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
                     shape.fill(p.tint)
                         .frame(width: size.width, height: size.height)
-                        .blur(radius: 6 + 6 * beat)
-                        .opacity(0.25 + 0.4 * beat)
+                        .blur(radius: 5 + 4 * beat)
+                        .opacity(0.08 + 0.16 * beat)
                         .scaleEffect(x: 1 + 0.02 * beat, y: 1 + 0.12 * beat, anchor: .top)
                 }
                 .allowsHitTesting(false)
@@ -136,6 +139,12 @@ struct NotchView: View {
             if m.dropHover && m.mode == .rest {
                 shape.fill(Theme.accent).frame(width: size.width, height: size.height).blur(radius: 10).opacity(0.55).transition(.opacity)
             }
+            // Shua at work: colours flow round the edge, the way Apple Intelligence lights the screen.
+            if m.activity != .idle && !m.locked {
+                AIGlow(shape: shape, intensity: 1, level: CGFloat(m.level), width: m.mode == .rest ? 1.6 : 2)
+                    .frame(width: size.width, height: size.height)
+                    .transition(.opacity)
+            }
             Glass(frosted: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1), look: prefs.notchLook)
                 .clipShape(shape)
                 .overlay {
@@ -148,15 +157,48 @@ struct NotchView: View {
                     }
                 }
                 .overlay(shape.stroke(Theme.rim, lineWidth: 1).opacity(m.mode == .rest || !prefs.notchOutline ? 0 : 1))
+                .overlay {
+                    // Song-coloured edge: the cover's colour traces the notch's outline and pulses with the beat.
+                    if prefs.glowFromArtwork, m.activity == .idle, let p = m.playing, p.playing, m.mode != .listen {
+                        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                            let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
+                            shape.stroke(LinearGradient(colors: [p.tint.opacity(0.15), p.tint, p.tint.opacity(0.15)], startPoint: .leading, endPoint: .trailing),
+                                         lineWidth: m.mode == .rest ? 1.1 + 0.8 * beat : 1.2)
+                                .opacity(m.mode == .rest ? 0.35 + 0.6 * beat : 0.55)
+                                .shadow(color: p.tint.opacity(0.6 * beat), radius: 4 * beat)
+                        }
+                        // The light lives on the lower edge only: it fades out on the way up, so the notch still
+                        // reads as one black piece hanging from the top of the screen, never an outlined box.
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: m.mode == .rest ? 0.45 : 0.12), .init(color: .black, location: m.mode == .rest ? 0.95 : 0.4)],
+                                             startPoint: .top, endPoint: .bottom).padding(-12))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                    }
+                }
+                .overlay(alignment: .top) {
+                    // One piece with the hardware notch: the band beside it is true black (no tint, no edge light),
+                    // then melts into the glass below, so there's no seam where the screen's notch ends.
+                    let solid: CGFloat = m.mode == .rest ? 2 : m.notch.height
+                    let fade: CGFloat = m.mode == .rest ? 3 : 14
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: solid / (solid + fade)), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: solid + fade)
+                        .clipShape(shape)
+                        .allowsHitTesting(false)
+                }
                 .shadow(color: .black.opacity(m.mode == .rest || !prefs.notchShadow ? 0 : 0.45), radius: 24, y: 10) // one soft neutral shadow
             VStack(spacing: 0) {
                 header
                     .frame(height: m.notch.height)
+                if m.mode == .rest && (m.dropHover || m.swallowing) {
+                    DropZone(m: m).transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.8, anchor: .top)), removal: .opacity))
+                }
                 if m.mode == .peek, let lesson = m.lookLesson { LookLessonCard(lesson: lesson).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
-                else if m.mode == .peek { PeekCard(m: m).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
-                if m.mode == .open { OpenPanel(m: m).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top))) }
+                else if m.mode == .peek { PeekCard(m: m).transition(.blurFade) }
+                if m.mode == .listen { ListeningCard(m: m).transition(.blurFade) }
+                if m.mode == .open { OpenPanel(m: m).transition(.blurFade) }
             }
-            .padding(.horizontal, m.mode == .rest ? 0 : 12 + 12)
+            .padding(.horizontal, m.mode == .rest ? 0 : 18)
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(shape)
         }
@@ -166,11 +208,21 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.turns.isEmpty)
         .animation(Theme.spring, value: m.playing == nil)
         .animation(Theme.spring, value: m.talkHeight)
-        .animation(Theme.spring, value: m.dropHover)
+        .animation(.spring(response: 0.38, dampingFraction: 0.68), value: m.dropHover)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: m.swallowing)
         .animation(.easeOut(duration: 0.18), value: m.gaze)
         .animation(Theme.spring, value: m.lookLesson)
+        .animation(Theme.spring, value: m.tasks.map(\.id))
         .animation(Theme.spring, value: m.timer)
         .animation(Theme.spring, value: m.attachments)
+        .animation(Theme.spring, value: m.showLyrics)
+        .animation(Theme.island, value: m.heard.count > 46)
+        .animation(Theme.snappy, value: m.dictating)
+        .animation(Theme.spring, value: m.showClips)
+        .animation(Theme.spring, value: m.activities.map(\.id))
+        .animation(Theme.snappy, value: m.swiped)
+        .animation(.spring(response: 0.32, dampingFraction: 0.62), value: m.hover)
+        .animation(.easeInOut(duration: 0.4), value: m.activity == .idle)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
         .id(prefs.accent) // a new accent repaints everything
@@ -178,6 +230,8 @@ struct NotchView: View {
 
     private var showsEars: Bool { m.mode != .rest || m.live }
     /// Resting with music on and Shua quiet: the ears are the song (cover left, its beat right), like a living island.
+    /// Resting and quiet, a live activity takes the ears (a timer and Shua at work come first; it beats the music).
+    private var activityEars: Bool { m.mode == .rest && m.activity == .idle && m.timer == nil && m.swiped == nil && !m.activities.isEmpty }
     private var musicEars: Bool { prefs.musicEars && m.mode == .rest && m.activity == .idle && m.playing?.playing == true }
 
     /// The row level with the camera housing. Resting, each ear holds one thing, centred in it; open, the left side has
@@ -187,7 +241,11 @@ struct NotchView: View {
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
                 if showsEars { leftEar.transition(.opacity.combined(with: .scale(scale: 0.6))) }
-                if m.mode == .open {
+                if m.mode == .listen {
+                    Text(m.dictating != nil ? "Dictating" : m.activity == .listening ? "Listening" : m.statusLine)
+                        .font(Theme.font(12, .semibold)).foregroundStyle(Theme.ink.opacity(0.85)).lineLimit(1)
+                        .contentTransition(.opacity).transition(.opacity)
+                } else if m.mode == .open && m.activity != .idle {
                     Text(m.statusLine).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
                         .contentTransition(.opacity).transition(.opacity)
                 }
@@ -195,20 +253,33 @@ struct NotchView: View {
             .frame(width: resting ? NotchModel.ear : nil, alignment: resting ? .center : .leading)
             .frame(maxWidth: resting ? nil : .infinity, alignment: .leading)
             Color.clear.frame(width: m.notch.width - (resting ? 0 : 16))
-            HStack(spacing: 2) {
+            HStack(spacing: 6) {
                 if m.mode == .open {
-                    IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Unmute Shua" : "Mute Shua") { m.muted.toggle() }
-                    IconButton(symbol: "bubble.left.and.bubble.right.fill", help: "All chats, in the ShuaCrew app") { m.openChats() }
+                    // Two quiet glass buttons; everything else lives one click away in the menu. Esc or a click outside closes.
+                    // Shua's voice, on or off: one tap. Turning it back on, Shua says so out loud.
+                    IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Turn Shua's voice on" : "Mute Shua's voice", tint: m.muted ? Theme.dim : Theme.accent) {
+                        withAnimation(Theme.spring) { m.muted.toggle() }
+                    }
+                    .contentTransition(.symbolEffect(.replace))
+                    IconButton(symbol: "doc.on.clipboard", help: "Clipboard history", tint: m.showClips ? Theme.accent : Theme.dim) {
+                        withAnimation(Theme.spring) { m.showClips.toggle() }
+                    }
                     IconButton(symbol: "square.and.pencil", help: "New conversation") { m.newChat() }
-                    IconButton(symbol: "gearshape.fill", help: "Settings") { m.openSettings() }
-                    IconButton(symbol: "xmark", help: "Close (Esc)") { m.close() }
+                    MoreMenu(m: m)
                 } else if m.mode == .peek {
                     PeekStatus()
                     IconButton(symbol: "bubble.left.fill", help: "Chat with Shua (⌥Space)") { m.open() }
+                } else if m.mode == .listen {
+                    if let since = m.listenStarted { ListenClock(since: since) }
+                    Circle().fill(Color.red).frame(width: 7, height: 7).shadow(color: .red.opacity(0.8), radius: 4)
+                        .opacity(m.activity == .listening ? 1 : 0.3)
                 } else if m.dropHover {
                     Image(systemName: "plus").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.accent)
                 } else if let timer = m.timer, m.activity == .idle {
                     TimerText(timer: timer, size: 12)
+                } else if activityEars, let a = m.activities.last {
+                    Text(a.short).font(Theme.font(12, .semibold)).foregroundStyle(a.tint).monospacedDigit().lineLimit(1)
+                        .minimumScaleFactor(0.7).contentTransition(.numericText())
                 } else if showsEars {
                     Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true, tint: m.playing?.tint)
                 }
@@ -223,9 +294,15 @@ struct NotchView: View {
     }
 
     @ViewBuilder private var leftEar: some View {
-        if m.mode == .rest && m.dropHover {
+        if m.mode == .rest, let way = m.swiped {
+            Image(systemName: way == "next" ? "forward.fill" : way == "previous" ? "backward.fill" : "chevron.down")
+                .font(.system(size: 13, weight: .bold)).foregroundStyle(m.playing?.tint ?? Theme.accent)
+                .transition(.scale.combined(with: .opacity))
+        } else if m.mode == .rest && m.dropHover {
             Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.glow)
                 .symbolEffect(.bounce, options: .repeating)
+        } else if activityEars, let a = m.activities.last {
+            ActivityGlyph(a: a).transition(.scale.combined(with: .opacity))
         } else if musicEars, let p = m.playing {
             TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
                 let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
@@ -235,6 +312,10 @@ struct NotchView: View {
             }
         } else if m.mode == .rest, let timer = m.timer, m.activity == .idle {
             TimerRing(timer: timer, size: 16)
+        } else if m.mode == .listen, let d = m.dictating, let icon = d.icon {
+            // Dictating: the app your words are going into.
+            Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                .shadow(color: Theme.accent.opacity(0.5), radius: 4)
         } else if m.mode == .peek {
             Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19) }
                 .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
@@ -252,7 +333,7 @@ struct NotchView: View {
 struct PeekStatus: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
-            if let b = Battery.read() {
+            if let b = Battery.read(), b.charging || b.percent <= 20 {
                 HStack(spacing: 4) {
                     Text("\(b.percent)%").font(Theme.font(11, .semibold)).monospacedDigit()
                     Image(systemName: b.charging ? "battery.100percent.bolt" : b.percent > 60 ? "battery.75percent" : b.percent > 25 ? "battery.50percent" : "battery.25percent")
@@ -280,11 +361,11 @@ struct Glass: View {
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
                     .init(color: .black, location: min(0.9, solidTop)),
-                    .init(color: .black.opacity(0.66), location: min(0.95, solidTop + 0.22)),
-                    .init(color: Color(red: 0.01, green: 0.02, blue: 0.06).opacity(0.80), location: 1),
+                    .init(color: .black.opacity(look == .tinted ? 0.72 : 0.86), location: min(0.95, solidTop + 0.22)),
+                    .init(color: Color(red: 0.0, green: 0.005, blue: 0.02).opacity(look == .tinted ? 0.80 : 0.92), location: 1),
                 ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Theme.deep.opacity(look == .tinted ? 0.42 : 0.20), .clear], center: .bottomTrailing, startRadius: 0, endRadius: look == .tinted ? 420 : 340)
-                RadialGradient(colors: [Theme.accent.opacity(look == .tinted ? 0.20 : 0.08), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
+                RadialGradient(colors: [Theme.deep.opacity(look == .tinted ? 0.40 : 0.14), .clear], center: .bottomTrailing, startRadius: 0, endRadius: look == .tinted ? 420 : 340)
+                RadialGradient(colors: [Theme.accent.opacity(look == .tinted ? 0.18 : 0.06), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
             }
         }
     }
@@ -308,7 +389,8 @@ struct Frost: NSViewRepresentable {
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .scaleEffect(configuration.isPressed ? 0.90 : 1)
+            .brightness(configuration.isPressed ? -0.06 : 0)
             .animation(Theme.snappy, value: configuration.isPressed)
     }
 }
@@ -335,16 +417,59 @@ struct IconButton: View {
     var action: () -> Void
     @State private var hover = false
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(hover ? Theme.ink : tint)
-                .frame(width: 24, height: 22)
-                .background(RoundedRectangle(cornerRadius: 7).fill(hover ? Theme.faint : .clear))
+        Button(action: action) { GlassCircle(symbol: symbol, hover: hover, tint: tint) }
+            .buttonStyle(PressStyle())
+            .help(help)
+            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+    }
+}
+
+/// A small round button of dark glass: lit from above, a hairline rim brighter at the top, the symbol lifting on hover.
+struct GlassCircle: View {
+    var symbol: String
+    var hover: Bool
+    var tint: Color = Theme.dim
+    var size: CGFloat = 26
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(hover ? Color.white : tint)
+            .frame(width: size, height: size)
+            .background(
+                Circle().fill(LinearGradient(colors: [.white.opacity(hover ? 0.20 : 0.12), .white.opacity(hover ? 0.10 : 0.05)], startPoint: .top, endPoint: .bottom))
+            )
+            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
+            .shadow(color: .black.opacity(0.35), radius: 3, y: 1.5)
+            .contentShape(Circle())
+    }
+}
+
+/// Mute, chats, settings and close, tucked into one menu so the open notch stays calm. A plain button popping a
+/// native menu keeps the glass look (a SwiftUI Menu restyles its label).
+struct MoreMenu: View {
+    @ObservedObject var m: NotchModel
+    @State private var hover = false
+    var body: some View {
+        Button { pop() } label: { GlassCircle(symbol: "ellipsis", hover: hover) }
+            .buttonStyle(PressStyle())
+            .help("More")
+            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+    }
+
+    private func pop() {
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .darkAqua)
+        func item(_ title: String, _ symbol: String, _ run: @escaping () -> Void) {
+            let i = ClosureItem(title: title, key: "", run)
+            i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(i)
         }
-        .buttonStyle(.plain)
-        .help(help)
-        .onHover { hover = $0 }
+        item(m.muted ? "Unmute Shua" : "Mute Shua", m.muted ? "speaker.wave.2" : "speaker.slash") { m.muted.toggle() }
+        item("All Chats", "bubble.left.and.bubble.right") { m.openChats() }
+        menu.addItem(.separator())
+        item("Settings…", "gearshape") { m.openSettings() }
+        item("Close", "xmark") { m.close() }
+        menu.popUp(positioning: nil, at: NSPoint(x: NSEvent.mouseLocation.x - 8, y: NSEvent.mouseLocation.y - 14), in: nil)
     }
 }
 
@@ -352,9 +477,17 @@ struct IconButton: View {
 
 struct PeekCard: View {
     @ObservedObject var m: NotchModel
+    @State private var nextEvent: (title: String, when: Date)?
     var body: some View {
         Group {
-            if let p = m.playing { music(p) } else { idle }
+            if let brief = m.brief { BriefSheet(m: m, card: brief) }
+            else if m.wakeGlance { WakeGlance() }
+            else {
+                VStack(spacing: 6) {
+                    ForEach(m.activities.suffix(3).reversed()) { a in ActivityRow(a: a) { m.endActivity(a.id) } }
+                    if let p = m.playing { music(p) } else { idle }
+                }
+            }
         }
         .padding(.top, 6)
         .padding(.bottom, 14)
@@ -377,15 +510,24 @@ struct PeekCard: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 VStack(alignment: .leading, spacing: 0) {
                     Text(ctx.date, format: .dateTime.hour().minute()).font(Theme.font(24, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
-                    Text(ctx.date, format: .dateTime.weekday(.wide).month(.abbreviated).day()).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.dim)
+                    Text(ctx.date, format: .dateTime.weekday(.wide).month(.abbreviated).day()).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim)
+                    // What's next today, at a glance (checked once a minute).
+                    if Calendar.current.component(.second, from: ctx.date) < 2 || nextEvent == nil, let next = NextEvent.read() {
+                        Color.clear.frame(height: 0).onAppear { nextEvent = next }
+                    }
+                    if let next = nextEvent, next.when > ctx.date {
+                        Label("\(next.title) · \(next.when.formatted(date: .omitted, time: .shortened))", systemImage: "calendar")
+                            .font(Theme.font(11, .medium)).foregroundStyle(Theme.accent).lineLimit(1).padding(.top, 2)
+                            .transition(.opacity)
+                    }
                 }
             }
             Spacer(minLength: 8)
             Button(action: m.open) {
                 HStack(spacing: 8) {
                     Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
-                    Text("Ask Shua").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.ink)
-                    Text("⌥Space").font(Theme.font(10.5, .medium)).foregroundStyle(Theme.dim)
+                    Text("Ask Shua").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    Text("⌥Space").font(Theme.font(11, .medium)).foregroundStyle(Theme.dim)
                 }
                 .lineLimit(1).fixedSize()
                 .padding(.horizontal, 12).padding(.vertical, 8)
@@ -484,17 +626,53 @@ struct Scrubber: View {
 struct QuickActions: View {
     @ObservedObject var m: NotchModel
     private let actions: [(String, String, String)] = [
+        ("wrench.and.screwdriver.fill", "Fix this", "Look at my screen: if there's an error, explain the cause in one line and fix it; if it's code or writing, fix what's wrong and tell me what you changed."),
         ("text.magnifyingglass", "Explain", "Explain this simply."),
+        ("arrowshape.turn.up.left.fill", "Draft reply", "Draft a reply to the message or email on my screen, in my voice, short. Show it to me and copy it; don't send it."),
+        ("sun.max.fill", "My day", "What's next for me today: my next meetings, reminders due and anything urgent, in a schedule card."),
+        ("pencil.and.scribble", "Rewrite", "Rewrite the selected text so it's clearer and tighter, same meaning and tone, and paste it over the selection."),
         ("doc.text", "Summarize", "Summarize what's on my screen in three short lines."),
-        ("character.bubble", "Translate", "Translate this into English (or into Spanish if it's already English)."),
         ("timer", "Focus 25", "Start a 25 minute focus timer."),
+        ("viewfinder", "Grab", "__grab"),
+        ("doc.on.clipboard", "Clipboard", "__clips"),
     ]
+    /// The tools you reach for most come first (taps counted on this Mac, fading by half every two weeks).
+    private var ordered: [(String, String, String)] {
+        let uses = UserDefaults.standard.dictionary(forKey: "shua.chipUses") as? [String: Double] ?? [:]
+        return actions.enumerated().sorted { a, b in
+            let ua = uses[a.element.1] ?? 0, ub = uses[b.element.1] ?? 0
+            return ua != ub ? ua > ub : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    static func used(_ label: String) {
+        let d = UserDefaults.standard
+        var uses = d.dictionary(forKey: "shua.chipUses") as? [String: Double] ?? [:]
+        let last = d.double(forKey: "shua.chipUsesAt"), now = Date().timeIntervalSince1970
+        if last > 0 { let decay = pow(0.5, (now - last) / (14 * 86_400)); uses = uses.mapValues { $0 * decay } }
+        uses[label, default: 0] += 1
+        d.set(uses, forKey: "shua.chipUses"); d.set(now, forKey: "shua.chipUsesAt")
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            // A running timer takes the focus chip's place, so the row never overflows and truncates labels.
-            ForEach(actions.filter { m.timer == nil || $0.0 != "timer" }, id: \.1) { a in
-                Chip(symbol: a.0, text: a.1) { m.submit(a.2) }
+            // The everyday tools scroll sideways (edges fade), so labels never truncate.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(ordered.filter { m.timer == nil || $0.0 != "timer" }, id: \.1) { a in
+                        Chip(symbol: a.0, text: a.1) {
+                            Self.used(a.1)
+                            switch a.2 {
+                            case "__grab": m.startGrab()
+                            case "__clips": m.open(); withAnimation(Theme.spring) { m.showClips = true }
+                            default: m.submit(a.2)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 2)
             }
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             if let t = m.timer {
                 Button(action: m.cancelTimer) {
                     HStack(spacing: 5) { TimerRing(timer: t, size: 12); TimerText(timer: t, size: 11.5) }
@@ -507,12 +685,80 @@ struct QuickActions: View {
     }
 }
 
+/// What to do with the dropped files: the best guesses first (convert, shrink, cut out, GIF…), then Shua's own
+/// (summarize, explain, chart). The first one glows: it's Shua's guess at what you dropped them for.
+struct ShelfActions: View {
+    @ObservedObject var m: NotchModel
+    var body: some View {
+        let kinds = m.attachments.map { url in FileKind.of(url.path, isFolder: (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true) }
+        let actions = FileActions.suggest(kinds)
+        let busy = m.shelfJobs.last?.running == true
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(actions.enumerated()), id: \.element.id) { i, a in
+                    Chip(symbol: a.symbol, text: a.title, glow: i == 0) { m.fileAction(a) }
+                        .disabled(busy && a.local)
+                        .opacity(busy && a.local ? 0.45 : 1)
+                }
+            }
+            .padding(.trailing, 24)
+        }
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+    }
+}
+
+/// The latest shelf job: a live progress bar while it runs, then the new files, ready to drag out of the notch.
+struct ShelfResult: View {
+    var job: NotchModel.ShelfJob
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: job.running ? job.symbol : job.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(job.running ? Theme.accent : job.ok ? Color.green : Color.orange)
+                .symbolEffect(.pulse, isActive: job.running)
+                .contentTransition(.symbolEffect(.replace))
+            if job.running {
+                Text(job.title + "…").font(Theme.font(11, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                if let p = job.progress {
+                    ProgressView(value: p).progressViewStyle(.linear).tint(Theme.accent).frame(maxWidth: 140)
+                    Text("\(Int(p * 100))%").font(Theme.font(11, .medium)).foregroundStyle(Theme.dim).monospacedDigit()
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+            } else if !job.outputs.isEmpty {
+                ForEach(job.outputs.prefix(3), id: \.self) { url in
+                    HStack(spacing: 5) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 15, height: 15)
+                        Text(url.lastPathComponent).font(Theme.font(11, .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Capsule().fill(Color.green.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(Color.green.opacity(0.3), lineWidth: 0.6))
+                    .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
+                    .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
+                    .help("Drag it anywhere · double-click to open")
+                }
+                if job.outputs.count > 3 { Text("+\(job.outputs.count - 3)").font(Theme.font(11, .medium)).foregroundStyle(Theme.dim) }
+                Spacer(minLength: 4)
+                Text(job.message).font(Theme.font(11)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.tail)
+                Button { NSWorkspace.shared.activateFileViewerSelecting(job.outputs) } label: {
+                    Image(systemName: "folder").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
+                }.buttonStyle(.plain).help("Show in Finder")
+            } else {
+                Text(job.message).font(Theme.font(11, .medium)).foregroundStyle(job.ok ? Theme.ink : Theme.dim).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(Theme.spring, value: job)
+    }
+}
+
 /// Files dropped on the notch, going with your next question.
 struct Attachments: View {
     @ObservedObject var m: NotchModel
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(m.attachments, id: \.self) { url in
+            ForEach(Array(m.attachments.enumerated()), id: \.element) { i, url in
                 HStack(spacing: 5) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 15, height: 15)
                     Text(url.lastPathComponent).font(Theme.font(11, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
@@ -521,7 +767,8 @@ struct Attachments: View {
                     }.buttonStyle(.plain)
                 }
                 .padding(.horizontal, 8).frame(height: 24)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .glassCapsule()
+                .modifier(PopIn(delay: 0.12 + Double(i) * 0.06))
             }
             Spacer(minLength: 0)
         }
@@ -533,12 +780,26 @@ struct OpenPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             if let p = m.playing { NowStrip(m: m, p: p).frame(height: 30).transition(.opacity) }
-            if m.turns.isEmpty {
+            if m.showClips {
+                ClipboardPanel(m: m).frame(height: 280).transition(.opacity.combined(with: .move(edge: .top)))
+            } else if m.turns.isEmpty {
                 Suggestions(m: m).frame(height: 28)
             } else {
                 Conversation(m: m).frame(height: min(max(m.talkHeight, 40), m.answerLimit))
             }
-            if !m.attachments.isEmpty { Attachments(m: m).frame(height: 24).transition(.opacity.combined(with: .move(edge: .bottom))) }
+            if !m.attachments.isEmpty {
+                Attachments(m: m).frame(height: 24).transition(.opacity.combined(with: .move(edge: .bottom)))
+                if let g = m.grab, m.attachments == [g] {
+                    GrabChips(m: m).frame(height: 28).transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    ShelfActions(m: m).frame(height: 28).transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+                if let job = m.shelfJobs.last { ShelfResult(job: job).frame(height: 24).transition(.opacity.combined(with: .move(edge: .bottom))) }
+            }
+            if let t = m.tasks.last { TaskStrip(task: t, more: m.tasks.count - 1).frame(height: 24).transition(.opacity.combined(with: .move(edge: .bottom))) }
+            ForEach(m.activities.suffix(2).reversed()) { a in
+                ActivityRow(a: a) { m.endActivity(a.id) }.transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             InputBar(m: m)
         }
         .padding(.top, 8)
@@ -562,7 +823,7 @@ struct NowStrip: View {
             Control(symbol: "forward.fill", size: 11, width: 26, help: "Next") { m.media("next") }
         }
         .padding(.leading, 4).padding(.trailing, 2)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+        .glass(12, tint: p.tint, level: .inset)
     }
 }
 
@@ -606,8 +867,8 @@ struct FitRow: Layout {
 struct Chip: View {
     var symbol: String
     var text: String
+    var glow = false
     var action: () -> Void
-    @State private var hover = false
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -615,10 +876,9 @@ struct Chip: View {
                 Text(text).font(Theme.font(12, .medium)).foregroundStyle(Theme.ink.opacity(0.9)).lineLimit(1).fixedSize()
             }
             .padding(.horizontal, 11).frame(height: 28)
-            .background(Capsule().fill(hover ? Color.white.opacity(0.13) : Color.white.opacity(0.07)))
+            .glassCapsule(tint: glow ? Theme.accent : nil, selected: glow, interactive: true)
         }
         .buttonStyle(PressStyle())
-        .onHover { hover = $0 }
     }
 }
 
@@ -632,20 +892,33 @@ struct Conversation: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(m.turns.suffix(1)) { turn in TurnView(turn: turn, m: m).id(turn.id) }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.vertical, 4)
+                .padding(.top, 4).padding(.bottom, 6)
                 .background(GeometryReader { g in Color.clear.preference(key: TalkHeight.self, value: g.size.height) })
             }
             .onChange(of: m.turns.last?.reply) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: m.turns.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: m.turns.last?.confirm) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: m.turns.last?.cards.count) { _, _ in follow(proxy) }
+            .onChange(of: m.turns.last?.sources.count) { _, _ in follow(proxy) }
+            .onChange(of: m.turns.last?.steps.count) { _, _ in follow(proxy) }
+            .onChange(of: m.talkHeight) { _, _ in if m.turns.last?.done == false { proxy.scrollTo("end", anchor: .bottom) } }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
         .onPreferenceChange(TalkHeight.self) { h in Task { @MainActor in if abs(m.talkHeight - h) > 0.5 { m.talkHeight = h } } }
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
+        // Only what has scrolled out of sight fades: an answer that fits is never dimmed at its edges.
+        .mask(LinearGradient(stops: [.init(color: .black.opacity(overflowing ? 0 : 1), location: 0), .init(color: .black, location: overflowing ? 0.06 : 0), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
+    }
+
+    private var overflowing: Bool { m.talkHeight > m.answerLimit + 1 }
+
+    /// A card or a source arrives a beat before the panel has grown for it: follow once now and once it has settled.
+    private func follow(_ proxy: ScrollViewProxy) {
+        withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
     }
 }
 
@@ -653,74 +926,149 @@ struct TurnView: View {
     var turn: NotchModel.Turn
     @ObservedObject var m: NotchModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if turn.asked.isEmpty {
                 // Shua spoke first (a reminder, a meeting, a finished task).
-                Label("Shua", systemImage: "bell.fill").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.accent)
+                Label("Shua", systemImage: "bell.fill").font(Theme.font(12, .semibold)).foregroundStyle(Theme.accent)
             } else {
             HStack {
-                Spacer(minLength: 60)
+                Spacer(minLength: 44)
                 HStack(spacing: 6) {
                     if turn.spoken { Image(systemName: "waveform").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent) }
                     if turn.looked { Image(systemName: "eye.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent) }
-                    Text(turn.asked).font(Theme.font(13, .medium)).foregroundStyle(Theme.ink).textSelection(.enabled)
+                    Text(turn.asked).font(Theme.font(13, .medium)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.11)))
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .bubble(mine: true)
+                .liquidIn()
             }
             }
-            if !turn.steps.isEmpty {
-                FlowSteps(steps: turn.steps, active: turn.done ? nil : turn.step)
+            if !turn.steps.isEmpty || turn.progress != nil {
+                HStack(spacing: 6) {
+                    if let p = turn.progress, !turn.done { StepCount(step: p.step, total: p.total) }
+                    FlowSteps(steps: turn.steps, active: turn.done ? nil : turn.step)
+                }
+                .transition(.liquid)
             }
+            if !turn.sources.isEmpty { SourceTrail(sources: turn.sources, locked: m.locked).transition(.liquid) }
+            // Shua's side of the conversation: its own bubble on the left, growing as the words arrive.
             if !turn.reply.isEmpty {
-                Text(LocalizedStringKey(turn.reply)).font(Theme.font(14)).foregroundStyle(Theme.ink.opacity(0.94))
-                    .lineSpacing(2.5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 0) {
+                    StreamingText(text: turn.reply, done: turn.done)
+                        .padding(.horizontal, 13).padding(.vertical, 10)
+                        .bubble(mine: false)
+                    Spacer(minLength: 26)
+                }
+                .transition(.liquid)
             } else if !turn.done && turn.failed == nil && turn.confirm == nil {
-                Thinking()
+                HStack(spacing: 0) {
+                    Thinking().padding(.horizontal, 13).padding(.vertical, 7).bubble(mine: false)
+                    Spacer(minLength: 0)
+                }
+                .transition(.liquid)
             }
             ForEach(turn.cards) { card in
                 AnswerCardView(card: card, handlers: CardHandlers(ask: m.submit, timer: { s, l in m.startTimer(s, l) }))
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    .transition(.liquid)
             }
-            if let c = turn.confirm { ConfirmCard(confirm: c) { ok in m.answer(c.id, ok) } }
+            if let c = turn.confirm { ConfirmCard(confirm: c) { ok in m.answer(c.id, ok) }.transition(.liquid) }
             if let f = turn.failed {
                 Label(f, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true).transition(.liquid)
             }
         }
+        .animation(Theme.liquid, value: turn.steps.isEmpty)
+        .animation(Theme.liquid, value: turn.sources.isEmpty)
+        .animation(Theme.liquid, value: turn.reply.isEmpty)
+        .animation(Theme.liquid, value: turn.confirm)
+        .animation(Theme.liquid, value: turn.failed)
     }
 }
 
+/// "3 of 7": a ring that fills as Shua works through a task it planned.
+struct StepCount: View {
+    var step: Int
+    var total: Int
+    var body: some View {
+        HStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.15), lineWidth: 2)
+                Circle().trim(from: 0, to: CGFloat(step) / CGFloat(max(total, 1)))
+                    .stroke(Theme.glow, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+            }
+            .frame(width: 11, height: 11)
+            Text("\(step) of \(total)").font(Theme.font(11, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
+                .contentTransition(.numericText())
+        }
+        .padding(.horizontal, 8).frame(height: 24)
+        .glassCapsule(tint: Theme.accent)
+        .animation(Theme.snappy, value: step)
+    }
+}
+
+/// What Shua has done and is doing, as a trail: finished steps ticked, the live one lit with light moving through it.
+/// The trail scrolls sideways and follows its end, so a step's words are never cut short.
 struct FlowSteps: View {
     var steps: [String]
     var active: String?
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(steps.suffix(4).enumerated()), id: \.offset) { i, step in
-                let live = step == active && i == min(steps.count, 4) - 1
-                HStack(spacing: 5) {
-                    if live { ProgressView().controlSize(.mini).tint(Theme.accent) }
-                    else { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.accent.opacity(0.85)) }
-                    Text(step).font(Theme.font(11, .medium)).foregroundStyle(live ? Theme.ink : Theme.dim).lineLimit(1)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                        let live = step == active && i == steps.count - 1
+                        HStack(spacing: 5) {
+                            if live { PulseDot() }
+                            else { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.accent.opacity(0.85)).transition(.scale.combined(with: .opacity)) }
+                            Text(step).font(Theme.font(11, .medium)).foregroundStyle(live ? Theme.ink : Theme.dim).lineLimit(1).fixedSize().shimmer(live)
+                        }
+                        .padding(.horizontal, 9).frame(height: 24)
+                        .glassCapsule(tint: live ? Theme.accent : nil)
+                        .animation(Theme.snappy, value: live)
+                        .id(i)
+                        .liquidIn()
+                    }
+                    Color.clear.frame(width: 14, height: 1).id("end")
                 }
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Capsule().fill(live ? Theme.accent.opacity(0.14) : Theme.faint))
+                .padding(.vertical, 2)
             }
+            .onChange(of: steps.count) { _, _ in withAnimation(Theme.liquid) { proxy.scrollTo("end", anchor: .trailing) } }
+            .onAppear { proxy.scrollTo("end", anchor: .trailing) }
         }
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.93), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
     }
 }
 
+/// A bead of the accent, breathing: something is happening right now.
+struct PulseDot: View {
+    @State private var on = false
+    var body: some View {
+        Circle().fill(Theme.glow).frame(width: 6, height: 6)
+            .scaleEffect(on ? 1.15 : 0.7)
+            .shadow(color: Theme.accent.opacity(on ? 0.9 : 0.2), radius: on ? 4 : 1)
+            .frame(width: 9, height: 9)
+            .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { on = true } }
+    }
+}
+
+/// Before the first word: three beads rolling like a slow wave.
 struct Thinking: View {
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: 1 / 60)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { i in
-                    Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                        .opacity(0.3 + 0.7 * max(0, sin(t * 5 - Double(i) * 0.8)))
+                    let w = 0.5 + 0.5 * sin(t * 4.2 - Double(i) * 0.9)
+                    Circle().fill(Theme.glow).frame(width: 6, height: 6)
+                        .scaleEffect(0.7 + 0.45 * w)
+                        .offset(y: -2.5 * w)
+                        .opacity(0.35 + 0.65 * w)
+                        .shadow(color: Theme.accent.opacity(0.6 * w), radius: 3)
                 }
             }
         }
-        .frame(height: 16)
+        .frame(height: 18)
+        .padding(.leading, 2)
     }
 }
 
@@ -732,12 +1080,13 @@ struct ConfirmCard: View {
             HStack(spacing: 7) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(Theme.accent)
                 Text("Shua wants to \(confirm.reason)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !confirm.detail.isEmpty {
                 Text(confirm.detail).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.ink.opacity(0.8))
                     .lineLimit(5).textSelection(.enabled)
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+                    .glass(9, level: .inset)
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -749,8 +1098,7 @@ struct ConfirmCard: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.accent.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.accent.opacity(0.45), lineWidth: 1))
+        .glass(16, tint: Theme.accent, selected: true)
     }
 }
 
@@ -758,11 +1106,13 @@ struct PillStyle: ButtonStyle {
     var primary: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(Theme.font(12.5, .semibold))
+            .font(Theme.font(13, .semibold))
             .foregroundStyle(primary ? Color.black : Theme.ink)
-            .padding(.horizontal, 14).padding(.vertical, 6)
-            .background(Capsule().fill(primary ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Color.white.opacity(0.12))))
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .padding(.horizontal, 14).frame(height: 28)
+            .background { if primary { Capsule().fill(Theme.glow).shadow(color: Theme.accent.opacity(0.45), radius: 7) } else { Color.clear.glassCapsule() } }
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .animation(Theme.snappy, value: configuration.isPressed)
     }
 }
 
@@ -783,8 +1133,7 @@ struct InputBar: View {
 
             ZStack(alignment: .leading) {
                 if m.activity == .listening {
-                    Text(m.heard.isEmpty ? "Listening…" : m.heard)
-                        .font(Theme.font(14)).foregroundStyle(m.heard.isEmpty ? Theme.dim : Theme.ink).lineLimit(1).truncationMode(.head)
+                    LiveTranscript(text: m.heard, placeholder: "Listening…", size: 14, lines: 1, maxChars: 58)
                 } else {
                     TextField("", text: $m.input, prompt: Text("Ask Shua anything, or hold ⌃⌥ to talk").foregroundStyle(Theme.dim))
                         .textFieldStyle(.plain)
@@ -799,12 +1148,13 @@ struct InputBar: View {
             if busy || m.activity == .speaking {
                 Button(action: m.stop) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.ink)
-                        .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.14)))
-                }.buttonStyle(.plain).help("Stop")
+                        .frame(width: 30, height: 30).glassCircle(interactive: true)
+                }.buttonStyle(PressStyle()).help("Stop").transition(.scale(scale: 0.5).combined(with: .opacity))
             }
             Button(action: m.talk) {
                 ZStack {
-                    Circle().fill(m.activity == .listening ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Color.white.opacity(0.12)))
+                    if m.activity == .listening { Circle().fill(Theme.glow).shadow(color: Theme.accent.opacity(0.5), radius: 6) }
+                    else { Color.clear.glassCircle(interactive: true) }
                     if m.activity == .listening {
                         Circle().strokeBorder(Theme.accent.opacity(0.6), lineWidth: 2).scaleEffect(1 + CGFloat(m.level) * 0.45)
                     }
@@ -819,14 +1169,17 @@ struct InputBar: View {
             if !m.input.trimmingCharacters(in: .whitespaces).isEmpty {
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.system(size: 12.5, weight: .bold)).foregroundStyle(.black)
-                        .frame(width: 30, height: 30).background(Circle().fill(Theme.glow))
-                }.buttonStyle(.plain).transition(.scale.combined(with: .opacity))
+                        .frame(width: 30, height: 30).background(Circle().fill(Theme.glow).shadow(color: Theme.accent.opacity(0.5), radius: 6))
+                }.buttonStyle(PressStyle()).help("Send").transition(.scale(scale: 0.5).combined(with: .opacity))
             }
         }
         .padding(.leading, 6).padding(.trailing, 6).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(focused ? Theme.accent.opacity(0.35) : Theme.line, lineWidth: 1))
+        .glass(21, level: .inset)
+        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).strokeBorder(Theme.accent.opacity(focused ? 0.5 : 0), lineWidth: 1)
+            .shadow(color: Theme.accent.opacity(focused ? 0.55 : 0), radius: 6).allowsHitTesting(false))
+        .animation(Theme.hover, value: focused)
         .animation(Theme.spring, value: m.input.isEmpty)
+        .animation(Theme.spring, value: busy || m.activity == .speaking)
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focused = true } }
         .onChange(of: m.mode) { _, mode in if mode == .open { focused = true } }
     }
@@ -865,5 +1218,208 @@ struct LookLessonCard: View {
         }
         .padding(.top, 14)
         .padding(.horizontal, 6)
+    }
+}
+
+/// A background build or task, live: a spinner, its name and what it's doing right now.
+struct TaskStrip: View {
+    let task: NotchModel.LiveTask
+    let more: Int
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+            Text(task.title).font(Theme.font(12, .semibold)).foregroundStyle(.white).lineLimit(1)
+            Text(task.step).font(Theme.font(12)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).truncationMode(.middle)
+                .contentTransition(.opacity).animation(.easeOut(duration: 0.2), value: task.step)
+            Spacer(minLength: 4)
+            if more > 0 { Text("+\(more)").font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.5)) }
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .glassCapsule()
+    }
+}
+
+/// Content arriving as the island grows: it comes into focus from a soft blur, slightly small and up, then settles.
+struct BlurFade: ViewModifier {
+    var on: Bool
+    func body(content: Content) -> some View {
+        content.blur(radius: on ? 10 : 0).opacity(on ? 0 : 1).scaleEffect(on ? 0.94 : 1, anchor: .top).offset(y: on ? -6 : 0)
+    }
+}
+
+extension AnyTransition {
+    static var blurFade: AnyTransition {
+        .asymmetric(insertion: .modifier(active: BlurFade(on: true), identity: BlurFade(on: false)).animation(.spring(response: 0.45, dampingFraction: 0.86).delay(0.05)),
+                    removal: .modifier(active: BlurFade(on: true), identity: BlurFade(on: false)).animation(.easeIn(duration: 0.14)))
+    }
+}
+
+/// Shua's reply as it streams: text arrives at a steady pace (bursts from the model are smoothed out) and each new
+/// word fades up from transparent, so the answer reads like it's being written. Markdown renders throughout.
+struct StreamingText: View {
+    let text: String
+    let done: Bool
+    @StateObject private var reveal = Reveal()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: reveal.settled)) { ctx in
+            Text(reveal.render(now: ctx.date.timeIntervalSinceReferenceDate))
+                .font(Theme.font(14))
+                .lineSpacing(3)
+                .tint(Theme.accent)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { reveal.update(text, done: done, animate: !done) }
+        .onChange(of: text) { _, t in reveal.update(t, done: done, animate: true) }
+        .onChange(of: done) { _, d in reveal.update(text, done: d, animate: true) }
+    }
+
+    @MainActor
+    final class Reveal: ObservableObject {
+        private var full = AttributedString()
+        private var chars: [AttributedString.Index] = []
+        /// When each character became visible (by position in the parsed text).
+        private var shownAt: [Double] = []
+        private var shown = 0.0
+        private var last = 0.0
+        @Published var settled = true
+        private static let fade = 0.32
+
+        /// Which characters are part of a link: they keep the accent as they fade in.
+        private var linked: [Bool] = []
+
+        func update(_ raw: String, done: Bool, animate: Bool) {
+            let text = AnswerText.prepare(raw, streaming: !done)
+            full = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+            full.foregroundColor = Theme.ink.opacity(0.94)
+            linked = []
+            for run in full.runs {
+                let isLink = run.link != nil
+                linked.append(contentsOf: repeatElement(isLink, count: full[run.range].characters.count))
+                if isLink {
+                    full[run.range].foregroundColor = Theme.accent
+                    full[run.range].underlineStyle = Text.LineStyle(pattern: .solid, color: Theme.accent.opacity(0.45))
+                }
+                if run.inlinePresentationIntent?.contains(.code) == true { full[run.range].foregroundColor = Theme.ink.opacity(0.80) }
+            }
+            chars = Array(full.characters.indices)
+            if !animate { shown = Double(chars.count); shownAt = Array(repeating: 0, count: chars.count) }
+            settled = false
+        }
+
+        func render(now: Double) -> AttributedString {
+            let dt = last == 0 ? 1 / 60 : min(0.1, now - last)
+            last = now
+            let total = Double(chars.count)
+            // Catch up smoothly: about 70 characters a second, faster the further behind (never more than 1/3 s back).
+            let behind = total - shown
+            if behind > 0 { shown = min(total, shown + max(70 * dt, behind * 3 * dt)) }
+            let visible = Int(shown)
+            while shownAt.count < visible { shownAt.append(now) }
+            if shownAt.count > chars.count { shownAt.removeLast(shownAt.count - chars.count) }
+            var out = full
+            let recent = Swift.max(0, visible - 120)
+            for i in recent..<chars.count {
+                let idx = chars[i], next = out.characters.index(after: idx)
+                if i >= visible {
+                    out[idx..<next].foregroundColor = .clear
+                } else {
+                    let age = now - shownAt[i]
+                    if age < Self.fade {
+                        let isLink = i < linked.count && linked[i]
+                        out[idx..<next].foregroundColor = (isLink ? Theme.accent : Theme.ink.opacity(0.94)).opacity(age / Self.fade)
+                    }
+                }
+            }
+            if visible >= chars.count, let lastShown = shownAt.last, now - lastShown > Self.fade {
+                DispatchQueue.main.async { self.settled = true }
+            }
+            return out
+        }
+    }
+}
+
+
+/// Drag files over the notch: it opens into a glowing tray that shows what you're holding, fanned like a hand of
+/// cards, and breathes while you hover. Let go and the cards drop in and shrink into the notch.
+struct DropZone: View {
+    @ObservedObject var m: NotchModel
+    @State private var breathe = false
+
+    var body: some View {
+        let files = Array(m.dropPreview.prefix(3))
+        HStack(spacing: 14) {
+            ZStack {
+                ForEach(Array(files.enumerated()), id: \.element) { i, url in
+                    let spread = Double(i) - Double(files.count - 1) / 2
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+                        .frame(width: 40, height: 40)
+                        .shadow(color: .black.opacity(0.5), radius: 6, y: 3)
+                        .rotationEffect(.degrees(m.swallowing ? 0 : spread * 12), anchor: .bottom)
+                        .offset(x: m.swallowing ? 0 : spread * 13, y: m.swallowing ? -46 : (breathe ? -3 : 1))
+                        .scaleEffect(m.swallowing ? 0.15 : 1)
+                        .opacity(m.swallowing ? 0 : 1)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.7).delay(Double(i) * 0.04), value: m.swallowing)
+                }
+                if files.isEmpty {
+                    Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.accent)
+                }
+            }
+            .frame(width: 70, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(m.swallowing ? "Got it" : "Drop to give Shua").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    .contentTransition(.opacity)
+                Text(summary).font(Theme.font(11, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 64)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.accent.opacity(breathe ? 0.16 : 0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(breathe ? 0.75 : 0.4), style: StrokeStyle(lineWidth: 1.4, dash: [6, 5], dashPhase: breathe ? 11 : 0))
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { breathe = true } }
+    }
+
+    private var summary: String {
+        let kinds = m.dropPreview.map { FileKind.of($0.path, isFolder: $0.hasDirectoryPath) }
+        guard let first = kinds.first else { return "Convert it, ask about it, or share it" }
+        let n = kinds.count
+        let same = kinds.allSatisfy { $0 == first }
+        let noun: String = {
+            guard same else { return n == 1 ? "file" : "files" }
+            switch first {
+            case .image: return n == 1 ? "image" : "images"
+            case .pdf: return n == 1 ? "PDF" : "PDFs"
+            case .video: return n == 1 ? "video" : "videos"
+            case .audio: return n == 1 ? "audio file" : "audio files"
+            case .folder: return n == 1 ? "folder" : "folders"
+            default: return n == 1 ? "file" : "files"
+            }
+        }()
+        let hint = FileActions.suggest(kinds).prefix(2).map { $0.title.lowercased() }.joined(separator: ", ")
+        return "\(n) \(noun) · \(hint)…"
+    }
+}
+
+/// Pops in a moment after it appears: from small and blurred to full size, with a little overshoot.
+struct PopIn: ViewModifier {
+    var delay: Double
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown ? 1 : 0.55)
+            .blur(radius: shown ? 0 : 6)
+            .opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(.spring(response: 0.42, dampingFraction: 0.62).delay(delay)) { shown = true } }
     }
 }

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notch.start()
             lock = LockScreen(notch: notch.model)
             lock.start()
+            Backup.shared.start()
             let checking = ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] != nil
             if !checking, UserDefaults.standard.object(forKey: "shua.setupAsked") == nil {
                 UserDefaults.standard.set(true, forKey: "shua.setupAsked")
@@ -50,6 +51,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
             if url.host == "ask", let q, !q.isEmpty { notch?.ask(q, spoken: false) }
             else if url.host == "talk" { notch?.talk() }
+            // shuacrew://dock?profile=Coding: a Focus automation in Shortcuts can switch the Dock with your Focus.
+            else if url.host == "dock", let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "profile" })?.value {
+                Log.line("link: dock → \(DockControl.perform(["op": "apply_profile", "name": name]).message)")
+            }
+            // shuacrew://focus?name=Work (or shuacrew://focus with no name for off): from a Shortcuts Focus automation.
+            // shuacrew://scorecard?tasks=1,2,5: run the automated scorecard tasks (results in ~/.shuacrew/scorecard).
+            else if url.host == "scorecard", let notch {
+                let list = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "tasks" })?.value
+                Scorecard.shared.run(notch, only: list.map { Set($0.split(separator: ",").compactMap { Int($0) }) })
+            }
+            else if url.host == "focus" { FocusWatch.shared.set(name: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "name" })?.value) }
             else { notch?.openPanel() }
         }
     }

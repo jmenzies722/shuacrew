@@ -102,8 +102,12 @@ final class Prefs: ObservableObject {
     /// Minutes before a meeting for the heads-up.
     @Published var meetingLead: Int { didSet { save("meetingLead", meetingLead) } }
     @Published var morningBrief: Bool { didSet { save("morningBrief", morningBrief) } }
+    /// Opening the lid or waking the Mac shows the time, battery and next meeting for a moment.
+    @Published var peekOnWake: Bool { didSet { save("peekOnWake", peekOnWake) } }
     /// Nudges are said out loud, not only shown.
     @Published var speakNudges: Bool { didSet { save("speakNudges", speakNudges) } }
+    /// While you're learning with Shua: an evening drill and a Sunday learning report.
+    @Published var coachNudges: Bool { didSet { save("coachNudges", coachNudges) } }
     /// Hold the right ⌥ Option key to dictate into whatever text field has focus.
     @Published var dictate: Bool { didSet { save("dictate", dictate) } }
     /// Text yourself in Messages (iPhone, Watch, glasses) and Shua answers there.
@@ -134,7 +138,7 @@ final class Prefs: ObservableObject {
         glowFromArtwork = bool("glowFromArtwork", true)
         duckMusic = bool("duckMusic", true)
         hoverToPeek = bool("hoverToPeek", true)
-        hoverDelay = d.object(forKey: "shua.hoverDelay") as? Double ?? 0.12
+        hoverDelay = d.object(forKey: "shua.hoverDelay") as? Double ?? 0.2
         haptics = bool("haptics", true)
         musicEars = bool("musicEars", true)
         holdToTalk = bool("holdToTalk", true)
@@ -149,7 +153,9 @@ final class Prefs: ObservableObject {
         meetingAlerts = bool("meetingAlerts", true)
         meetingLead = d.object(forKey: "shua.meetingLead") as? Int ?? 5
         morningBrief = bool("morningBrief", true)
+        peekOnWake = bool("peekOnWake", true)
         speakNudges = bool("speakNudges", true)
+        coachNudges = bool("coachNudges", true)
         dictate = bool("dictate", true)
         texts = bool("texts", true)
         brain = Brain(rawValue: d.string(forKey: "shua.model") ?? "") ?? .opus
@@ -171,19 +177,29 @@ final class Prefs: ObservableObject {
 }
 
 /// The Claude logins Shua can use: the main plan (~/.shuacrew/claude-accounts/2) and, while it's out of usage, a backup
-/// login already signed in on this Mac (Claude Code's ~/.claude-bwpro). The work login (~/.claude-nectar) is never used.
+/// login already signed in on this Mac (Claude Code's ~/.claude-bwpro), and last of all the Nectar login (~/.claude-nectar).
 enum Accounts {
-    struct Login { let dir: String; let email: String }
+    struct Login { let dir: String; let email: String; var org: String = "" }
     static var useBackup: Bool {
         get { UserDefaults.standard.object(forKey: "shua.useBackupAccount") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "shua.useBackupAccount") }
     }
     static var main: Login? { login(NSHomeDirectory() + "/.shuacrew/claude-accounts/2") }
-    static var backup: Login? { login(NSHomeDirectory() + "/.claude-bwpro") }
+    static var backup: Login? { backups.first }
+    /// Every other personal login, in the order Shua falls back to them: the Brazework plan, then any added under
+    /// ~/.shuacrew/claude-accounts (3, 4…), then the Nectar login, used only once every personal plan is out.
+    static var backups: [Login] {
+        let root = NSHomeDirectory() + "/.shuacrew/claude-accounts"
+        let extra = ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).filter { $0 != "2" }.sorted().map { root + "/" + $0 }
+        var seen = Set<String>()
+        let nectar = NSHomeDirectory() + "/.claude-nectar"
+        // The same plan signed in twice adds nothing.
+        return ([NSHomeDirectory() + "/.claude-bwpro"] + extra + [nectar]).compactMap(login).filter { seen.insert($0.org).inserted }
+    }
     private static func login(_ dir: String) -> Login? {
         guard let data = FileManager.default.contents(atPath: dir + "/.claude.json"),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let account = json["oauthAccount"] as? [String: Any], let email = account["emailAddress"] as? String else { return nil }
-        return Login(dir: dir, email: email)
+        return Login(dir: dir, email: email, org: account["organizationUuid"] as? String ?? account["organizationName"] as? String ?? dir)
     }
 }

@@ -3,8 +3,8 @@ import AppKit
 /// Putting dictated words where you're typing: pasted (fast, exact, any app), then your clipboard is put back.
 @MainActor
 enum Dictation {
-    static func insert(_ text: String) {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func insert(_ text: String, exactly: Bool = false) {
+        let words = exactly ? text : text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         let board = NSPasteboard.general
         let saved: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
@@ -12,6 +12,7 @@ enum Dictation {
             for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
             return copy
         }
+        ClipHistory.shared.skip()
         board.clearContents()
         board.setString(words, forType: .string)
         let source = CGEventSource(stateID: .combinedSessionState)
@@ -20,7 +21,7 @@ enum Dictation {
             e?.flags = .maskCommand
             e?.post(tap: .cghidEventTap)
         }
-        Log.line("dictation: typed \(words.count) chars")
+        Log.line("\(exactly ? "paste" : "dictation"): typed \(words.count) chars")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             board.clearContents()
             if !saved.isEmpty { board.writeObjects(saved) }

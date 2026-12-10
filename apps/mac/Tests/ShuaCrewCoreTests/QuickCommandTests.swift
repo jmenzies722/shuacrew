@@ -29,6 +29,22 @@ struct QuickCommandTests {
         #expect(QuickCommand.parse("switch to xcode") == .open("xcode"))
         #expect(QuickCommand.parse("open the file Sam sent") == nil)
         #expect(QuickCommand.parse("open github.com") == nil)
+        // Vague: Shua has to ask which one, never guess an app.
+        #expect(QuickCommand.parse("Open the thing") == nil)
+        #expect(QuickCommand.parse("open it") == nil)
+        #expect(QuickCommand.parse("open that thing") == nil)
+        #expect(QuickCommand.parse("open this") == nil)
+        #expect(QuickCommand.parse("open things") == .open("things"))
+    }
+
+    @Test func reminders() {
+        #expect(QuickCommand.parse("Remind me in 20 minutes to stretch") == .remind(seconds: 1200, text: "Stretch"))
+        #expect(QuickCommand.parse("remind me to drink some water in an hour") == .remind(seconds: 3600, text: "Drink some water"))
+        #expect(QuickCommand.parse("remind me in 5 minutes to call mum") == .remind(seconds: 300, text: "Call mum"))
+        // No time, or a date/clock time: the brain handles those.
+        #expect(QuickCommand.parse("remind me to stretch") == nil)
+        #expect(QuickCommand.parse("remind me tomorrow at 9 to stretch") == nil)
+        #expect(QuickCommand.parse("remind me in 20 minutes to stretch and then text Sam") == nil)
     }
 
     @Test func clockAndLook() {

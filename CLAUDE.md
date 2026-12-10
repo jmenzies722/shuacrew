@@ -59,12 +59,42 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   writes (backed up to ~/.shuacrew/undo first, pruned daily) can be reversed, newest first, for 30 minutes.
 - Hold right ⌥ to dictate into the focused field (`Dictation`, pasted, clipboard restored). `location`, `message`
   and `call` tools; texts and calls always wait for a yes. Payments go through Apple Pay only: no card is ever stored.
-- Accounts: if the main plan runs out of usage, the brain moves the turn to the backup login (`~/.claude-bwpro`,
-  `SHUA_CLAUDE_BACKUP_DIR`, Settings → Shua) for five hours, carrying the conversation along (`accounts.ts` copies the transcript; the backup resumes it). Never the work login (`~/.claude-nectar`).
+- Accounts: if a plan runs out of usage, the brain moves the turn to the next personal login for five hours, carrying
+  the conversation along (`accounts.ts` copies the transcript; the next login resumes it). Order: main
+  (`~/.shuacrew/claude-accounts/2`), then `~/.claude-bwpro` (Brazework Pro), then `~/.shuacrew/claude-accounts/3`, 4…
+  (3 = Brazework team org), and last the Nectar login (`~/.claude-nectar`, owner's call 2026-12-10); `Accounts.backups`
+  lists them, `SHUA_CLAUDE_BACKUP_DIRS` passes them.
+- Coach and builder: `learn` tool (`learning.ts` → `~/.shuacrew/learning.json`: paths, quizzes, spaced revision,
+  portfolio), lesson cards (`show` kind lesson), `point` (ghost ring, no click), `build` presets as background code jobs
+  with live progress in the notch (`task_progress`), evening drill / Sunday report nudges (`shua.coachNudges`).
+- Dock (`DockControl`, `ShuaCrewCore/DockLayout`, brain `dock` tool, Settings → Dock): add/remove/move apps and
+  folders, size/hide/side, unused apps, profiles in `~/.shuacrew/dock-profiles.json`. Writes via `defaults import` +
+  `killall Dock`, backed up first for Undo; the pre-Shua Dock is `~/.shuacrew/dock-before-shua.plist`.
 - Lock screen: questions asked there run in the brain's locked mode (`judgeLocked`, enforced in a PreToolUse hook for
   every tool): answers, web search, music and volume only.
 - Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model
   `claude-opus-5-5` at effort `low` (override with the `shua.model` default or `SHUA_MODEL`).
+
+- Brain map (`BrainMap.swift`, `ShuaCrewCore/BrainGraph`, Settings → Brain): everything Shua knows (memory, profile,
+  chats, learning, Dock, reminders) as a zoomable, searchable map that replays its growth. Power page: task model,
+  effort (`shua.taskModel`, `shua.effort`), speed, logs, `shuacrew://` links (`dock?profile=` for Focus automations).
+
+- Drop shelf (`FileWorks`, `ShuaCrewCore/FileActions`, brain `files` tool): files dropped on the notch get one-tap actions
+  picked by type (convert, shrink, cut out, copy text, GIF, merge, zip, AirDrop…), done on the Mac, saved next to the
+  originals (never over them, undo trashes them), draggable out of the notch.
+- Lyrics (`Lyrics.swift`, `ShuaCrewCore/LRC`, `shua.lyrics`): time-synced from LRCLIB (title/artist/length sent) or the
+  Music track's own; under the player in peek and on the lock card. `AIGlow` rings the notch/lock ask while Shua works.
+- The brain writes its real connector list to `~/.shuacrew/connectors.json` (0600) for the Brain map.
+
+- Apple-style extras (2026-12-10): a smooth listening island with a live transcript and voice wave (`ListeningViews`,
+  mode `.listen`), dictation states in the island, peek on wake (`WakeGlance`, `shua.peekOnWake`), the morning brief as
+  a sheet (`show` kind brief → `model.brief`), sounds matched to haptics (`Sounds`, `shua.sounds`), a song-coloured edge
+  that pulses with the beat, a cursor trail and "3 of 7" step count (brain `progress` tool), two-finger swipes on the
+  notch (skip songs, pull open), clipboard history in memory only (`ClipHistory`, ⌃⌥V, brain `clipboard` tool, secrets
+  skipped), screen grab (⌃⌥G, `ScreenGrab`, crops in ~/.shuacrew/grabs pruned daily), Focus-aware Shua (`FocusWatch`
+  reads ~/Library/DoNotDisturb/DB; Focus colour, quiet nudges, Dock profile named after the Focus, `shuacrew://focus`),
+  the Brain map's "This week" recap, and Live Activities in the ears (`LiveActivities`: downloads watched natively,
+  flights/deliveries/scores via brain `live`). `SHUACREW_SNAPSHOT_FEATURES=1` snapshots only these states.
 
 ## Working here
 - `pnpm test` (brain policy tests), `cd apps/mac && swift build` / `swift test`.
@@ -74,3 +104,17 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `SHUACREW_NOTCH_SNAPSHOT=<dir>/notch.png` (optional `SHUACREW_SNAPSHOT_ASK`): it captures every notch state, asks the
   real brain one question, and writes `notch-*.png` plus `notch-chat.txt`. Logs: ~/.shuacrew/notch.log, brain.log.
 - The snapshot ask runs for real on the owner's Mac (it really changes volume, opens apps…): ask harmless things.
+
+- Black glass (2026-12-10, `GlassKit.swift`): one design system for the notch, cards, lock card and Settings:
+  `.glass`/`.glassCapsule`/`.glassCircle` (levels inset/raised/floating, pointer-following light), `GlassSwitch`,
+  `GlassSlider`, `GlassSegments`, `.bubble(mine:)` speech bubbles (yours accent on the right, Shua's glass on the left),
+  `.liquidIn`/`AnyTransition.liquid`. Use these, not system controls or ad-hoc fills. The band beside the hardware notch
+  stays true black (cap overlay in `NotchView`) so the panel and the notch read as one piece.
+- Streaming: `ShuaCrewCore/AnswerText` cleans markdown as it arrives; the brain sends `source` events (search queries,
+  pages read) shown as a chip trail (`SourceTrail`). The answer area sizes itself to the screen (`answerLimit`,
+  `NotchModel.canvasHeight`) and scrolls rather than clipping.
+- Real pictures on cards (`LinkPreview`, `ShuaCrewCore/LinkMeta`, `shua.cardPictures`): rows with a `url` show that
+  page's own preview picture (og:image), fetched by the Mac over public https only, memory cache, no cookies; `show`
+  kind `images` is a picture strip. The brain passes page urls, never invented image addresses.
+- `SHUACREW_SNAPSHOT_DESIGN=1` snapshots the design states (mock stream, cards, pictures, every Settings page) without
+  asking the brain.

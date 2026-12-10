@@ -1,3 +1,4 @@
+import ShuaCrewCore
 import AVFoundation
 import Speech
 
@@ -11,6 +12,10 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     /// You stopped talking (pause or stop()): the final words.
     var onFinished: ((String) -> Void)?
     var onSpeaking: ((Bool) -> Void)?
+    /// The first sound of a reply is playing (Kokoro: the clip started; the Mac voice: it began speaking).
+    var onSound: (() -> Void)? { didSet { neural.onSound = onSound } }
+    /// Shua's own voice level while it speaks (0…1).
+    var onSpeechLevel: ((Float) -> Void)?
 
     private let engine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -41,6 +46,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         super.init()
         synth.delegate = self
         neural.onBusy = { [weak self] _ in self?.updateSpeaking() }
+        neural.onLevel = { [weak self] level in self?.onSpeechLevel?(level) }
         if Self.natural { neural.start() }
         Whisper.shared.start()
     }
@@ -182,13 +188,22 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             pending = String(pending[end.range.upperBound...])
             say(sentence)
         }
+        // Don't wait for a whole first sentence: say its first phrase as soon as there is one, so Shua's voice starts
+        // while the rest is still being written. Long sentences later on break at a comma too.
+        if let cut = SpeechChunker.early(pending, first: !spokeThisReply) {
+            say(String(pending[..<cut]))
+            pending = String(pending[cut...])
+        }
     }
+
+    private var spokeThisReply = false
 
     /// The reply is complete: speak whatever is left.
     func flush() {
         guard !muted else { pending = ""; return }
         let rest = pending; pending = ""
         say(rest)
+        spokeThisReply = false
     }
 
     private func say(_ raw: String) {
@@ -198,6 +213,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        spokeThisReply = true
         Log.line("voice: say \(Self.natural && neural.ready ? "kokoro" : "mac") \(clean.count) chars")
         if Self.natural && neural.ready {
             neural.say(clean)
@@ -210,10 +226,12 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         queued += 1
         updateSpeaking()
         synth.speak(u)
+        onSound?()
     }
 
     func stopSpeaking() {
         pending = ""
+        spokeThisReply = false
         neural.hush()
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         queued = 0

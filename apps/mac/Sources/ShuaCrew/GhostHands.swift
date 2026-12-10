@@ -1,8 +1,9 @@
 import AppKit
 import QuartzCore
 
-/// Ghost hands: when Shua clicks, scrolls or types for you, a glowing ring glides to the spot first, so you see where
-/// it's about to act, then ripples as it does. Moving the mouse or pressing a key yourself while Shua is at work takes
+/// Ghost hands: Shua's own cursor. When Shua clicks, scrolls or types for you, its pointer (with a "Shua" name tag,
+/// like a teammate's cursor) curves over to the spot first, so you see where it's about to act, presses with a ripple,
+/// and stays with you while it works. Moving the mouse or pressing a key yourself while Shua is at work takes
 /// control back at once: Shua stops, and its hands are refused until it asks you again.
 @MainActor
 final class GhostHands {
@@ -12,6 +13,8 @@ final class GhostHands {
 
     /// You took over: called once, so the notch can stop Shua and say so.
     var onTakeover: (() -> Void)?
+    /// Shua is about to use its hands: the notch gets off the screen and lets go of the keyboard.
+    var onHands: (() -> Void)?
     /// Shua's hands are mid-action (its own synthetic events must not count as you).
     private(set) var acting = false
     private var actedAt = Date.distantPast
@@ -21,7 +24,19 @@ final class GhostHands {
     private var monitors: [Any] = []
     private var panel: NSPanel?
     private let ring = CAShapeLayer(), core = CAShapeLayer(), ripple = CAShapeLayer()
-    private let label = CATextLayer()
+    private let label = CATextLayer(), tag = CALayer()
+    /// The path Shua's hand just travelled, drawn as a fading streak, plus a dot where each of its last few actions landed.
+    private let trail = CAShapeLayer()
+    private var crumbs: [CAShapeLayer] = []
+    /// "Shows its work": which step of the task this is. The brain says the total when it plans (progress tool);
+    /// otherwise each hand action counts up.
+    private(set) var step = 0
+    private(set) var total: Int?
+
+    /// A new question: the count starts again.
+    func beginTask() { step = 0; total = nil }
+    /// The brain told us where it is in its plan.
+    func progress(step: Int, total: Int?) { self.step = max(0, step - 1); if let total, total > 0 { self.total = total } }
     private var hideWork: DispatchWorkItem?
     private static let size: CGFloat = 34
 
@@ -32,6 +47,7 @@ final class GhostHands {
     /// Show the ring gliding to `p` (Quartz coordinates: top-left of the main display), wait for it to land, then
     /// run `body` (the real click/scroll/typing) while your own input is ignored.
     func act<T>(at p: CGPoint?, _ what: String, _ body: () async -> T) async -> T {
+        await clearTheWay()
         startWatching()
         if let p, Self.enabled { await glide(to: p, label: what) }
         acting = true
@@ -44,6 +60,20 @@ final class GhostHands {
         if p != nil, Self.enabled { rippleOut() }
         scheduleHide()
         return result
+    }
+
+    /// "Show me": glide to the spot and stay there a few seconds with a label, without clicking.
+    func point(at p: CGPoint, _ what: String) async {
+        await clearTheWay()
+        await glide(to: p, label: what)
+        rippleOut()
+        scheduleHide(after: 5)
+    }
+
+    /// Run before anything Shua clicks or types: a moment for the window server to move the keyboard back.
+    func clearTheWay() async {
+        onHands?()
+        try? await Task.sleep(for: .milliseconds(120))
     }
 
     // MARK: take back control
@@ -60,6 +90,8 @@ final class GhostHands {
     }
 
     private func input(_ e: NSEvent) {
+        // Shua's own posted clicks and moves arrive here too: only a real person's input counts.
+        if let cg = e.cgEvent, cg.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
         // Only while Shua is actively using its hands (the last action within 20 s), and never Shua's own events.
         guard !acting, Date().timeIntervalSince(actedAt) < 20, Date().timeIntervalSince(actedAt) > 0.25 else {
             if Date().timeIntervalSince(actedAt) >= 20 && !acting { stopWatching() }
@@ -97,22 +129,44 @@ final class GhostHands {
         p.contentView?.layer = root
         let accent = NSColor(Theme.accent)
         let s = Self.size
-        for l in [ripple, ring, core] { l.bounds = CGRect(x: 0, y: 0, width: s, height: s); l.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s), transform: nil) }
-        ring.fillColor = accent.withAlphaComponent(0.18).cgColor
-        ring.strokeColor = accent.cgColor
-        ring.lineWidth = 2.5
-        ring.shadowColor = accent.cgColor; ring.shadowRadius = 10; ring.shadowOpacity = 0.9; ring.shadowOffset = .zero
-        core.path = CGPath(ellipseIn: CGRect(x: s / 2 - 4, y: s / 2 - 4, width: 8, height: 8), transform: nil)
-        core.fillColor = NSColor.white.cgColor
-        ripple.fillColor = nil; ripple.strokeColor = accent.cgColor; ripple.lineWidth = 2; ripple.opacity = 0
-        label.fontSize = 12
-        label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        // The pointer: an arrow in Shua's colour with a white edge and a soft glow, its tip exactly on the spot.
+        let arrow = CGMutablePath()
+        let pts: [(CGFloat, CGFloat)] = [(0, 0), (0, 18.5), (4.8, 14.2), (8, 21.5), (11, 20.2), (7.9, 13.2), (14.2, 13.2)]
+        arrow.move(to: CGPoint(x: pts[0].0, y: 24 - pts[0].1))
+        for p in pts.dropFirst() { arrow.addLine(to: CGPoint(x: p.0, y: 24 - p.1)) }
+        arrow.closeSubpath()
+        for l in [ring, core] { l.bounds = CGRect(x: 0, y: 0, width: 24, height: 24); l.anchorPoint = CGPoint(x: 0, y: 1); l.path = arrow }
+        ring.fillColor = accent.cgColor
+        ring.strokeColor = NSColor.white.cgColor
+        ring.lineWidth = 1.6
+        ring.lineJoin = .round
+        ring.shadowColor = NSColor.black.cgColor; ring.shadowRadius = 3; ring.shadowOpacity = 0.45; ring.shadowOffset = CGSize(width: 0, height: -1.5)
+        // A glow under the arrow.
+        core.fillColor = accent.withAlphaComponent(0.55).cgColor
+        core.strokeColor = nil
+        core.shadowColor = accent.cgColor; core.shadowRadius = 9; core.shadowOpacity = 1; core.shadowOffset = .zero
+        ripple.bounds = CGRect(x: 0, y: 0, width: s, height: s)
+        ripple.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s), transform: nil)
+        ripple.fillColor = accent.withAlphaComponent(0.15).cgColor; ripple.strokeColor = accent.cgColor; ripple.lineWidth = 2; ripple.opacity = 0
+        // The name tag: "Shua · what it's doing", a pill in Shua's colour just below-right of the tip.
+        label.fontSize = 11.5
+        label.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         label.foregroundColor = NSColor.white.cgColor
-        label.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        label.cornerRadius = 8
+        label.backgroundColor = accent.cgColor
+        label.cornerRadius = 9
+        label.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
+        label.borderWidth = 0.6
         label.alignmentMode = .center
         label.contentsScale = screen.backingScaleFactor
-        [ripple, ring, core, label].forEach { root.addSublayer($0); $0.opacity = 0 }
+        label.shadowColor = NSColor.black.cgColor; label.shadowRadius = 6; label.shadowOpacity = 0.35; label.shadowOffset = CGSize(width: 0, height: -2)
+        label.masksToBounds = false
+        trail.fillColor = nil
+        trail.strokeColor = accent.withAlphaComponent(0.55).cgColor
+        trail.lineWidth = 3
+        trail.lineCap = .round
+        trail.shadowColor = accent.cgColor; trail.shadowRadius = 6; trail.shadowOpacity = 0.8; trail.shadowOffset = .zero
+        root.addSublayer(trail)
+        [ripple, core, ring, label].forEach { root.addSublayer($0); $0.opacity = 0 }
         panel = p
         return p
     }
@@ -132,22 +186,88 @@ final class GhostHands {
         ripple.opacity = 0
         CATransaction.commit()
         let distance = hypot(local.x - from.x, local.y - from.y)
-        let duration = min(0.45, max(0.18, Double(distance) / 2200))
+        let duration = min(0.42, max(0.16, Double(distance) / 2600))
+        step += 1
+        if let t = total, step > t { total = step }
+        let count = total.map { "\(step) of \($0)" } ?? (step > 1 ? "Step \(step)" : "")
+        let words = (["Shua", count, text].filter { !$0.isEmpty }.joined(separator: " · ")) as NSString
+        let width = min(words.size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)]).width + 18, 320)
+        let tagOffset = CGPoint(x: 14 + width / 2, y: -26)
+        // A gentle arc, the way a hand moves, rather than a ruler-straight line.
+        let bend = min(distance * 0.18, 80)
+        let mid = CGPoint(x: (from.x + local.x) / 2 - (local.y - from.y) / max(distance, 1) * bend,
+                          y: (from.y + local.y) / 2 + (local.x - from.x) / max(distance, 1) * bend)
+        func arc(_ offset: CGPoint) -> CGPath {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: from.x + offset.x, y: from.y + offset.y))
+            path.addQuadCurve(to: CGPoint(x: local.x + offset.x, y: local.y + offset.y), control: CGPoint(x: mid.x + offset.x, y: mid.y + offset.y))
+            return path
+        }
+        let timing = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
         CATransaction.begin()
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1))
+        CATransaction.setDisableActions(true)
         for l in [ring, core, ripple] { l.position = local }
-        let words = text as NSString
-        let width = words.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 18
-        label.string = text
-        label.bounds = CGRect(x: 0, y: 0, width: width, height: 20)
-        label.position = CGPoint(x: local.x + Self.size / 2 + width / 2 + 6, y: local.y - Self.size / 2 - 4)
-        label.opacity = text.isEmpty ? 0 : 1
+        label.string = words
+        label.bounds = CGRect(x: 0, y: 0, width: width, height: 19)
+        label.position = CGPoint(x: local.x + tagOffset.x, y: local.y + tagOffset.y)
+        label.opacity = 1
         CATransaction.commit()
+        if distance > 2 { drawTrail(arc(.zero), duration: duration, landing: local) }
+        if distance > 2 {
+            for l in [ring, core] {
+                let move = CAKeyframeAnimation(keyPath: "position"); move.path = arc(.zero); move.duration = duration; move.timingFunction = timing
+                l.add(move, forKey: "glide")
+            }
+            let follow = CAKeyframeAnimation(keyPath: "position"); follow.path = arc(tagOffset); follow.duration = duration * 1.12; follow.timingFunction = timing
+            label.add(follow, forKey: "glide")
+        }
         try? await Task.sleep(for: .milliseconds(Int(duration * 1000) + 60))
     }
 
+    /// The streak: drawn along the arc as the hand moves, then it fades from the tail. The landing leaves a dot that
+    /// fades over a few seconds, so the last few actions read as a short trail.
+    private func drawTrail(_ path: CGPath, duration: Double, landing: CGPoint) {
+        guard let root = trail.superlayer else { return }
+        trail.removeAllAnimations()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        trail.path = path; trail.opacity = 1; trail.strokeStart = 0; trail.strokeEnd = 1
+        CATransaction.commit()
+        let draw = CABasicAnimation(keyPath: "strokeEnd"); draw.fromValue = 0; draw.toValue = 1; draw.duration = duration
+        draw.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
+        let erase = CABasicAnimation(keyPath: "strokeStart"); erase.fromValue = 0; erase.toValue = 1
+        erase.beginTime = duration * 0.6; erase.duration = duration + 0.35; erase.fillMode = .forwards
+        let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = 1; fade.toValue = 0
+        fade.beginTime = duration * 0.6; fade.duration = duration + 0.35; fade.fillMode = .forwards
+        let group = CAAnimationGroup(); group.animations = [draw, erase, fade]; group.duration = duration * 1.6 + 0.35
+        group.fillMode = .forwards; group.isRemovedOnCompletion = false
+        trail.add(group, forKey: "trail")
+        // The landing dot; only the last four stay.
+        let dot = CAShapeLayer()
+        dot.path = CGPath(ellipseIn: CGRect(x: -3.5, y: -3.5, width: 7, height: 7), transform: nil)
+        dot.position = landing
+        dot.fillColor = NSColor(Theme.accent).cgColor
+        dot.shadowColor = NSColor(Theme.accent).cgColor; dot.shadowRadius = 5; dot.shadowOpacity = 0.9; dot.shadowOffset = .zero
+        root.insertSublayer(dot, below: ring)
+        crumbs.append(dot)
+        let dim = CABasicAnimation(keyPath: "opacity"); dim.fromValue = 0.9; dim.toValue = 0; dim.duration = 6
+        dim.fillMode = .forwards; dim.isRemovedOnCompletion = false
+        dot.add(dim, forKey: "dim")
+        if crumbs.count > 4 { crumbs.removeFirst().removeFromSuperlayer() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.2) { [weak self, weak dot] in
+            guard let self, let dot else { return }
+            dot.removeFromSuperlayer(); self.crumbs.removeAll { $0 === dot }
+        }
+    }
+
+    /// The press: the arrow dips, then the ripple spreads from the tip.
+    private func press() {
+        let dip = CAKeyframeAnimation(keyPath: "transform.scale")
+        dip.values = [1, 0.8, 1.06, 1]; dip.keyTimes = [0, 0.3, 0.7, 1]; dip.duration = 0.28
+        ring.add(dip, forKey: "press"); core.add(dip, forKey: "press")
+    }
+
     private func rippleOut() {
+        press()
         let grow = CABasicAnimation(keyPath: "transform.scale"); grow.fromValue = 1; grow.toValue = 2.2
         let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = 0.9; fade.toValue = 0
         let group = CAAnimationGroup(); group.animations = [grow, fade]; group.duration = 0.45
@@ -157,13 +277,15 @@ final class GhostHands {
 
     private func flashStop() {
         label.string = "You're in control"
+        label.backgroundColor = NSColor.systemGreen.cgColor
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in self?.label.backgroundColor = NSColor(Theme.accent).cgColor }
         let width: CGFloat = 130
         label.bounds = CGRect(x: 0, y: 0, width: width, height: 20)
         label.opacity = 1
         scheduleHide(after: 1.4)
     }
 
-    private func scheduleHide(after seconds: Double = 2.2) {
+    private func scheduleHide(after seconds: Double = 3.5) {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }

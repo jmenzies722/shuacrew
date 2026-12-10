@@ -18,7 +18,7 @@ final class NotchController {
     let model = NotchModel()
     private let panel: NotchPanel
     private let brain: Brain
-    private let voice = Voice()
+    let voice = Voice()
     private let actions: ActionServer
     private var monitors: [Any] = []
     private var hotKeys: [HotKey] = []
@@ -30,11 +30,13 @@ final class NotchController {
     private var muteWatch: AnyCancellable?
     private let meter = MusicMeter()
     private var meterWatch: AnyCancellable?
-    private let proactive = Proactive()
+    let proactive = Proactive()
     private let look = LookToTalk()
     /// When the current brain question went, and whether its first word has arrived yet (for the speed log).
     private var askedAt = Date()
     private var firstWordSeen = true
+    /// A spoken turn already said what it's doing (a tool came before any words).
+    private var ackSpoken = false
     /// The screen, captured as soon as you start talking, so the question doesn't wait for it when you finish.
     private var prefetched: (at: Date, image: Task<String?, Never>)?
     private var lookTimer: Timer?
@@ -47,7 +49,7 @@ final class NotchController {
     private var dictateTimer: DispatchWorkItem?
     private var restoreWork: DispatchWorkItem?
     private var screen: NSScreen = NSScreen.main ?? NSScreen.screens[0]
-    private static let canvas = CGSize(width: 760, height: 560)
+    private static let canvas = CGSize(width: 760, height: NotchModel.canvasHeight)
 
     init(brain: Brain, actions: ActionServer) {
         self.brain = brain
@@ -67,16 +69,50 @@ final class NotchController {
         host.frame = NSRect(origin: .zero, size: Self.canvas)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
-        host.onHover = { [weak self] on in withAnimation(Theme.snappy) { self?.model.dropHover = on } }
+        host.onHover = { [weak self] on in
+            guard let self, !self.model.swallowing else { return }
+            self.model.dropHover = on
+            if on, self.model.mode == .rest, Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            if !on { self.model.dropPreview = [] }
+        }
+        host.onPreview = { [weak self] urls in self?.model.dropPreview = urls }
         host.onDrop = { [weak self] urls in
             guard let self else { return }
-            withAnimation(Theme.spring) { self.model.attachments += urls.filter { !self.model.attachments.contains($0) } }
-            self.openPanel()
+            if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+            let open = {
+                withAnimation(Theme.spring) {
+                    self.model.shelfJobs = []
+                    self.model.attachments += urls.filter { !self.model.attachments.contains($0) }
+                }
+            }
+            guard self.model.mode == .rest else {
+                // Already open: the files just pop into the shelf.
+                self.model.dropHover = false; self.model.dropPreview = []
+                open(); self.openPanel(); return
+            }
+            // The swallow: the fanned files drop into the notch, then it opens onto the shelf.
+            if self.model.dropPreview.isEmpty { self.model.dropPreview = urls }
+            self.model.swallowing = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
+                self.model.swallowing = false
+                self.model.dropHover = false
+                self.model.dropPreview = []
+                open()
+                self.openPanel()
+            }
         }
         actions.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
         actions.onShow = { [weak self] card in
             guard let self, let i = self.model.turns.indices.last else { return "There's no answer to attach the card to." }
             withAnimation(Theme.spring) { self.model.turns[i].cards.append(card) }
+            if card.kind == "brief", !self.model.locked {
+                // The morning brief slides down from the notch as its own sheet, not into the chat.
+                self.model.wakeGlance = false
+                withAnimation(Theme.island) { self.model.brief = card }
+                if self.model.mode != .open { self.set(.peek) }
+                Sounds.play(.arrive)
+                return "Shown as the morning sheet under the notch."
+            }
             if self.model.mode == .rest && !self.model.locked { self.openPanel() }
             return "Shown."
         }
@@ -84,14 +120,45 @@ final class NotchController {
         actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
         actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail) }
         actions.onRemind = { [weak self] text, at in self?.proactive.add(text, at: at) ?? "" }
+        actions.onLive = { [weak self] id, a in if let a { self?.showActivity(a) } else { self?.endActivity(id) } }
+        actions.onProgress = { [weak self] step, total, label in
+            guard let self, let i = self.model.turns.indices.last else { return }
+            withAnimation(Theme.snappy) {
+                self.model.turns[i].progress = (step, max(step, total ?? self.model.turns[i].progress?.total ?? step))
+                if let label, !label.isEmpty { self.model.turns[i].step = label; if self.model.turns[i].steps.last != label { self.model.turns[i].steps.append(label) } }
+            }
+        }
+        actions.onTaskProgress = { [weak self] id, title, step in
+            guard let self else { return }
+            withAnimation(Theme.spring) {
+                if let step {
+                    if let i = self.model.tasks.firstIndex(where: { $0.id == id }) { self.model.tasks[i].step = step }
+                    else { self.model.tasks.append(.init(id: id, title: title, step: step)) }
+                } else { self.model.tasks.removeAll { $0.id == id } }
+            }
+        }
         proactive.nudge = { [weak self] text, detail in self?.nudge(text, detail: detail) }
         proactive.brief = { [weak self] in
             guard let self, !self.model.locked else { return }
-            self.ask("Give me my morning brief: the weather where I am, my meetings today, anything important or urgent in my email since yesterday, and any reminders or background tasks. Four short spoken sentences at most, plus a schedule card.", spoken: Prefs.shared.speakNudges && !self.model.muted)
+            // Shua works on it quietly (the notch glows), then the sheet slides down with it.
+            self.askBrain("Give me my morning brief. Find the weather where I am, my first meeting today, up to three important or urgent emails since yesterday, and suggest one focus for today from my reminders, tasks and calendar. Then call show once with kind brief: title \"Good morning\" (with my name if you know it), subtitle today's date, value the temperature now, items in this order: the weather (symbol for it, value high/low), the first meeting (value its time), each email (title the sender, detail the subject, symbol envelope.fill), and today's focus (symbol scope). Say one short sentence, no more.", spoken: Prefs.shared.speakNudges && !self.model.muted, panel: false)
         }
+        model.dismissBrief = { [weak self] in
+            guard let self else { return }
+            withAnimation(Theme.island) { self.model.brief = nil }
+            if self.model.mode == .peek { self.set(.rest) }
+        }
+        proactive.isLocked = { [weak self] in self?.model.locked ?? true }
         proactive.start()
         lockWatch = model.$locked.removeDuplicates().dropFirst().sink { [weak self] locked in
-            if !locked { Task { @MainActor in self?.proactive.unlocked() } }
+            if !locked { Task { @MainActor in self?.glanceOnWake(); self?.proactive.unlocked() } }
+        }
+        // Opening the lid (or waking the display) without a lock in between: the same glance.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600)) // the lock state settles first
+                self?.glanceOnWake()
+            }
         }
         SettingsWindow.shared.notch = model
         SettingsWindow.shared.voice = voice
@@ -100,8 +167,10 @@ final class NotchController {
         // The speech engine reads mute from here: the notch button, menu and Settings all flip model.muted.
         muteWatch = model.$muted.removeDuplicates().sink { [weak self] muted in
             guard let self else { return }
+            let was = self.voice.muted
             self.voice.muted = muted
             if muted { self.voice.stopSpeaking() }
+            else if was, !self.model.locked { self.voice.speak(streaming: "Voice on.\n"); self.voice.flush() } // you hear it works
         }
         wire()
     }
@@ -116,6 +185,14 @@ final class NotchController {
             Task { @MainActor in self?.place() }
         }
         watchPointer()
+        watchSwipes()
+        ClipHistory.shared.start()
+        FocusWatch.shared.onChange = { [weak self] old, new in self?.focusChanged(from: old, to: new) }
+        FocusWatch.shared.start()
+        LiveDownloads.shared.onChange = { [weak self] a in self?.showActivity(a) }
+        LiveDownloads.shared.onEnd = { [weak self] id in self?.endActivity(id) }
+        LiveDownloads.shared.start()
+        model.endActivity = { [weak self] id in self?.endActivity(id) }
         Activity.shared.start()
         // The bars hear the song: a tap on Music/Spotify's own audio while it plays, off when it pauses.
         meter.onLevels = { bands, dt in MusicLevels.shared.update(bands, dt: dt) }
@@ -129,6 +206,7 @@ final class NotchController {
             guard let self else { return }
             switch activity {
             case .listening, .speaking:
+                if activity == .listening { self.comeBack() }
                 self.restoreWork?.cancel()
                 if let p = self.model.playing, p.playing { self.ducker.duck(p.app) }
             case .idle:
@@ -147,8 +225,10 @@ final class NotchController {
         watchMusic()
         setUpLook()
         UndoLog.prune()
+        GhostHands.shared.onHands = { [weak self] in self?.stepAside() }
         GhostHands.shared.onTakeover = { [weak self] in
             guard let self else { return }
+            self.comeBack()
             // You moved the mouse or typed while Shua was driving: stop it at once and say so.
             guard self.model.activity != .idle else { return }
             self.model.stop()
@@ -234,7 +314,7 @@ final class NotchController {
             if e.type == .rightMouseDown { Task { @MainActor in self.showMenu(e) }; return nil }
             // Resting: a click opens Shua. Peeking: the click goes to the controls (play, skip, scrub…) and never opens
             // the chat by itself; the chat has its own button there.
-            if self.model.mode == .rest { Task { @MainActor in self.openPanel() }; return nil }
+            if self.model.mode == .rest || (self.model.mode == .listen && self.model.dictating == nil) { Task { @MainActor in self.openPanel() }; return nil }
             return e
         }) { monitors.append(l) }
     }
@@ -243,10 +323,12 @@ final class NotchController {
     var frozen = false
 
     private func pointerMoved() {
-        if frozen { return }
+        if frozen || aside { return }
         let p = NSEvent.mouseLocation
         let inside = shapeRect(margin: model.mode == .rest ? 6 : 2).contains(p)
         panel.ignoresMouseEvents = !inside
+        let leaning = inside && model.mode == .rest
+        if model.hover != leaning { model.hover = leaning }
         switch model.mode {
         case .rest where inside && Prefs.shared.hoverToPeek:
             hoverTimer?.cancel()
@@ -257,7 +339,7 @@ final class NotchController {
             }
             hoverTimer = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Prefs.shared.hoverDelay, execute: work)
-        case .peek where !inside && model.lookLesson == nil:
+        case .peek where !inside && model.lookLesson == nil && !model.wakeGlance && model.brief == nil:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.model.mode == .peek, !self.shapeRect(margin: 2).contains(NSEvent.mouseLocation) else { return }
@@ -272,14 +354,17 @@ final class NotchController {
     }
 
     private func clickedOutside() {
-        guard !frozen, model.mode == .open, !shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
+        guard !frozen, !aside, model.mode == .open, !shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
         if model.turns.last?.confirm != nil { return } // a question is waiting for you: keep it on screen
         close()
     }
 
     private func set(_ mode: NotchModel.Mode) {
         if mode != .rest && model.mode == .rest && model.playing != nil { refreshMusic() } // fresh position for the scrubber
-        withAnimation(Theme.spring) { model.mode = mode }
+        withAnimation(mode == .listen || model.mode == .listen ? Theme.island : Theme.spring) {
+            model.mode = mode
+            if mode != .peek { model.wakeGlance = false }
+        }
         // Let the spring finish before deciding whether the pointer is still over the (resized) shape.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.pointerMoved() }
     }
@@ -288,11 +373,40 @@ final class NotchController {
         collapseTimer?.cancel()
         set(.open)
         panel.ignoresMouseEvents = false
-        panel.makeKey()
+        if !aside { panel.makeKey() }
+    }
+
+    // MARK: out of the way of Shua's hands
+
+    private var aside = false
+    private var asideWork: DispatchWorkItem?
+
+    /// While Shua clicks and types, the panel leaves the screen, so it can't cover the target, take the click or hold
+    /// the keyboard (a key panel gets the keys even with another app in front). Its state is kept, and it comes back,
+    /// without taking the keyboard, when the answer ends or the hands have been quiet for a few seconds.
+    private func stepAside() {
+        asideWork?.cancel()
+        if !aside {
+            aside = true
+            hoverTimer?.cancel()
+            panel.orderOut(nil)
+        }
+        let work = DispatchWorkItem { [weak self] in self?.comeBack() }
+        asideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    private func comeBack() {
+        asideWork?.cancel()
+        guard aside else { return }
+        aside = false
+        panel.orderFrontRegardless()
+        pointerMoved()
     }
 
     func close() {
         collapseTimer?.cancel()
+        model.showClips = false
         if model.activity == .listening { voice.cancelListening(); model.activity = .idle }
         set(.rest)
         panel.resignKey()
@@ -300,7 +414,114 @@ final class NotchController {
         if let app = SparkHands.target { MacActions.bringToFront(app.bundleIdentifier, tries: 1) }
     }
 
-    func toggle() { model.mode == .open ? close() : openPanel() }
+    func toggle() {
+        if aside { comeBack(); openPanel(); return }
+        model.mode == .open ? close() : openPanel()
+    }
+
+    // MARK: live activities
+
+    func showActivity(_ a: LiveActivity) {
+        var a = a
+        a.updated = Date()
+        let isNew = !model.activities.contains { $0.id == a.id }
+        let wasFinished = model.activities.first { $0.id == a.id }?.finished ?? false
+        withAnimation(Theme.spring) {
+            if let i = model.activities.firstIndex(where: { $0.id == a.id }) { model.activities[i] = a } else { model.activities.append(a) }
+            if model.activities.count > 4 { model.activities.removeFirst(model.activities.count - 4) }
+        }
+        if isNew && !a.finished { Log.line("live: \(a.title)") }
+        if a.finished && !wasFinished {
+            if FocusWatch.shared.tint == nil { Sounds.play(.done) }
+            // A finished one stays a few seconds, then goes.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, self.model.activities.first(where: { $0.id == a.id })?.finished == true else { return }
+                self.endActivity(a.id)
+            }
+        }
+    }
+
+    func endActivity(_ id: String) {
+        withAnimation(Theme.spring) { model.activities.removeAll { $0.id == id } }
+    }
+
+    // MARK: Focus
+
+    /// A Focus turned on or off: the notch takes its colour (Theme.accent follows it), and a Dock profile with the
+    /// Focus's name is switched to ("Default" when the Focus ends).
+    private func focusChanged(from old: FocusWatch.Mode?, to new: FocusWatch.Mode?) {
+        withAnimation(.easeInOut(duration: 0.6)) { model.objectWillChange.send() }
+        let profiles = DockControl.profiles().map(\.name)
+        let want = new?.name ?? (old != nil ? "Default" : nil)
+        if let want, let name = profiles.first(where: { $0.caseInsensitiveCompare(want) == .orderedSame }) {
+            Log.line("focus: dock → \(DockControl.perform(["op": "apply_profile", "name": name]).message)")
+        }
+        if let new, !model.locked {
+            set(.peek); scheduleCollapse()
+        }
+    }
+
+    // MARK: swipes on the notch
+
+    private var swipe = CGPoint.zero
+    private var swipeDone = false
+
+    /// Two fingers on the notch: swipe sideways to skip songs (left: next, right: previous), pull down to open Shua,
+    /// push up to tuck it away. Only while the notch is resting or peeking (open, two fingers scroll the answer).
+    private func watchSwipes() {
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel], handler: { [weak self] e in
+            guard let self, self.model.mode == .rest || self.model.mode == .peek, e.hasPreciseScrollingDeltas else { return e }
+            self.swiped(e)
+            return nil
+        }) { monitors.append(l) }
+    }
+
+    private func swiped(_ e: NSEvent) {
+        if e.phase == .began { swipe = .zero; swipeDone = false }
+        if e.phase == .ended || e.phase == .cancelled { swipe = .zero; return }
+        guard !swipeDone, e.momentumPhase == [] else { return }
+        // Natural scrolling flips the deltas: undo that, so these are the way your fingers moved.
+        let flip: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1
+        swipe.x += e.scrollingDeltaX * flip
+        swipe.y += e.scrollingDeltaY * flip
+        if abs(swipe.x) > 55 && abs(swipe.x) > abs(swipe.y) * 1.4 {
+            swipeDone = true
+            guard model.playing != nil else { return }
+            let way = swipe.x < 0 ? "next" : "previous"
+            model.media(way)
+            showSwipe(way)
+        } else if swipe.y > 45 && swipe.y > abs(swipe.x) * 1.4 {
+            // Fingers moved down: pull Shua open.
+            swipeDone = true
+            showSwipe("open")
+            openPanel()
+        } else if swipe.y < -45 && model.mode == .peek {
+            swipeDone = true
+            set(.rest)
+        }
+    }
+
+    private func showSwipe(_ way: String) {
+        if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+        withAnimation(Theme.snappy) { model.swiped = way }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in withAnimation(Theme.spring) { if self?.model.swiped == way { self?.model.swiped = nil } } }
+    }
+
+    // MARK: screen grab
+
+    func grab() {
+        if model.mode == .open { close() }
+        let screen = self.screen
+        ScreenGrab.start(excluding: [panel.windowNumber], notch: { NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 20) }) { [weak self] url in
+            guard let self, let url else { return }
+            withAnimation(Theme.spring) {
+                self.model.shelfJobs = []
+                self.model.attachments = [url]
+                self.model.grab = url
+            }
+            self.openPanel()
+        }
+    }
 
     // MARK: look to talk
 
@@ -396,7 +617,7 @@ final class NotchController {
                 Log.line("look to talk: taught (\(notch.count)+\(work.count) frames)")
             } else {
                 withAnimation(Theme.spring) { self.model.lookLesson = .init(title: "Let's try that again", detail: notch.count < 4 || work.count < 4 ? "Couldn't see your face. Sit facing the screen, in some light." : "The two looks were too alike. Look right at the notch, then lower.", symbol: "arrow.clockwise") }
-                Log.line("look to talk: couldn't learn (\(notch.count)+\(work.count) frames)")
+                Log.line("look to talk: couldn't learn (\(notch.count)+\(work.count) looks; camera \(look.frames) frames, \(look.faces) faces; last miss: \(LookToTalk.lastMiss))")
             }
         }
     }
@@ -425,6 +646,16 @@ final class NotchController {
         hotKeys.append(HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in Task { @MainActor in self?.talk() } })
         // ⌃⌥H: a letter on every button on screen; type it and Shua clicks.
         hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(controlKey | optionKey)) { Task { @MainActor in ClickHints.shared.toggle() } })
+        // ⌃⌥G: draw a box on screen and give it to Shua.
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(controlKey | optionKey)) { [weak self] in Task { @MainActor in self?.grab() } })
+        // ⌃⌥V: the clipboard history.
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.model.mode == .open && self.model.showClips { self.close(); return }
+                self.openPanel(); withAnimation(Theme.spring) { self.model.showClips = true }
+            }
+        })
         watchHoldToTalk()
     }
 
@@ -432,6 +663,7 @@ final class NotchController {
 
     private func wire() {
         model.submit = { [weak self] text in self?.ask(text, spoken: false) }
+        model.fileAction = { [weak self] action in self?.runFileAction(action) }
         model.talk = { [weak self] in self?.talk() }
         model.stop = { [weak self] in
             guard let self else { return }
@@ -493,28 +725,44 @@ final class NotchController {
         model.cancelTimer = { [weak self] in _ = self?.startTimer(0, nil) }
         model.startTimer = { [weak self] seconds, label in _ = self?.startTimer(seconds, label) }
         model.open = { [weak self] in self?.openPanel() }
+        model.startGrab = { [weak self] in self?.grab() }
 
         voice.onWords = { [weak self] words in self?.model.heard = words }
-        voice.onLevel = { [weak self] level in self?.model.level = level }
+        voice.onLevel = { [weak self] level in self?.model.level = level; VoiceWave.shared.push(level * 3.2) }
+        voice.onSpeechLevel = { [weak self] level in
+            guard let self, self.model.activity == .speaking else { return }
+            // Eased: quick to rise, slower to fall, so the notch moves with the voice without flicker.
+            let now = self.model.level
+            self.model.level = level > now ? now + (level - now) * 0.6 : now + (level - now) * 0.25
+        }
         voice.onFinished = { [weak self] words in
             guard let self else { return }
             if self.dictating {
                 self.dictating = false
-                self.model.heard = ""
                 if self.model.activity == .listening { self.model.activity = .idle }
                 Dictation.insert(words)
+                // The island confirms where the words went, then tucks itself away.
+                if !words.isEmpty { self.model.heard = words }
+                withAnimation(Theme.snappy) { self.model.dictating?.phase = .pasted }
+                Sounds.play(words.isEmpty ? .away : .done)
+                self.endListenIsland(after: words.isEmpty ? 0.5 : 1.1)
                 return
             }
-            self.model.heard = ""
             if words.isEmpty {
+                self.model.heard = ""
                 if self.model.activity == .listening { self.model.activity = .idle }
+                if self.model.mode == .listen { Sounds.play(.away) }
+                self.endListenIsland()
                 self.scheduleCollapse() // the conversation went quiet: tuck away as usual
                 return
             }
+            self.model.heard = ""
             // A spoken yes or no answers the question Shua is waiting on.
             if let c = self.model.turns.last?.confirm, let yes = SpokenAnswer.yesOrNo(words) { self.model.answer(c.id, yes); return }
+            Sounds.play(.heard)
             self.ask(words, spoken: true)
         }
+        voice.onSound = { Scorecard.shared.heardSpeech() }
         voice.onSpeaking = { [weak self] on in
             guard let self else { return }
             if on { self.model.activity = .speaking }
@@ -541,6 +789,7 @@ final class NotchController {
         let mods = raw.intersection([.control, .option, .command, .shift])
         if mods == [.control, .option] && Prefs.shared.holdToTalk {
             guard holdTimer == nil, !holding else { return }
+            Sounds.warm()
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.holdTimer = nil
@@ -551,6 +800,7 @@ final class NotchController {
                 }
                 guard self.voice.listening else { return }
                 self.holding = true
+                self.model.holdingKeys = true
                 self.voice.held = true
             }
             holdTimer = work
@@ -559,6 +809,7 @@ final class NotchController {
             holdTimer?.cancel(); holdTimer = nil
             guard holding else { return }
             holding = false
+            model.holdingKeys = false
             // Let the recogniser catch the last word you said before the keys came up.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self, self.voice.listening else { return }
@@ -586,9 +837,12 @@ final class NotchController {
                 if self.model.activity == .speaking { self.voice.stopSpeaking() }
                 self.dictating = true
                 self.model.heard = ""
+                let front = NSWorkspace.shared.frontmostApplication
+                self.model.dictating = .init(app: front?.localizedName ?? "your app", icon: front?.icon)
+                self.startListenIsland()
                 self.model.activity = .listening
                 self.voice.listen(patience: 60)
-                guard self.voice.listening else { self.dictating = false; self.model.activity = .idle; return }
+                guard self.voice.listening else { self.dictating = false; self.model.activity = .idle; self.endListenIsland(); return }
                 self.voice.held = true
             }
             dictateTimer = work
@@ -598,6 +852,7 @@ final class NotchController {
             guard dictating, voice.listening else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self, self.dictating, self.voice.listening else { return }
+                if !self.model.heard.isEmpty { withAnimation(Theme.snappy) { self.model.dictating?.phase = .refining } }
                 self.voice.finish()
             }
         }
@@ -606,6 +861,7 @@ final class NotchController {
     /// Shua speaks first: a reminder, a meeting heads-up, a finished background task. Shown in the notch (the panel
     /// opens if it's tucked away) and, unless you're mid-conversation or muted, said out loud.
     func nudge(_ text: String, detail: String? = nil) {
+        Scorecard.shared.nudged(text + " " + (detail ?? ""))
         Log.line("nudge: \(text.prefix(80))")
         let busy = voice.listening || model.activity != .idle
         withAnimation(Theme.spring) {
@@ -615,8 +871,13 @@ final class NotchController {
             if busy, let last = model.turns.popLast() { model.turns.append(turn); model.turns.append(last) } else { model.turns.append(turn) }
         }
         if model.locked { return } // the lock card shows its own; nothing speaks over a locked Mac
+        // A Focus is on: the nudge waits quietly in the notch (peek ear glows), no sound, no popping open, no voice.
+        if FocusWatch.shared.tint != nil {
+            if model.mode == .rest { set(.peek); scheduleCollapse() }
+            return
+        }
         if model.mode == .rest { openPanel() }
-        NSSound(named: "Glass")?.play()
+        Sounds.play(.arrive)
         guard !busy, Prefs.shared.speakNudges, !model.muted else { scheduleCollapse(); return }
         spokenTurn = true
         voice.speak(streaming: text + "\n")
@@ -626,6 +887,7 @@ final class NotchController {
     /// Auto-talk: once Shua has answered out loud (or asked you something), it listens again by itself, so you can
     /// just keep talking. Five quiet seconds end the conversation.
     private func keepTalking() {
+        if Scorecard.shared.running { return } // the scorecard asks by itself: never open the mic
         guard Prefs.shared.autoTalk, spokenTurn, !model.muted, !model.locked, let last = model.turns.last, last.done || last.confirm != nil else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, !self.voice.listening, !self.voice.speaking, !self.holding, self.model.activity == .idle || self.model.turns.last?.confirm != nil,
@@ -644,11 +906,48 @@ final class NotchController {
         if voice.listening { voice.finish(); return }
         if model.activity == .speaking { voice.stopSpeaking(); return }
         collapseTimer?.cancel()
-        if model.mode == .rest && !model.locked { set(.peek) }
+        hoverTimer?.cancel()
         model.heard = ""
+        startListenIsland()
         model.activity = .listening
         voice.listen()
-        if !voice.listening { model.activity = .idle } else { prefetchScreen() }
+        if !voice.listening { model.activity = .idle; endListenIsland() } else { prefetchScreen() }
+    }
+
+    /// The Mac woke or unlocked: the time, battery and next meeting slide out of the notch for a few seconds.
+    func glanceOnWake() {
+        guard Prefs.shared.peekOnWake, !model.locked, model.mode == .rest, model.activity == .idle, model.brief == nil,
+              CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
+        model.wakeGlance = true
+        set(.peek)
+        let shown = Date()
+        func later() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.model.wakeGlance, self.model.mode == .peek else { return }
+                // Stay while the pointer is on it; otherwise four seconds is enough.
+                if Date().timeIntervalSince(shown) > 4.2 && !self.shapeRect(margin: 2).contains(NSEvent.mouseLocation) { self.set(.rest) } else { later() }
+            }
+        }
+        later()
+    }
+
+    /// Summoned by voice: the notch eases out into the listening island (it stays put wherever the pointer is).
+    private func startListenIsland() {
+        VoiceWave.shared.reset()
+        model.listenStarted = Date()
+        if (model.mode == .rest || model.mode == .peek) && !model.locked { set(.listen) }
+        Sounds.play(.listen)
+    }
+
+    /// Back into the notch, unless something else has taken over (the answer opened the panel, a new turn started).
+    private func endListenIsland(after delay: Double = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.model.mode == .listen, !self.voice.listening else { return }
+            self.model.dictating = nil
+            self.model.heard = ""
+            self.model.listenStarted = nil
+            self.set(.rest)
+        }
     }
 
     /// Start capturing the screen the moment you start talking: by the time you finish, it's ready.
@@ -665,7 +964,8 @@ final class NotchController {
             collapseTimer?.cancel()
             voice.stopSpeaking()
             Task { @MainActor in
-                guard let done = await QuickRunner.run(quick, timer: { [weak self] s, l in self?.startTimer(s, l) ?? "" }) else {
+                guard let done = await QuickRunner.run(quick, timer: { [weak self] s, l in self?.startTimer(s, l) ?? "" },
+                                                        remind: { [weak self] t, at in self?.proactive.add(t, at: at) ?? "" }) else {
                     Log.line("quick: \(quick) not handled, asking the brain")
                     self.askBrain(text, spoken: spoken, panel: showPanel)
                     return
@@ -678,6 +978,7 @@ final class NotchController {
                 withAnimation(Theme.spring) { self.model.turns.append(turn) }
                 if self.model.turns.count > 30 { self.model.turns.removeFirst(self.model.turns.count - 30) }
                 self.model.activity = .idle
+                self.endListenIsland(after: 0.2)
                 if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
                 if spoken && !self.model.muted && QuickRunner.speaks(quick) {
                     self.spokenTurn = false // a quick answer doesn't start a conversation
@@ -700,7 +1001,7 @@ final class NotchController {
         if model.mode != .open && !locked && showPanel { openPanel() }
         let selection = locked ? "" : (Selection.read()?.text ?? "")
         let files = locked ? [] : model.attachments.map(\.path)
-        if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = [] } }
+        if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = []; model.grab = nil } }
         let looking = model.eye && !locked
         withAnimation(Theme.spring) {
             var turn = NotchModel.Turn(asked: text, spoken: spoken, looked: looking)
@@ -709,6 +1010,7 @@ final class NotchController {
             if model.turns.count > 30 { model.turns.removeFirst(model.turns.count - 30) }
         }
         model.activity = .thinking(looking ? "Looking at your screen" : "Thinking")
+        GhostHands.shared.beginTask()
         Task {
             var image: String?
             if looking {
@@ -723,6 +1025,7 @@ final class NotchController {
             self.prefetched = nil
             self.askedAt = Date()
             self.firstWordSeen = false
+            self.ackSpoken = false
             brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary(), selection: selection, files: files) { [weak self] event in self?.handle(event) }
         }
     }
@@ -733,7 +1036,12 @@ final class NotchController {
         switch event {
         case .step:
             break
+        case .source(let kind, let value):
+            guard let k = Source.Kind(rawValue: kind), !value.isEmpty, model.turns[i].sources.count < 10 else { break }
+            let s = Source(kind: k, value: value)
+            if !model.turns[i].sources.contains(where: { $0.id == s.id }) { withAnimation(Theme.liquid) { model.turns[i].sources.append(s) } }
         case .delta(let text):
+            Scorecard.shared.sawText()
             if !firstWordSeen {
                 firstWordSeen = true
                 let ms = Int(Date().timeIntervalSince(askedAt) * 1000)
@@ -743,7 +1051,14 @@ final class NotchController {
             model.turns[i].reply += text
             model.turns[i].step = nil
             if speak { voice.speak(streaming: text) } else if model.activity != .speaking { model.activity = .thinking("Answering") }
+        case .tool(let name, _) where name == "progress":
+            break // its label arrives with the call itself (onProgress)
         case .tool(let name, let label):
+            // A tool before any words: say what's happening right away, so a spoken question is never met with silence.
+            if speak, model.turns[i].reply.isEmpty, !ackSpoken, !["show", "remember", "forget", "progress", "account"].contains(name) {
+                ackSpoken = true
+                voice.speak(streaming: label + ".\n")
+            }
             if model.turns[i].steps.last != label { model.turns[i].steps.append(label) }
             // The backup login takes up to a minute to warm: say so, so a spoken question isn't met with silence.
             if name == "account" && speak { voice.speak(streaming: "One sec, I'm switching to your backup account.\n") }
@@ -754,22 +1069,32 @@ final class NotchController {
         case .confirm(let id, let reason, let detail):
             model.turns[i].confirm = .init(id: id, reason: reason, detail: detail)
             model.activity = .thinking("Waiting for your OK")
+            comeBack()
             if model.mode != .open { openPanel() }
             if speak { voice.speak(streaming: "Before I \(reason), can I go ahead?\n") }
         case .done(let ms, _):
+            comeBack()
             model.turns[i].done = true
             model.turns[i].step = nil
             model.turns[i].ms = ms
+            // Links Shua wrote in its answer join the trail, named, replacing the bare address if it read that page.
+            for link in Source.links(in: model.turns[i].reply) {
+                if let at = model.turns[i].sources.firstIndex(where: { $0.id == link.id }) { model.turns[i].sources[at].title = link.title }
+                else if model.turns[i].sources.count < 10 { withAnimation(Theme.liquid) { model.turns[i].sources.append(link) } }
+            }
             SpeedLog.shared.add(answer: Int(Date().timeIntervalSince(askedAt) * 1000))
             ChatHistory.shared.add(model.turns[i])
+            if !speak { Sounds.play(.done) } // a spoken answer is its own "done"
             if speak { voice.flush() }
             if !voice.speaking { model.activity = .idle; scheduleCollapse(); keepTalking() }
         case .error(let message):
+            comeBack()
             model.turns[i].failed = message
             model.turns[i].done = true
             ChatHistory.shared.add(model.turns[i])
             model.turns[i].step = nil
             Log.line("turn failed: \(message.prefix(160))")
+            Sounds.play(.error)
             // A spoken question gets a spoken answer, even when it's a failure: silence reads as "voice is broken".
             if speak { voice.flush(); voice.speak(streaming: "Sorry, I couldn't finish that one.\n") }
             if !voice.speaking { model.activity = .idle }
@@ -898,4 +1223,51 @@ final class ClosureItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError() }
     @objc private func fire() { run() }
+}
+
+@MainActor
+extension NotchController {
+    // MARK: the drop shelf
+
+    /// Shua's own actions on the dropped files: what to ask the brain (the files go along).
+    private static let shelfAsks: [String: String] = [
+        "summarize": "Summarize these files: the gist, then anything I need to act on.",
+        "explain": "Explain what this is and how it works, simply.",
+        "review": "Review this code: real bugs first, then the one improvement most worth making.",
+        "chart": "Chart this data: show a stats card with the key numbers and say what stands out.",
+        "rename": "Read these files and rename each one to a clear, specific name from what's inside (keep the extension and folder). Tell me the old and new names.",
+        "tidy": "Tidy this folder: show me a plan card grouping its files into sensible subfolders, and do it once I say yes.",
+        "describe": "What is this file? Say in a sentence or two, and what's useful to do with it.",
+    ]
+
+    func runFileAction(_ action: FileAction) {
+        let files = model.attachments
+        guard !files.isEmpty else { return }
+        guard action.local else {
+            ask(Self.shelfAsks[action.id] ?? action.title, spoken: false)
+            return
+        }
+        let job = NotchModel.ShelfJob(title: action.title, symbol: action.symbol)
+        withAnimation(Theme.spring) { model.shelfJobs.append(job) }
+        let id = job.id
+        Log.line("shelf: \(action.id) on \(files.count) file(s)")
+        Task { [weak self] in
+            let outcome = await FileWorks.run(action.id, files.map(\.path)) { p in
+                Task { @MainActor in
+                    guard let self, let i = self.model.shelfJobs.firstIndex(where: { $0.id == id }) else { return }
+                    self.model.shelfJobs[i].progress = p
+                }
+            }
+            guard let self, let i = self.model.shelfJobs.firstIndex(where: { $0.id == id }) else { return }
+            withAnimation(Theme.spring) {
+                self.model.shelfJobs[i].running = false
+                self.model.shelfJobs[i].ok = outcome.ok
+                self.model.shelfJobs[i].message = outcome.message
+                self.model.shelfJobs[i].outputs = outcome.outputs.map { URL(fileURLWithPath: $0) }
+            }
+            Log.line("shelf: \(action.id) → \(outcome.ok ? "ok" : "failed"): \(outcome.message.prefix(120))")
+            if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(outcome.ok ? .levelChange : .generic, performanceTime: .now) }
+            self.collapseTimer?.cancel()
+        }
+    }
 }

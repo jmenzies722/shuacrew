@@ -23,8 +23,8 @@ struct ChatsPane: View {
                     Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
                     TextField("Search", text: $query).textFieldStyle(.plain).font(Theme.font(12.5))
                 }
-                .padding(.horizontal, 10).frame(width: 200, height: 28)
-                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .padding(.horizontal, 10).frame(width: 200, height: 30)
+                .glassCapsule(level: .inset)
                 Menu {
                     Button("Clear all chats", role: .destructive) { history.clear() }
                 } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15)) }
@@ -73,7 +73,7 @@ struct ChatsPane: View {
                     .onSubmit(send)
                 Button(action: notch.talk) {
                     Image(systemName: notch.activity == .listening ? "waveform" : "mic.fill").font(.system(size: 12.5, weight: .bold))
-                        .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.12)))
+                        .frame(width: 30, height: 30).glassCircle(interactive: true)
                 }.buttonStyle(PressStyle()).help("Talk")
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.system(size: 12.5, weight: .bold)).foregroundStyle(.black)
@@ -81,8 +81,10 @@ struct ChatsPane: View {
                 }.buttonStyle(PressStyle()).disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.leading, 12).padding(.trailing, 7).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.07)))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(typing ? Theme.accent.opacity(0.4) : .white.opacity(0.08), lineWidth: 1))
+            .glass(22, level: .inset)
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.accent.opacity(typing ? 0.5 : 0), lineWidth: 1)
+                .shadow(color: Theme.accent.opacity(typing ? 0.55 : 0), radius: 6).allowsHitTesting(false))
+            .animation(Theme.hover, value: typing)
             .padding(.horizontal, 22).padding(.bottom, 18).padding(.top, 6)
         }
         .onAppear { typing = true }
@@ -131,7 +133,7 @@ struct ChatBubble: View {
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(asked).font(Theme.font(13.5, .medium)).textSelection(.enabled)
                         .padding(.horizontal, 13).padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.accent.opacity(0.22)))
+                        .bubble(mine: true)
                     HStack(spacing: 5) {
                         if onLock { Image(systemName: "lock.fill") }
                         if spoken { Image(systemName: "waveform") }
@@ -146,10 +148,9 @@ struct ChatBubble: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if !steps.isEmpty { FlowSteps(steps: steps, active: working ? steps.last : nil) }
                     if !reply.isEmpty {
-                        Text(LocalizedStringKey(reply)).font(Theme.font(14)).foregroundStyle(.white.opacity(0.94))
-                            .lineSpacing(2.5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        StreamingText(text: reply, done: !working).padding(.horizontal, 13).padding(.vertical, 10).bubble(mine: false)
                     } else if working {
-                        Thinking()
+                        Thinking().padding(.horizontal, 13).padding(.vertical, 7).bubble(mine: false)
                     }
                     if let failed { Label(failed, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(.orange) }
                     if let notch {
@@ -206,8 +207,7 @@ struct HomePane: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 1))
+                        .glass(16, tint: a.2, interactive: true)
                     }
                     .buttonStyle(PressStyle())
                 }

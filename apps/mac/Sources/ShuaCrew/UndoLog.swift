@@ -14,6 +14,8 @@ final class UndoLog {
         case typed(bundle: String, name: String)
         /// A file Shua wrote or edited: `backup` is the copy from before, nil if the file didn't exist.
         case file(path: String, backup: String?)
+        /// The Dock before Shua changed it (a `defaults export` of com.apple.dock).
+        case dock(backup: String)
     }
 
     private var changes: [(at: Date, change: Change, what: String)] = []
@@ -34,20 +36,27 @@ final class UndoLog {
         switch entry.change {
         case .volume(let previous):
             let r = await Task.detached { SparkHands.volume(level: previous, delta: 0) }.value
-            return r.ok ? "Volume back to \(previous)%." : "Couldn't put the volume back."
+            // Only say it's back once the Mac says so.
+            guard r.ok, let now = Self.currentVolume(), abs(now - previous) <= 1 else { return "I tried, but the volume didn't go back to \(previous)%." }
+            return "Volume back to \(previous)%."
         case .openedApp(let bundle, let name):
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { return "\(name) is already closed." }
             app.terminate()
             return "Closed \(name)."
         case .darkMode(let previous):
             let r = SparkHands.system(["what": "dark_mode", "on": previous])
-            return r.ok ? (previous ? "Back to dark mode." : "Back to light mode.") : "Couldn't switch the appearance back."
+            try? await Task.sleep(for: .milliseconds(400))
+            guard r.ok, Self.darkModeOn == previous else { return "I tried, but the appearance didn't switch back." }
+            return previous ? "Back to dark mode." : "Back to light mode."
         case .typed(let bundle, let name):
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { return "\(name) isn't open any more." }
             app.activate()
-            try? await Task.sleep(for: .milliseconds(250))
+            await GhostHands.shared.clearTheWay()
+            try? await Task.sleep(for: .milliseconds(150))
             _ = SparkHands.act(["type": "key", "keys": "cmd+z"], screen: NSScreen.main ?? NSScreen.screens[0])
             return "Undid the typing in \(name)."
+        case .dock(let backup):
+            return await DockControl.restoreChecked(backup) ? "Put the Dock back the way it was." : "I tried to put the Dock back, but it didn't take. It's still changed."
         case .file(let path, let backup):
             let fm = FileManager.default
             let name = (path as NSString).lastPathComponent

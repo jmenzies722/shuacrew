@@ -1,4 +1,5 @@
 import AppKit
+import ShuaCrewCore
 import ScreenCaptureKit
 import SwiftUI
 
@@ -14,6 +15,11 @@ enum Snapshots {
         defer { notch.frozen = false }
         try? await Task.sleep(for: .seconds(2))
         await shot(notch, "\(base)-rest.png")
+        // SHUACREW_SNAPSHOT_FEATURES=1: only the newer notch states (no brain, nothing changed on the Mac).
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_FEATURES"] != nil { await features(notch, base); return }
+        // SHUACREW_SNAPSHOT_DESIGN=1: the look of everything (notch states, a mock streamed answer with cards, every
+        // Settings page) without asking the brain or changing anything on the Mac.
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_DESIGN"] != nil { await design(notch, base); return }
         // Look to talk: the glow as a glance charges, and teaching Shua your look.
         for g in [0.45, 0.95] {
             m.gaze = g; try? await Task.sleep(for: .milliseconds(500))
@@ -48,9 +54,14 @@ enum Snapshots {
         let started = Date()
         // SHUACREW_SNAPSHOT_SPOKEN=1 asks as if spoken, so the reply is read aloud (checks the voice end to end).
         notch.ask(question, spoken: ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_SPOKEN"] != nil)
-        while m.turns.last?.done != true, Date().timeIntervalSince(started) < 60 { try? await Task.sleep(for: .milliseconds(200)) }
-        try? await Task.sleep(for: .milliseconds(600))
+        while m.turns.last?.done != true, Date().timeIntervalSince(started) < 120 { try? await Task.sleep(for: .milliseconds(200)) }
+        // Cards with pictures get a moment for the pictures to arrive.
+        try? await Task.sleep(for: .milliseconds(m.turns.last?.cards.isEmpty == false ? 6000 : 600))
         await shot(notch, "\(base)-chat.png")
+        if let cards = m.turns.last?.cards, !cards.isEmpty {
+            let lines = cards.map { c in "card \(c.kind): " + c.items.map { "\($0.title) <\($0.url ?? "-")>" }.joined(separator: " | ") }
+            try? lines.joined(separator: "\n").write(toFile: "\(base)-cards.txt", atomically: true, encoding: .utf8)
+        }
         let turn = m.turns.last
         let report = "asked: \(question)\nreply: \(turn?.reply ?? "")\nsteps: \(turn?.steps ?? [])\nfailed: \(turn?.failed ?? "-")\nms: \(turn?.ms ?? -1)\nwall: \(Int(Date().timeIntervalSince(started) * 1000))\n"
         try? report.write(toFile: "\(base)-chat.txt", atomically: true, encoding: .utf8)
@@ -70,6 +81,17 @@ enum Snapshots {
             await lockShot(m, to: "\(base)-lock-\(style.rawValue).png")
         }
         Prefs.shared.lockStyle = chosen
+        // Listening on the lock screen (the edge glow), then lyrics under the player (the owner's choice put back after).
+        m.activity = .listening
+        await lockShot(m, to: "\(base)-lock-listening.png")
+        m.activity = .idle
+        if m.playing != nil {
+            let lyricsWere = m.showLyrics
+            m.showLyrics = true
+            try? await Task.sleep(for: .seconds(4))
+            await lockShot(m, to: "\(base)-lock-lyrics.png")
+            m.showLyrics = lyricsWere
+        }
         m.locked = false
         withAnimation(Theme.spring) { m.mode = .rest }
         if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_LEARN"] != nil {
@@ -89,6 +111,47 @@ enum Snapshots {
             try? "asked: \(q)\nreply: \(m.turns.last?.reply ?? "")\nsteps: \(m.turns.last?.steps ?? [])\n".write(toFile: "\(base)-learned.txt", atomically: true, encoding: .utf8)
         }
         // Settings, page by page, in a window that never takes focus.
+        // The drop shelf: every file action on sample files (SHUACREW_SNAPSHOT_FILES, a folder), then the shelf itself.
+        if let dir = ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_FILES"] {
+            let f = { (name: String) in (dir as NSString).appendingPathComponent(name) }
+            let plan: [(String, [String])] = [
+                ("to_jpg", [f("icon.png")]), ("to_heic", [f("icon.png")]), ("compress_image", [f("icon.png")]), ("resize_half", [f("icon.png")]),
+                ("cutout", [f("icon.png")]), ("ocr", [f("scan.png")]), ("images_to_pdf", [f("icon.png"), f("scan.png")]),
+                ("compress_pdf", [f("note.pdf")]), ("pdf_text", [f("note.pdf")]), ("pdf_to_images", [f("note.pdf")]), ("merge_pdf", [f("note.pdf"), f("note.pdf")]),
+                ("to_mp4", [f("clip.mov")]), ("compress_video", [f("clip.mov")]), ("to_gif", [f("clip.mov")]), ("extract_audio", [f("clip.mov")]),
+                ("to_m4a", [f("voice.aiff")]), ("to_wav", [f("voice.aiff")]),
+                ("doc_to_pdf", [f("plan.md")]), ("to_docx", [f("note.txt")]), ("to_txt", [f("plan.md")]),
+                ("zip", [f("note.txt"), f("plan.md")]), ("unzip", [f("Archive.zip")]), ("copy_path", [f("note.txt")]),
+            ]
+            var report = ""
+            let clip = NSPasteboard.general.string(forType: .string) // some actions copy text: put the owner's clipboard back after
+            for (op, files) in plan {
+                let t = Date()
+                let r = await FileWorks.run(op, files)
+                report += "\(r.ok ? "ok  " : "FAIL") \(op) \(Int(Date().timeIntervalSince(t) * 1000)) ms: \(r.message.replacingOccurrences(of: "\n", with: " ").prefix(150))\n"
+            }
+            if let clip { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(clip, forType: .string) }
+            try? report.write(toFile: "\(base)-files.txt", atomically: true, encoding: .utf8)
+            // Dragging three files over the resting notch, then the swallow.
+            withAnimation(Theme.spring) { m.mode = .rest }
+            try? await Task.sleep(for: .milliseconds(500))
+            m.dropPreview = [f("icon.png"), f("scan.png"), f("note.pdf")].map { URL(fileURLWithPath: $0) }
+            m.dropHover = true
+            try? await Task.sleep(for: .milliseconds(900))
+            await shot(notch, "\(base)-drop-hover.png")
+            m.swallowing = true
+            try? await Task.sleep(for: .milliseconds(140))
+            await shot(notch, "\(base)-drop-swallow.png")
+            m.swallowing = false; m.dropHover = false; m.dropPreview = []
+            withAnimation(Theme.spring) { m.attachments = [URL(fileURLWithPath: f("clip.mov"))]; m.mode = .open }
+            notch.runFileAction(FileActions.named("to_gif")!)
+            try? await Task.sleep(for: .milliseconds(250))
+            await shot(notch, "\(base)-shelf-running.png")
+            while m.shelfJobs.last?.running == true { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .milliseconds(600))
+            await shot(notch, "\(base)-shelf.png")
+            withAnimation(Theme.spring) { m.attachments = [] }
+        }
         // A timer in the resting notch.
         _ = notch.startTimer(90, "Pasta")
         withAnimation(Theme.spring) { m.mode = .rest }
@@ -112,7 +175,7 @@ enum Snapshots {
             try? await Task.sleep(for: .milliseconds(2200))
             Log.line("duck test \(p.app): before \(before), during \(during), after \(read())")
         }
-        for page in [SettingsPage.home, .chats, .general, .shua, .senses, .knowledge, .notch, .playing, .lock, .permissions] {
+        for page in [SettingsPage.home, .chats, .brain, .general, .shua, .senses, .knowledge, .notch, .playing, .lock, .dock, .power, .permissions] {
             let n = SettingsWindow.shared.snapshotWindow(page)
             try? await Task.sleep(for: .milliseconds(700))
             for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; try? await Task.sleep(for: .milliseconds(400)) }
@@ -125,6 +188,107 @@ enum Snapshots {
         SettingsWindow.shared.snapshotBottom = false
         SettingsWindow.shared.hide()
         Log.line("snapshots written to \(base)-*.png")
+    }
+
+    private static func design(_ notch: NotchController, _ base: String) async {
+        let m = notch.model
+        let pause = { (ms: Int) async in try? await Task.sleep(for: .milliseconds(ms)) }
+        m.activity = .thinking("Thinking"); await pause(700)
+        await shot(notch, "\(base)-live.png")
+        m.activity = .idle
+        let real = m.playing
+        withAnimation(Theme.spring) { m.mode = .peek }; await pause(900)
+        await shot(notch, "\(base)-peek.png")
+        m.playing = nil; await pause(700)
+        await shot(notch, "\(base)-peek-idle.png")
+        withAnimation(Theme.spring) { m.mode = .open }; await pause(900)
+        await shot(notch, "\(base)-open.png")
+        // A mock answer, streamed the way the brain streams it: steps, sources, words, then cards.
+        let savedTurns = m.turns
+        var turn = NotchModel.Turn(asked: "What changed in Swift 6.2, and what should I read first?")
+        turn.looked = true
+        withAnimation(Theme.spring) { m.turns = [turn] }
+        m.activity = .thinking("Searching the web"); await pause(500)
+        await shot(notch, "\(base)-stream-thinking.png")
+        let set = { (change: (inout NotchModel.Turn) -> Void) in if let i = m.turns.indices.last { change(&m.turns[i]) } }
+        set { $0.steps = ["Searching the web"]; $0.step = "Searching the web" }
+        designSources(m, step: 0); await pause(450)
+        set { $0.steps.append("Reading a page"); $0.step = "Reading a page" }
+        designSources(m, step: 1); await pause(600)
+        await shot(notch, "\(base)-stream-research.png")
+        let reply = "Swift 6.2 is about **approachable concurrency**: code runs on the main actor by default, so most data-race errors go away.\n\n- `@concurrent` moves work off the main actor when you ask\n- `InlineArray` and `Span` for fast, safe memory\n- Start with [the release post](https://www.swift.org/blog/swift-6.2-released/)"
+        var sent = ""
+        for (n, ch) in reply.enumerated() {
+            sent.append(ch)
+            if n % 6 == 0 { let s = sent; set { $0.reply = s; $0.step = nil }; await pause(16) }
+            if n == 90 { await shot(notch, "\(base)-stream-mid.png") }
+        }
+        set { $0.reply = reply }
+        await pause(500)
+        if let card = AnswerCard(["kind": "links", "title": "Read first", "items": [
+            ["title": "Swift 6.2 Released", "detail": "swift.org · the official tour", "url": "https://www.swift.org/blog/swift-6.2-released/"],
+            ["title": "Approachable Concurrency", "detail": "The vision document", "url": "https://github.com/swiftlang/swift-evolution"],
+            ["title": "What's new in Swift", "detail": "WWDC session", "url": "https://developer.apple.com/videos/"]],
+            "actions": [["label": "Summarize the post", "ask": "Summarize it"], ["label": "Copy links", "copy": "x"]]]) {
+            withAnimation(Theme.spring) { set { $0.cards.append(card) } }
+        }
+        await pause(350)
+        await shot(notch, "\(base)-stream-card-in.png")
+        set { t in
+            t.done = true; t.ms = 4200
+            for link in Source.links(in: t.reply) {
+                if let at = t.sources.firstIndex(where: { $0.id == link.id }) { t.sources[at].title = link.title } else { t.sources.append(link) }
+            }
+        }
+        m.activity = .idle
+        await pause(4500)
+        await shot(notch, "\(base)-stream-done.png")
+        var ask = NotchModel.Turn(asked: "Clear my Downloads folder")
+        ask.steps = ["Looking in Downloads"]
+        ask.confirm = .init(id: "design", reason: "move 42 files to the Trash", detail: "~/Downloads/*  →  Trash")
+        withAnimation(Theme.spring) { m.turns = [ask] }
+        await pause(1000)
+        await shot(notch, "\(base)-confirm.png")
+        var cards = NotchModel.Turn(asked: "How's my week looking?")
+        cards.reply = "Busy start, quiet Friday."
+        cards.done = true
+        for raw: [String: Any] in [
+            ["kind": "stats", "title": "This week", "items": [["title": "Meetings", "value": "9"], ["title": "Focus", "value": "11h"], ["title": "Tasks", "value": "14"], ["title": "Done", "value": "6"]]],
+            ["kind": "progress", "title": "Goals", "items": [["title": "CKA labs", "progress": 0.7], ["title": "Ship the notch", "progress": 0.9]]],
+        ] { if let c = AnswerCard(raw) { cards.cards.append(c) } }
+        withAnimation(Theme.spring) { m.turns = [cards] }
+        await pause(1500)
+        await shot(notch, "\(base)-cards.png")
+        // Real pictures: each tile is fetched from the page it links to, the way a searched answer's card is.
+        var seen = NotchModel.Turn(asked: "Show me the new MacBook Pro and iPad")
+        seen.reply = "Here they are."
+        seen.done = true
+        if let c = AnswerCard(["kind": "images", "title": "From Apple", "items": [
+            ["title": "MacBook Pro", "detail": "apple.com", "url": "https://www.apple.com/macbook-pro/"],
+            ["title": "iPad Pro", "detail": "apple.com", "url": "https://www.apple.com/ipad-pro/"],
+            ["title": "Swift", "detail": "swift.org", "url": "https://www.swift.org/"],
+            ["title": "No picture", "detail": "example.org", "url": "https://example.org/"]]]) { seen.cards.append(c) }
+        withAnimation(Theme.spring) { m.turns = [seen] }
+        await pause(5000)
+        await shot(notch, "\(base)-pictures.png")
+        withAnimation(Theme.spring) { m.turns = savedTurns; m.mode = .rest }
+        m.playing = real
+        await pause(600)
+        for page in [SettingsPage.home, .chats, .brain, .general, .shua, .senses, .knowledge, .notch, .playing, .lock, .dock, .power, .permissions, .about] {
+            let n = SettingsWindow.shared.snapshotWindow(page)
+            await pause(900)
+            for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; await pause(400) }
+        }
+        SettingsWindow.shared.hide()
+        Log.line("design snapshots written to \(base)-*.png")
+    }
+
+    /// The mock answer's research trail (filled in once the sources row exists).
+    private static func designSources(_ m: NotchModel, step: Int) {
+        guard let i = m.turns.indices.last else { return }
+        let add: [Source] = step == 0 ? [Source(kind: .search, value: "Swift 6.2 release notes")]
+            : [Source(kind: .page, value: "https://www.swift.org/blog/swift-6.2-released/"), Source(kind: .page, value: "https://developer.apple.com/videos/play/wwdc2025/245/")]
+        withAnimation(Theme.liquid) { m.turns[i].sources.append(contentsOf: add) }
     }
 
     private static func lockShot(_ m: NotchModel, to file: String) async {
@@ -140,7 +304,7 @@ enum Snapshots {
         host.sizingOptions = []
         panel.contentView = host
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        panel.setFrame(NSRect(x: screen.frame.midX - (LockCard.width + 40) / 2, y: screen.frame.midY - 220, width: LockCard.width + 40, height: 520), display: true)
+        panel.setFrame(NSRect(x: screen.frame.midX - (LockCard.width + 40) / 2, y: screen.frame.midY - 380, width: LockCard.width + 40, height: 760), display: true)
         panel.orderFrontRegardless()
         try? await Task.sleep(for: .milliseconds(900))
         for _ in 1...3 { if await capture(panel.windowNumber, file) { break }; try? await Task.sleep(for: .milliseconds(500)) }
@@ -165,6 +329,8 @@ enum Snapshots {
         renderer.scale = 2
         if let cg = renderer.cgImage { try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file)) }
     }
+
+    static func snap(_ notch: NotchController, _ file: String) async { await shot(notch, file) }
 
     private static func shot(_ notch: NotchController, _ file: String) async {
         renderFit(notch.model, to: file.replacingOccurrences(of: "notch-", with: "fit-"))

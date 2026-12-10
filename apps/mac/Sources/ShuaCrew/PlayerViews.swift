@@ -46,9 +46,19 @@ struct PlayerCard: View {
                 Spacer(minLength: 0)
                 Control(symbol: "forward.fill", size: 21, width: 46, help: "Next") { m.media("next") }
                 Spacer(minLength: 0)
+                if LyricsStore.enabled {
+                    Control(symbol: m.showLyrics ? "quote.bubble.fill" : "quote.bubble", size: 15, width: 36, tint: m.showLyrics ? p.tint : .white.opacity(0.55), help: m.showLyrics ? "Hide lyrics" : "Lyrics") {
+                        withAnimation(Theme.spring) { m.showLyrics.toggle() }
+                    }
+                }
                 OutputButton(menu: place == .notch)
             }
             .padding(.horizontal, 4)
+            if m.showLyrics && LyricsStore.enabled {
+                LyricsView(p: p, seek: m.seek, size: place == .lock ? 23 : 20)
+                    .frame(height: 200)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)).combined(with: .scale(scale: 0.98, anchor: .top)), removal: .opacity))
+            }
         }
     }
 }

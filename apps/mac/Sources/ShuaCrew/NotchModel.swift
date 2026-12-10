@@ -1,10 +1,12 @@
 import AppKit
+import ShuaCrewCore
 import SwiftUI
 
 /// Everything the notch shows. The controller changes it; the views only read it and call back.
 @MainActor
 final class NotchModel: ObservableObject {
-    enum Mode { case rest, peek, open }
+    /// listen: you summoned Shua by voice (or are dictating): a small island under the notch with your words, live.
+    enum Mode { case rest, peek, listen, open }
     enum Activity: Equatable { case idle, listening, thinking(String), speaking }
 
     struct Confirm: Equatable { let id: String; let reason: String; let detail: String }
@@ -24,6 +26,14 @@ final class NotchModel: ObservableObject {
         var onLock = false
         /// Interactive cards Shua drew with this answer.
         var cards: [AnswerCard] = []
+        /// What Shua searched for and the pages it read, as it goes (and the links in its answer once it's done).
+        var sources: [Source] = []
+        /// Where Shua is in a longer task it planned: step n of total (progress tool).
+        var progress: (step: Int, total: Int)?
+        static func == (a: Turn, b: Turn) -> Bool {
+            a.id == b.id && a.asked == b.asked && a.reply == b.reply && a.steps == b.steps && a.step == b.step && a.confirm == b.confirm
+                && a.failed == b.failed && a.done == b.done && a.ms == b.ms && a.cards == b.cards && a.sources == b.sources && a.progress?.step == b.progress?.step && a.progress?.total == b.progress?.total
+        }
     }
     struct Playing: Equatable {
         var title: String, artist: String, app: String
@@ -46,6 +56,32 @@ final class NotchModel: ObservableObject {
 
     struct LookLesson: Equatable { var title: String; var detail: String; var symbol: String; var progress: Double = 0; var done = false }
 
+    /// Right ⌥ dictation in progress: where the words will go, and how far along it is.
+    struct Dictating: Equatable {
+        enum Phase: Equatable { case listening, refining, pasted }
+        var app: String
+        var icon: NSImage?
+        var phase: Phase = .listening
+        static func == (a: Dictating, b: Dictating) -> Bool { a.app == b.app && a.phase == b.phase }
+    }
+    @Published var dictating: Dictating?
+    /// Push-to-talk keys are down (letting go sends).
+    @Published var holdingKeys = false
+    /// When the current listening began (the clock beside the camera).
+    @Published var listenStarted: Date?
+    /// The Mac just woke or unlocked: a few seconds of the time, battery and what's next.
+    @Published var wakeGlance = false
+    /// The morning brief, slid down from the notch as a sheet (weather, first meeting, email, today's focus).
+    @Published var brief: AnswerCard?
+    var dismissBrief: () -> Void = {}
+    /// The clipboard history is showing in the open notch.
+    @Published var showClips = false
+    /// The screen grab now attached (its chips show instead of the file actions).
+    @Published var grab: URL?
+    var startGrab: () -> Void = {}
+    /// A swipe on the notch just skipped: which way (the ear shows it for a moment).
+    @Published var swiped: String?
+
     @Published var mode: Mode = .rest
     @Published var activity: Activity = .idle
     @Published var turns: [Turn] = []
@@ -66,6 +102,8 @@ final class NotchModel: ObservableObject {
 
     // Calls into the controller.
     var submit: (String) -> Void = { _ in }
+    /// Runs one of the shelf's file actions on the dropped files.
+    var fileAction: (FileAction) -> Void = { _ in }
     var talk: () -> Void = {}
     var stop: () -> Void = {}
     var answer: (String, Bool) -> Void = { _, _ in }
@@ -82,8 +120,28 @@ final class NotchModel: ObservableObject {
     var startTimer: (Double, String?) -> Void = { _, _ in }
     @Published var timer: LiveTimer?
     /// Files dropped on the notch, waiting to go with the next question.
-    @Published var attachments: [URL] = []
+    @Published var attachments: [URL] = [] { didSet { if attachments.isEmpty { shelfJobs = [] } } }
+    /// What the shelf has done with the dropped files, newest last: progress while it runs, then the new files.
+    @Published var shelfJobs: [ShelfJob] = []
+    /// Lyrics open under the player (notch peek and the lock screen).
+    @Published var showLyrics = UserDefaults.standard.bool(forKey: "shua.lyricsOpen") { didSet { UserDefaults.standard.set(showLyrics, forKey: "shua.lyricsOpen") } }
+    /// The pointer is over the resting notch: it leans out a little to meet it, before it opens.
+    @Published var hover = false
+    struct ShelfJob: Identifiable, Equatable {
+        let id = UUID()
+        var title: String
+        var symbol: String
+        var progress: Double?
+        var running = true
+        var ok = true
+        var message = ""
+        var outputs: [URL] = []
+    }
     @Published var dropHover = false
+    /// What's being dragged over the notch (shown fanned out in the drop zone).
+    @Published var dropPreview: [URL] = []
+    /// The dropped files are being swallowed into the notch (the moment between letting go and the shelf).
+    @Published var swallowing = false
     /// The camera is on (Shua is looking through it): the notch shows a green dot.
     @Published var cameraOn = false
     /// Look to talk: how far a glance at the notch has charged (0…1); the notch glows with it.
@@ -91,6 +149,12 @@ final class NotchModel: ObservableObject {
     /// Teaching Shua your look: the step's words and its 0…1 progress, shown in the notch.
     @Published var lookLesson: LookLesson?
     var calibrateLook: () -> Void = {}
+    /// Background jobs running now (builds, reviews, research): what each is doing, live.
+    struct LiveTask: Equatable, Identifiable { let id: String; var title: String; var step: String }
+    @Published var tasks: [LiveTask] = []
+    /// Live Activities (downloads, flights, deliveries, scores): newest last.
+    @Published var activities: [LiveActivity] = []
+    var endActivity: (String) -> Void = { _ in }
     var newChat: () -> Void = {}
     var close: () -> Void = {}
     var open: () -> Void = {}
@@ -101,34 +165,67 @@ final class NotchModel: ObservableObject {
     static let openSide: CGFloat = 24 + 128 + 14
 
     /// The answer area's tallest: room for a card when Shua drew one, otherwise a few lines.
-    var answerLimit: CGFloat { turns.last?.cards.isEmpty == false ? 330 : 190 }
+    /// Everything in the open panel that isn't the answer: the input bar and padding, plus the strips above it.
+    private var openChrome: CGFloat {
+        var body: CGFloat = 8 + 44 + 14
+        if playing != nil { body += 40 }
+        if !attachments.isEmpty { body += 34 + 38 }
+        if !shelfJobs.isEmpty { body += 34 }
+        if !tasks.isEmpty { body += 34 }
+        body += CGFloat(min(activities.count, 2)) * 42
+        return body
+    }
 
-    var live: Bool { activity != .idle || playing?.playing == true || timer != nil || dropHover }
+    /// The tallest the notch's window lets the whole panel be (NotchController sizes its window from this).
+    static let canvasHeight: CGFloat = 800
+
+    /// The answer area's tallest: room for a card when Shua drew one, otherwise a few lines. It always leaves the
+    /// rest of the panel on screen and inside the notch's window, so nothing is ever cut off: longer answers scroll.
+    var answerLimit: CGFloat {
+        let screen = (NSScreen.main?.frame.height ?? 900) - 110
+        let room = min(screen, Self.canvasHeight - 56) - notch.height - openChrome - 10
+        return max(120, min(room, turns.last?.cards.isEmpty == false ? 480 : 260))
+    }
+
+    var live: Bool { !activities.isEmpty || swiped != nil || activity != .idle || playing?.playing == true || timer != nil || dropHover }
 
     /// The shape's size now. The middle `notch.width` is the camera housing: nothing is drawn there but black.
     var size: CGSize {
         switch mode {
         case .rest:
             // A glance charging opens the ears part way, so looking visibly "wakes" the notch before it listens.
-            return live ? CGSize(width: notch.width + Self.ear * 2, height: notch.height) : CGSize(width: notch.width + Self.ear * 1.2 * gaze, height: notch.height)
+            if dropHover || swallowing {
+                // A drop zone grows out of the notch to catch the files.
+                return CGSize(width: max(notch.width + Self.ear * 2 + 150, 380), height: notch.height + 78)
+            }
+            let lean: CGFloat = hover ? 1 : 0
+            return live ? CGSize(width: notch.width + Self.ear * 2 + 10 * lean, height: notch.height + 3 * lean)
+                : CGSize(width: notch.width + Self.ear * 1.2 * gaze + 22 * lean, height: notch.height + 3 * lean)
         case .peek:
-            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + (playing == nil ? 112 : 170))
+            if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
+            if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + 84) }
+            let rows = CGFloat(min(activities.count, 3)) * 42
+            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + rows + (playing == nil ? 112 : 170 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
+        case .listen:
+            // One line of words, a second once you've said a sentence's worth: it grows downward as you talk.
+            return CGSize(width: max(notch.width + Self.ear * 2 + 150, 470), height: notch.height + (heard.count > 46 ? 92 : 70))
         case .open:
             // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
-            var body: CGFloat = 8 + 44 + 14
-            if playing != nil { body += 40 }
-            if !attachments.isEmpty { body += 34 }
+            var body = openChrome
+            if showClips { return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
             // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
             body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
             return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
         }
     }
 
-    var bottomRadius: CGFloat { mode == .rest ? (hasNotch ? 10 : 12) : mode == .peek ? 26 : 28 }
+    /// Resting with something live in the ears, the corners round off like an island.
+    var bottomRadius: CGFloat { mode == .rest ? (live || playing?.playing == true ? 14 : hasNotch ? 10 : 12) : mode == .peek ? 26 : mode == .listen ? 24 : 28 }
 
     var statusLine: String {
         switch activity {
-        case .idle: return brainReady ? "Ready" : "Waking up…"
+        case .idle: if let f = FocusWatch.shared.active, FocusWatch.enabled { return "\(f.name) Focus · quiet" }
+            return brainReady ? "Ready" : "Waking up…"
         case .listening: return "Listening"
         case .thinking(let label): return label
         case .speaking: return "Speaking"
@@ -140,7 +237,8 @@ final class NotchModel: ObservableObject {
 
 enum Theme {
     /// The accent (eyes, glows, buttons) and its deeper partner, from Settings → Appearance (electric blue by default).
-    @MainActor static var accent: Color { Prefs.shared.accent.colors.0 }
+    /// While a Focus is on, Shua takes the Focus's colour (FocusWatch).
+    @MainActor static var accent: Color { FocusWatch.shared.tint ?? Prefs.shared.accent.colors.0 }
     @MainActor static var deep: Color { Prefs.shared.accent.colors.1 }
     @MainActor static var glow: LinearGradient { LinearGradient(colors: [accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing) }
     /// The glass edge: light catching the top, fading to an accent hint at the bottom.
@@ -150,8 +248,10 @@ enum Theme {
     static let faint = Color.white.opacity(0.08)
     static let line = Color.white.opacity(0.10)
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .rounded) }
-    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.80)
+    static let spring = Animation.spring(response: 0.46, dampingFraction: 0.76) // a little give at the end, like the island
     static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.72)
+    /// Summoning by voice: quick out of the notch with a soft overshoot, so it feels like it's leaning in to hear you.
+    static let island = Animation.spring(response: 0.38, dampingFraction: 0.7, blendDuration: 0.1)
 
     static func clock(_ seconds: Double) -> String {
         let s = max(0, Int(seconds.rounded(.down)))

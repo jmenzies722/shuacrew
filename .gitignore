@@ -10,3 +10,4 @@ apps/desktop/src-tauri/target/
 .DS_Store
 .env
 .env.*
+apps/mac/shuacrew.db
