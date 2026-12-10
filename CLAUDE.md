@@ -134,7 +134,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   10+ min away, twice a day at most, 90 min apart, never with the morning brief or while locked.
 - Streaming smoothness: `StreamingText` draws one Text per paragraph, settled text is opaque (see-through runs force a
   CPU blend per run), the fade is 5 steps, markdown is parsed at most 20×/s, and `NotchController.feed` gathers
-  deltas into ~25 model updates a second. The Settings window drags from its top strip only
+  deltas into ~10 model updates a second (each redraws the whole notch; the reveal smooths the rest). The Settings window drags from its top strip only
   (`isMovableByWindowBackground` made AppKit rebuild every control's outline on each animated frame).
 
 - Out of the way (2026-12-10, `ShuaCrewCore/WorkAware`, `shua.outOfWay`, on by default): only an opening you made
@@ -223,3 +223,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   and the empty notch's chips rotate through it by day (`Tips.chips`). The evening card's first row counts the day's
   calls and quick notes (`DayTally.meetings/notes`, `DayLog.count`). Bench file: "!no" declines the next confirm card
   (it writes a real rule to `lessons.json`: remove it after); run with `SHUACREW_CLICK_DRY=1` for click asks.
+- Streaming frames (2026-12-10): the cost while an answer is written is not the text (slowing its timeline to 8 a
+  second changed nothing) but the glass growing: with `Theme.spring` on `talkHeight` the panel never came to rest
+  between lines. While a turn is streaming the height eases for 0.12 s per line instead; the spring is kept for every
+  other height change. Dropped frames went from 52-178 of ~700 (run to run) to a steady 23-27. Measure three runs
+  before believing one: a single run varies by 3x.

@@ -1396,7 +1396,7 @@ final class NotchController {
     }
 
     // Words arrive in many small pieces, often several per frame. Each change to the model redraws the whole notch,
-    // so pieces are gathered and applied about 25 times a second; the letter-by-letter reveal smooths the rest.
+    // so pieces are gathered and applied about 10 times a second (each one redraws the whole notch); the letter-by-letter reveal smooths the rest.
     private var replyBuffer = ""
     private var replyFlush: DispatchWorkItem?
 
@@ -1412,7 +1412,7 @@ final class NotchController {
         guard replyFlush == nil else { return }
         let work = DispatchWorkItem { [weak self] in self?.flushReply() }
         replyFlush = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
     }
 
     /// Put any gathered words into the answer now (before anything reads or ends it).
