@@ -1,11 +1,12 @@
 #!/bin/bash
-# Build ShuaCrew for Mac and install it as /Applications/ShuaCrew.app (ad-hoc signed).
-# The app is a window onto the gateway: it starts it when nothing answers on 7420.
+# Build ShuaCrew (Shua in the notch) and install it as /Applications/ShuaCrew.app.
+#   SHUACREW_STAGE=/some/dir  build and sign into that folder only; don't touch the installed app.
+# The app carries its brain (apps/brain + its node_modules) in Contents/Resources/brain and runs it with this
+# Mac's Node, whose path is pinned at build time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+ROOT=$(cd ../.. && pwd)
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
-# The installed window and the gateway must use the same current interface.
-(cd ../web && node node_modules/vite/bin/vite.js build)
 if [ ! -f Resources/AppIcon.icns ]; then
   ICON=$(mktemp -d)
   swift scripts/make-icon.swift "$ICON/icon.png"
@@ -18,10 +19,29 @@ if [ ! -f Resources/AppIcon.icns ]; then
 fi
 swift build -c release --product ShuaCrew
 BIN=$(swift build -c release --show-bin-path)/ShuaCrew
-STAGE=$(mktemp -d)/ShuaCrew.app
+STAGE_DIR="${SHUACREW_STAGE:-$(mktemp -d)}"
+STAGE="$STAGE_DIR/ShuaCrew.app"
+rm -rf "$STAGE"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp "$BIN" "$STAGE/Contents/MacOS/ShuaCrew"
 cp Resources/AppIcon.icns "$STAGE/Contents/Resources/"
+
+# Shua's voice: the Kokoro worker script (its Python runtime and model live in ~/.shuacrew/speech/installed).
+mkdir -p "$STAGE/Contents/Resources/speech"
+cp "$ROOT/apps/speech/kokoro_worker.py" "$STAGE/Contents/Resources/speech/"
+
+# The daily backup of ~/.shuacrew (run by the app: Backup.swift).
+cp "$ROOT/apps/mac/scripts/backup.sh" "$STAGE/Contents/Resources/backup.sh"
+
+# The brain: source plus a flat, self-contained node_modules (no links back into this checkout).
+BRAIN="$STAGE/Contents/Resources/brain"
+(cd "$ROOT" && pnpm --filter @shuacrew/brain deploy --prod --legacy --config.node-linker=hoisted "$BRAIN" >/dev/null)
+# Shua runs the Claude Code you already have (~/.local/bin/claude), so the SDK's own copies aren't needed.
+rm -rf "$BRAIN"/node_modules/@anthropic-ai/claude-agent-sdk-* "$BRAIN"/node_modules/.bin "$BRAIN"/node_modules/.pnpm 2>/dev/null || true
+find "$BRAIN" -type l -delete
+command -v node > "$BRAIN/.node-path"
+node --version | \grep -qE '^v(2[5-9]|[3-9][0-9])\.' || { echo "Node 25+ is needed (it runs the brain's TypeScript directly)." >&2; exit 1; }
+
 cat > "$STAGE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,76 +51,70 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>dev.shuacrew.mac</string>
   <key>CFBundleExecutable</key><string>ShuaCrew</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
   <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>LSUIElement</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocationUsageDescription</key><string>Only for the weather in the top bar, and only if you turn it on. Rounded to about a kilometre.</string>
-  <key>NSLocationWhenInUseUsageDescription</key><string>Only for the weather in the top bar, and only if you turn it on. Rounded to about a kilometre.</string>
-  <key>NSAppleMusicUsageDescription</key><string>So Studio can show your Apple Music albums and covers and play a whole album. Read on this Mac only; nothing is uploaded or copied.</string>
-  <key>NSAppleEventsUsageDescription</key><string>So Spark can play and pause your music, change appearance and run tasks you ask for. Only when you ask.</string>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>ShuaCrew link</string><key>CFBundleURLSchemes</key><array><string>shuacrew</string></array></dict></array>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>So Today can plan around your meetings. Read on this Mac only — titles and times, never sent anywhere.</string>
-  <key>NSRemindersFullAccessUsageDescription</key><string>So Spark can tell you what's on your list and add reminders when you ask. Read on this Mac only.</string>
-  <key>NSContactsUsageDescription</key><string>So Spark knows who you mean ("email Sam", "what's Mia's number"). Looked up on this Mac only, never sent anywhere.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Only for the "Hey Spark" wake word, and only if you turn it on. Recognised on this Mac; nothing is sent anywhere.</string>
-  <key>NSAudioCaptureUsageDescription</key><string>So the notch's bars can move with the song you're playing. Only Music and Spotify, measured as levels on this Mac — never recorded, never sent.</string>
-  <key>NSMicrophoneUsageDescription</key><string>So you can talk to Shua. Live calls send microphone audio to OpenAI; Classic transcription runs on this Mac.</string>
-  <key>NSCameraUsageDescription</key><string>Only when you ask Shua to look through your camera. Frames stay on this Mac unless you ask Shua about them.</string>
-  <key>NSPhotoLibraryUsageDescription</key><string>So Shua can find, sort and share your photos when you ask.</string>
-  <key>NSDesktopFolderUsageDescription</key><string>So Shua and your crew can open, organise and build with files on your Desktop when you ask.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>So Shua and your crew can open, organise and build with your documents when you ask.</string>
+  <key>NSAppleEventsUsageDescription</key><string>So Shua can drive your apps when you ask: play music, write in Notes, send mail you approve, change settings.</string>
+  <key>NSAppleMusicUsageDescription</key><string>So Shua can show and play your Apple Music.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>So Shua can tell you what's next and plan around your meetings. Read on this Mac.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>So Shua can read and add reminders when you ask.</string>
+  <key>NSContactsUsageDescription</key><string>So Shua knows who you mean ("email Sam"). Looked up on this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>So you can talk to Shua. Your voice is turned into words on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>So you can talk to Shua. Listening happens only while the notch shows it's listening.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>So the notch's bars can move with your music. Levels only, on this Mac.</string>
+  <key>NSCameraUsageDescription</key><string>Only when you ask Shua to look through your camera.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>So Shua can find and share your photos when you ask.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>So Shua can open and organise files on your Desktop when you ask.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>So Shua can open and organise your documents when you ask.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>So Shua can find and tidy what you download when you ask.</string>
-  <key>NSBluetoothAlwaysUsageDescription</key><string>Only so Spark can turn Bluetooth on or off when you ask.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>Shua captures your screen when you ask with the eye enabled. Live watching streams screen frames only while you turn it on. Requested screen context can be sent to your connected AI provider.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Only so Shua can turn Bluetooth on or off, or connect your headphones, when you ask.</string>
+  <key>NSLocationUsageDescription</key><string>Only when you ask Shua about weather, travel or places near you.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Only when you ask Shua about weather or places near you.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>So Shua can see your screen when you ask about it or ask it to do something there.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
-# Sign with your Apple Development identity when there is one: macOS privacy permissions (Screen Recording,
-# Microphone, Location) then belong to "ShuaCrew by you" and survive quit/rebuild. Ad-hoc signing ("-") has
-# no Team ID, so Settings can show the toggle on while the grant is ignored after every quit.
+# Sign with your Apple Development identity: macOS privacy grants then belong to "ShuaCrew by you" and survive
+# rebuilds. Ad-hoc signing has no Team ID, so Screen Recording would be forgotten after every quit.
 if [ -z "${SHUACREW_SIGN_IDENTITY:-}" ]; then
   SHUACREW_SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*\([A-F0-9]\{40\}\) "Apple Development:.*$/\1/p' | /usr/bin/head -1)
 fi
 if [ -z "${SHUACREW_SIGN_IDENTITY:-}" ]; then
-  echo "No Apple Development identity. Refusing ad-hoc install — Screen Recording would not stick across quit. Set SHUACREW_SIGN_IDENTITY only if you mean it." >&2
+  echo "No Apple Development identity. Refusing an ad-hoc build: Screen Recording would not stick." >&2
   exit 1
 fi
 echo "signing as: $SHUACREW_SIGN_IDENTITY"
 codesign --force --sign "$SHUACREW_SIGN_IDENTITY" "$STAGE"
-if [ "$SHUACREW_SIGN_IDENTITY" != "-" ]; then
-  SIGN_INFO=$(codesign -dv "$STAGE" 2>&1)
-  echo "$SIGN_INFO" | \grep -q 'Signature=adhoc' && { echo "Signing failed: still ad-hoc. Screen Recording will not persist." >&2; exit 1; }
-  echo "$SIGN_INFO" | \grep -q 'TeamIdentifier=not set' && { echo "Signing failed: no Team ID. Screen Recording will not persist." >&2; exit 1; }
-fi
-# Quit through the app before installing. Running agents belong to the gateway and continue.
+SIGN_INFO=$(codesign -dv "$STAGE" 2>&1)
+echo "$SIGN_INFO" | \grep -q 'TeamIdentifier=not set' && { echo "Signing failed: no Team ID." >&2; exit 1; }
+codesign --verify --strict "$STAGE"
+if [ -n "${SHUACREW_STAGE:-}" ]; then echo "staged $STAGE"; exit 0; fi
+
+# Install: quit the running copy (its brain quits with it), keep the old one as a backup, put the new one in place.
 if pgrep -xq ShuaCrew; then
-  echo "Quit ShuaCrew before installing. Agents keep running in the gateway." >&2
-  exit 1
+  osascript -e 'tell application id "dev.shuacrew.mac" to quit' >/dev/null 2>&1 || true
+  for _ in $(seq 1 40); do pgrep -xq ShuaCrew || break; sleep 0.25; done
+  pgrep -xq ShuaCrew && { echo "ShuaCrew didn't quit; quit it and run this again." >&2; exit 1; }
 fi
 INSTALL_STAGE=$(mktemp -d /Applications/.shuacrew-install.XXXXXX)
 ditto "$STAGE" "$INSTALL_STAGE/ShuaCrew.app"
-codesign --verify --strict "$INSTALL_STAGE/ShuaCrew.app"
-# Backups live outside /Applications: copies there share the bundle id, and macOS may launch a stale one.
 BACKUPS="$HOME/.shuacrew/app-backups"
 mkdir -p "$BACKUPS"
 BACKUP="$BACKUPS/ShuaCrew-$(date +%Y%m%d-%H%M%S).app"
-if [ -e "$BACKUP" ]; then echo "Backup destination already exists: $BACKUP" >&2; exit 1; fi
-if [ -d /Applications/ShuaCrew.app ]; then
-  mv /Applications/ShuaCrew.app "$BACKUP"
-  echo "Previous app retained at $BACKUP"
-fi
+if [ -d /Applications/ShuaCrew.app ]; then mv /Applications/ShuaCrew.app "$BACKUP"; echo "previous app kept at $BACKUP"; fi
 if ! mv "$INSTALL_STAGE/ShuaCrew.app" /Applications/ShuaCrew.app; then
   [ ! -e /Applications/ShuaCrew.app ] && [ -d "$BACKUP" ] && mv "$BACKUP" /Applications/ShuaCrew.app
   exit 1
 fi
 rmdir "$INSTALL_STAGE"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-# Only the installed app answers to dev.shuacrew.mac; retain backups, unregistered.
 for old in "$BACKUPS"/ShuaCrew-*.app; do [ -d "$old" ] && "$LSREGISTER" -u "$old" 2>/dev/null || true; done
 "$LSREGISTER" -f /Applications/ShuaCrew.app 2>/dev/null || true
-echo "installed /Applications/ShuaCrew.app"
-codesign --verify --strict /Applications/ShuaCrew.app
+open /Applications/ShuaCrew.app
+echo "installed and opened /Applications/ShuaCrew.app"

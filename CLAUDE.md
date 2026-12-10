@@ -1,19 +1,225 @@
 # ShuaCrew
 
-ShuaCrew is the owner's private workspace: a crew of AI agents (Claude, Codex) with Shua on the Mac (notch, cursor,
-voice) that builds, tests, ships and runs the owner's products and ventures. It is not a product for other people.
+ShuaCrew is Shua in the notch: the owner's own macOS assistant. It sees the screen, talks, and does anything on the Mac
+(drives apps, clicks, types, runs shell commands, AppleScript and Shortcuts). The notch and a lock-screen card are the
+whole app: no windows, no Dock icon. The old crew harness (gateway, web UI, sessions, playbooks, ventures, iOS/Watch,
+Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git history before that date.
 
-**NetShua is the product** (decided 2026-10-29; ~/Developer/projects/netshua-chromium, docs/adr/0012). Anything a
-customer would use — the assistant, voice, money back and savings, study and the job hunt, missions, interactive pages —
-is built in NetShua, not here. ShuaCrew's job for NetShua:
-- the nightly build and check: schedules `netshua-nightly-build` (2:00, NetShua's scripts/nightly.sh) and
-  `netshua-nightly-report` (7:30, scripts/nightly-report.sh; on a failure a crew agent diagnoses — no code changes);
-- triaging testers' feedback into fixes, launch and marketing work, and income per venture;
-- using the real browser through NetShua's MCP connector (off until NetShua → Settings → "Let other AIs use NetShua").
+## Shape
+- `apps/mac` (Swift): the notch (`NotchController`, `NotchModel`, `NotchViews`), voice (`Voice`: on-device speech in,
+  sentence-streamed speech out), the action server (`ActionServer`: look/click/type/key/scroll/media/system on
+  127.0.0.1 with a per-launch token), the lock-screen card (`LockScreen`, private SkyLight via dlsym), and the hands it
+  reuses (`SparkHands`, `SparkPress`, `ScreenElements`, `ClickHints`).
+- `apps/brain` (TypeScript, run by Node 25 directly): one warm Claude conversation (Agent SDK, streaming input) with
+  in-process `mac` tools that call the action server, plus Bash/Read/Write/Edit/Web tools. `policy.ts` decides what runs
+  on its own, what waits for a yes in the notch, and what is refused. The app spawns it as a child, so it shares the
+  app's macOS permissions.
+- `apps/speech/kokoro_worker.py`: Shua's natural voice (Kokoro-82M on MLX), spawned by `NeuralVoice` with the runtime
+  and model already installed in `~/.shuacrew/speech/installed`; falls back to the Mac voice if they're missing.
+- Settings window (`SettingsWindow`, `Prefs`: every setting in UserDefaults `shua.*`); the lock card (`LockCard`,
+  `PlayerCard`) mirrors its Lock Screen choices. `AudioOutputs` switches the sound output (Core Audio).
+- Context: every ask sends a screenshot (`shua.eye`, on by default) and the last 30 min of apps/windows (`Activity`,
+  memory only). `MacProfile` learns the Mac (apps, projects, recent files, calendars, contacts, tools) into
+  `~/.shuacrew/mac-profile.md` (0600), read by the brain per conversation; it skips `~/Code/nectar` (work stays out).
+- `Camera`: one photo on request via the brain's `camera` tool (`shua.camera`); never from the lock screen.
+- The brain researches first: anything that may have changed since training is searched and read on the web.
+- Answers can carry interactive cards (brain tool `show` → `AnswerCard`/`AnswerCardView`): weather, list, stats, steps,
+  choices, links, progress, schedule; buttons ask a follow-up, open a link, copy, or start a timer. Same view in the
+  notch, the lock card and Chats.
+- The notch keeps only the latest exchange; `ChatHistory` (~/.shuacrew/history.json, 0600) feeds the app's Chats page.
+  The app window (Home, Chats, settings) opens from the gear, the menu, or reopening ShuaCrew; it's in the Dock only
+  while open.
+- Notch extras: `timer` tool (live countdown, chime), files dropped on the notch go with the next question, the
+  selected text goes with each question, music fades (`Ducker`, the player's own volume) while Shua listens/talks.
+- Claude apps: the brain loads the personal login's claude.ai connectors (Gmail, Calendar, Drive, Notion, Linear…)
+  in the background (`MCP_CONNECTION_NONBLOCKING`); `policy.ts` lets reads run and holds writes for a yes.
+- NetShua: when its agent bridge is on (token in `~/Library/Application Support/NetShua/agent-token`), the brain adds it
+  as the `netshua` MCP server (127.0.0.1:47820) for web tasks as the owner. Whisper uses port 47831 (NetShua dev: 47821).
+- Memory: `remember`/`forget` tools write `~/.shuacrew/memory.md` (0600), sent with every conversation; Shua learns on its
+  own unless `shua.autoLearn` is off (Settings → Shua → Memory).
+- Auto-talk (`shua.autoTalk`): after a spoken answer Shua listens again (5 s patience); a spoken yes/no answers a
+  confirm card. `shua.touchToApprove`: allowing a confirm needs Touch ID or the Mac password (`Approval`).
+- Speaks first (`Proactive`): reminders (`remind` tool → `~/.shuacrew/reminders.json`), meeting heads-up, a morning
+  brief on the first unlock before noon, and finished background tasks (brain → action `notify`).
+- Background tasks (`start_task`): their own Agent SDK sessions; kind `code` is a Claude Code session in a project
+  folder (never ~/Code/nectar). Anything needing a yes is refused there and reported as left over.
+- Texts (`imessage.ts`, `shua.texts`): the owner texts their own number; the brain reads that thread from chat.db
+  (Full Disk Access) and replies marked ◆. Remote turns can't run anything that needs a yes.
+- Look to talk (`LookToTalk`, `ShuaCrewCore/Gaze`, `shua.lookToTalk`, off by default): Vision reads head pose + pupils
+  from a 640×480 camera feed (~8 fps, frames dropped); a 0.6 s look charges the notch (`model.gaze`: glow + ears) and
+  starts listening; looking away before speaking cancels. Each person teaches their look once in the notch
+  (`teachLook`, saved as `shua.lookCalibration`). Camera off while locked/asleep, in call apps, or when another app has
+  the mic.
+- Instant commands (`ShuaCrewCore/QuickCommand`, `QuickRunner`): music, volume, timers, open app, dark mode, time, date
+  and "undo that" run on the Mac in ms, without the brain; anything longer or compound goes to the brain. `SpeedLog`
+  feeds Settings → General → Speed. The screen is captured as soon as listening starts (`prefetchScreen`).
+- Ghost hands (`GhostHands`, `shua.ghostHands`): a ring glides to each click/scroll/typing spot first (overlay excluded
+  from captures); your own mouse move or key while Shua acts stops the turn and refuses hand actions for 4 s.
+- Undo Shua (`UndoLog`, brain `undo` tool + `undo.ts`): volume, apps opened, dark mode, typing (⌘Z) and files the brain
+  writes (backed up to ~/.shuacrew/undo first, pruned daily) can be reversed, newest first, for 30 minutes.
+- Hold right ⌥ to dictate into the focused field (`Dictation`, pasted, clipboard restored). `location`, `message`
+  and `call` tools; texts and calls always wait for a yes. Payments go through Apple Pay only: no card is ever stored.
+- Accounts: if a plan runs out of usage, the brain moves the turn to the next personal login for five hours, carrying
+  the conversation along (`accounts.ts` copies the transcript; the next login resumes it). Order: main
+  (`~/.shuacrew/claude-accounts/2`), then `~/.claude-bwpro` (Brazework Pro), then `~/.shuacrew/claude-accounts/3`, 4…
+  (3 = Brazework team org), and last the Nectar login (`~/.claude-nectar`, owner's call 2026-12-10); `Accounts.backups`
+  lists them, `SHUA_CLAUDE_BACKUP_DIRS` passes them.
+- Coach and builder: `learn` tool (`learning.ts` → `~/.shuacrew/learning.json`: paths, quizzes, spaced revision,
+  portfolio), lesson cards (`show` kind lesson), `point` (ghost ring, no click), `build` presets as background code jobs
+  with live progress in the notch (`task_progress`), evening drill / Sunday report nudges (`shua.coachNudges`).
+- Dock (`DockControl`, `ShuaCrewCore/DockLayout`, brain `dock` tool, Settings → Dock): add/remove/move apps and
+  folders, size/hide/side, unused apps, profiles in `~/.shuacrew/dock-profiles.json`. Writes via `defaults import` +
+  `killall Dock`, backed up first for Undo; the pre-Shua Dock is `~/.shuacrew/dock-before-shua.plist`.
+- Lock screen: questions asked there run in the brain's locked mode (`judgeLocked`, enforced in a PreToolUse hook for
+  every tool): answers, web search, music and volume only.
+- Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model
+  `claude-opus-5-5` at effort `low` (override with the `shua.model` default or `SHUA_MODEL`).
 
-Don't remove existing ShuaCrew features for this; just don't grow customer-facing ones here.
+- Brain map (`BrainMap.swift`, `ShuaCrewCore/BrainGraph`, Settings → Brain): everything Shua knows (memory, profile,
+  chats, learning, Dock, reminders) as a zoomable, searchable map that replays its growth. Power page: task model,
+  effort (`shua.taskModel`, `shua.effort`), speed, logs, `shuacrew://` links (`dock?profile=` for Focus automations).
 
-Working here: `pnpm typecheck` per package (vite build and vitest don't typecheck), `npx vitest run` for tests. The live
-gateway is launchd `com.shuacrew.gateway`, running this checkout's main and serving apps/web/dist (rebuild the web app
-after UI changes; restart the gateway for gateway code). Test against a scratch gateway (copied data, SHUACREW_DEMO=1,
-another port), never the live one.
+- Drop shelf (`FileWorks`, `ShuaCrewCore/FileActions`, brain `files` tool): files dropped on the notch get one-tap actions
+  picked by type (convert, shrink, cut out, copy text, GIF, merge, zip, AirDrop…), done on the Mac, saved next to the
+  originals (never over them, undo trashes them), draggable out of the notch.
+- Lyrics (`Lyrics.swift`, `ShuaCrewCore/LRC`, `shua.lyrics`): time-synced from LRCLIB (title/artist/length sent) or the
+  Music track's own; under the player in peek and on the lock card. `AIGlow` rings the notch/lock ask while Shua works.
+- The brain writes its real connector list to `~/.shuacrew/connectors.json` (0600) for the Brain map.
+
+- Apple-style extras (2026-12-10): a smooth listening island with a live transcript and voice wave (`ListeningViews`,
+  mode `.listen`), dictation states in the island, peek on wake (`WakeGlance`, `shua.peekOnWake`), the morning brief as
+  a sheet (`show` kind brief → `model.brief`), sounds matched to haptics (`Sounds`, `shua.sounds`), a song-coloured edge
+  that pulses with the beat, a cursor trail and "3 of 7" step count (brain `progress` tool), two-finger swipes on the
+  notch (skip songs, pull open), clipboard history in memory only (`ClipHistory`, ⌃⌥V, brain `clipboard` tool, secrets
+  skipped), screen grab (⌃⌥G, `ScreenGrab`, crops in ~/.shuacrew/grabs pruned daily), Focus-aware Shua (`FocusWatch`
+  reads ~/Library/DoNotDisturb/DB; Focus colour, quiet nudges, Dock profile named after the Focus, `shuacrew://focus`),
+  the Brain map's "This week" recap, and Live Activities in the ears (`LiveActivities`: downloads watched natively,
+  flights/deliveries/scores via brain `live`). `SHUACREW_SNAPSHOT_FEATURES=1` snapshots only these states.
+
+## Working here
+- `pnpm test` (brain policy tests), `cd apps/mac && swift build` / `swift test`.
+- `bash apps/mac/scripts/install.sh` builds, signs (Apple Development identity: keeps privacy grants) and installs
+  /Applications/ShuaCrew.app, quitting the running copy first. `SHUACREW_STAGE=<dir>` builds into a folder instead.
+- Verify in the real app without touching the keyboard or mouse: run the staged binary with
+  `SHUACREW_NOTCH_SNAPSHOT=<dir>/notch.png` (optional `SHUACREW_SNAPSHOT_ASK`): it captures every notch state, asks the
+  real brain one question, and writes `notch-*.png` plus `notch-chat.txt`. Logs: ~/.shuacrew/notch.log, brain.log.
+- The snapshot ask runs for real on the owner's Mac (it really changes volume, opens apps…): ask harmless things.
+
+- Black glass (2026-12-10, `GlassKit.swift`): one design system for the notch, cards, lock card and Settings:
+  `.glass`/`.glassCapsule`/`.glassCircle` (levels inset/raised/floating, pointer-following light), `GlassSwitch`,
+  `GlassSlider`, `GlassSegments`, `.bubble(mine:)` speech bubbles (yours accent on the right, Shua's glass on the left),
+  `.liquidIn`/`AnyTransition.liquid`. Use these, not system controls or ad-hoc fills. The band beside the hardware notch
+  stays true black (cap overlay in `NotchView`) so the panel and the notch read as one piece.
+- Streaming: `ShuaCrewCore/AnswerText` cleans markdown as it arrives; the brain sends `source` events (search queries,
+  pages read) shown as a chip trail (`SourceTrail`). The answer area sizes itself to the screen (`answerLimit`,
+  `NotchModel.canvasHeight`) and scrolls rather than clipping.
+- Real pictures on cards (`LinkPreview`, `ShuaCrewCore/LinkMeta`, `shua.cardPictures`): rows with a `url` show that
+  page's own preview picture (og:image), fetched by the Mac over public https only, memory cache, no cookies; `show`
+  kind `images` is a picture strip. The brain passes page urls, never invented image addresses.
+- `SHUACREW_SNAPSHOT_DESIGN=1` snapshots the design states (mock stream, cards, pictures, every Settings page) without
+  asking the brain.
+
+- Elite pass (2026-12-10). Measure: `SpeedLog` traces each ask (sent, first word, every tool, card, total) to
+  `~/.shuacrew/speed.jsonl`; `SHUACREW_BENCH=<file.md>` runs 10 fixed asks; `SHUACREW_FRAMES=<file.md>` streams a mock
+  answer and reports dropped frames and processor use. Both need `SHUACREW_NOTCH_SNAPSHOT` set too (without it the
+  staged copy starts as a full second app: hotkeys, mic prompt).
+- Speed: brain `weather` tool (Open-Meteo, no search), searches side by side, cards last; model routing for simple
+  asks exists (`route.ts`) but is off unless `SHUA_FAST_MODEL` is set (Haiku measured slower here).
+- Speak to prompt (`prompt` tool → `PromptPaste`): pasted into the focused field, never Return, undoable;
+  `SHUACREW_PASTE_DRY=<file>` writes instead of pasting.
+- Checked clicks (`ClickCheck`, `ShuaCrewCore/ClickMatch`): a click naming its control is refused when something else
+  is there, and reports whether the screen changed; `SHUACREW_CLICK_DRY=1` skips the real click. Background tasks
+  persist in `~/.shuacrew/tasks.json` and can be resumed (`resume_task`).
+- Unlock offer (`ShuaCrewCore/UnlockOffers`, `OfferStrip`, `shua.unlockOffer`): one thing under the wake glance after
+  10+ min away, twice a day at most, 90 min apart, never with the morning brief or while locked.
+- Streaming smoothness: `StreamingText` draws one Text per paragraph, settled text is opaque (see-through runs force a
+  CPU blend per run), the fade is 5 steps, markdown is parsed at most 20×/s, and `NotchController.feed` gathers
+  deltas into ~25 model updates a second. The Settings window drags from its top strip only
+  (`isMovableByWindowBackground` made AppKit rebuild every control's outline on each animated frame).
+
+- Out of the way (2026-12-10, `ShuaCrewCore/WorkAware`, `shua.outOfWay`, on by default): only an opening you made
+  (click, ⌥Space, menu) takes the keyboard; Shua's own openings (spoken answer, nudge, confirm, card) use
+  `openPanel(.spokenAsk/.nudge/…)` and leave keys and clicks with your app. Three keys in another app within 2 s tuck an
+  open answer (or the wake glance) into the notch (`model.tucked`: a dot in the ear; resting the pointer there brings it
+  back); never while a confirm, the clipboard list or dropped files are up. No peek while a mouse button is down or
+  within 1 s of a keystroke, and the peek delay is at least 0.28 s. `SHUACREW_FRAMES_CARDS=<n>` repeats the card
+  spring-in for profiling.
+- Liquid resize (2026-12-10): the input bar lives in an `Island` (its own NSHostingView). A SwiftUI TextField placed
+  directly in the panel was redrawn by AppKit on every frame the panel grew (it rides the bottom edge), and each redraw
+  waited on the window server. Anything with an AppKit control on a moving edge goes in an `Island`.
+- Moods (2026-12-10, `ShuaCrewCore/Mood`, `shua.moods`): the notch face's eyes are sleepy 23:00-06:00, squint after
+  12 s of thinking, smile when an answer lands, wink when a background task finishes, look worried on a failure, and
+  glance toward where the ghost ring is working (`model.lookX`). Listening and speaking always win over a mood.
+- Tidy my desk (2026-12-10, `Desk.swift`, `ShuaCrewCore/DeskLayout`, brain `desk` tool): arranges the main screen's
+  windows through Accessibility (tidy/focus/split/grid), saves named layouts in `~/.shuacrew/desk-layouts.json`,
+  applies the one named after a Focus, and `put_back`/undo restores the last arrangement. Every move is read back.
+  `SHUACREW_DESK_DRY=1` plans without moving; the design snapshot run moves only ShuaCrew's own window.
+- `pnpm test` may try to reinstall modules without a terminal; `node --test apps/brain/src/*.test.ts` is the same run.
+- Pick up where I left off (2026-12-10): locking saves every window's place (`~/.shuacrew/desk-last.json`, 0600); the
+  unlock offer's "Pick up" calls `Desk.resume` (raises the window you were in, moves drifted windows back) with no trip
+  to the brain, and falls back to asking the brain when that app is closed.
+- Screen rewind (2026-12-10, `ScreenRewind.swift`, `ShuaCrewCore/Rewind`, `shua.rewind`, OFF by default, brain `rewind`
+  tool): every 30 s the front window's words (Vision, on-device) are kept in memory for 30 min. Never pictures, never
+  disk; `Rewind.privateApps` (password managers, Outlook, Teams, Slack, Zoom) and private/sign-in/bank/nectar window
+  titles are decided before any capture; secret-looking lines are dropped; off or locked forgets/pauses.
+- Party notch (2026-12-10, `Party.swift`, `ShuaCrewCore/Confetti`, `shua.celebrate`): confetti falls from under the
+  notch when a timer or background task finishes (`NotchController.celebrate`; quiet during a Focus or while locked;
+  one Canvas, timeline stops after 1.9 s), and the peek face nods to the music.
+- Day in review (2026-12-10, `DayLog.swift`, `ShuaCrewCore/DayReview`, `shua.dayReview`): app names and seconds at the
+  Mac today in `~/.shuacrew/day.json` (0600; idle >2 min and locked time not counted); once after 18:30 a "Your day"
+  sheet (same sheet as the morning brief) via `showSheet`, only at a quiet moment, gone after 20 s. Drawn on the Mac:
+  nothing is sent to the brain.
+- Snapshot captures can come back stale (an earlier frame) right after the panel changes size; compare md5s or rerun
+  before trusting a picture. A Focus being on changes what snapshot runs show (confetti, nudges).
+- Agent craft (2026-12-10, brain `craft.ts`, `ShuaCrewCore/AgentCraft`, `AgentViews.swift`): `plan` tool (event `plan` →
+  `PlanCardView`; strike/move a step, Go/Stop, starts itself after 8 s untouched; answered by POST `/plan`), `check`
+  tool (a Stop hook sends Shua back once per turn after 3+ hand actions; `CheckBadge`), lessons (`lessons.json`: a real
+  no on a confirm writes a rule, `lesson` tool for spoken corrections; sent with every conversation), a second opinion
+  (Haiku, event `opinion` on the confirm card, never blocks; `shua.secondOpinion`), taught skills (`Teach.swift`
+  records app, clicked control names, shortcuts, typed counts only, never in private apps/windows; `skills.json`;
+  `skill` tool run = steps for the model, not a replay), the night queue (`night.json`; the app pings `/night` after
+  10 min locked between 23:00 and 06:00; quiet background jobs; `GET /night` gives the morning sheet).
+- Fun (2026-12-10): opinions (`shua.personality` calm/balanced/bold → `SHUA_PERSONALITY`), pet eyes (`Pet`,
+  `NotchController.petTick`, `shua.pet`), streaks and trophies (`TrophyCase`, `streaks.json`, `shua.trophies`, a row on
+  the evening card, six rows at most), work soundtrack (`Soundtrack.swift`, `WorkKind`, brain `soundtrack` tool;
+  only ever starts music when asked, then follows the work and pauses for meetings).
+- Smoothness rules (2026-12-10): never publish an ObservableObject value from inside a view's render unless it
+  changed (the settled answer did, and pinned a core); never animate a gradient-filled or shadowed shape's geometry
+  per frame (draw it once, animate opacity); draw gradients as plain views with `.clipShape`/`.mask`, not
+  `shape.fill(gradient)`. `SHUACREW_FRAMES` reports processor use at rest and with a finished answer open: both ~3%.
+
+- Answer surface and smart player (2026-12-10): Shua's answer runs the full width of the notch with `AnswerActions`
+  under it once done (Copy, Shorter, More detail, As steps: the last three ask a follow-up); the input prompt reads
+  "Reply, or ask something new" mid-conversation. `SmartRow` under the player (`ShuaCrewCore/MediaSmart`): shuffle,
+  repeat (off → all → one), sleep timer (15/30/60 min or end of song, `NotchController.sleepMusic`), more like this
+  (Music only), the Mac's volume; audio of 15 min or more skips ±15/30 s instead of by track. Notch only, not the
+  lock card.
+- App window and Shua's cursor (2026-12-10): the app window is resizable, tiles and goes full screen
+  (`.fullScreenAllowsTiling`); under 800 pt wide the sidebar folds to icons, Home's shortcuts go two across. Brain `app`
+  tool → action `app` → `SettingsWindow.place(page:where:)` (left/right puts the app you were in on the other half via
+  `Desk.beside`; real Split View can't be entered by code, only full screen). Home shows the live exchange with
+  `SettingsPage.related(to:)` page chips. Ghost cursor is a frosted round dot with a dark name tag and a rounded
+  highlight that wraps the control (no arrow, no brackets); after a hand action your real pointer is warped back
+  (`shua.keepPointer`, on by default; AX presses never move it). The ghost panel is capturable only in snapshot runs.
+- More ideas (2026-12-10, `MoreIdeas.swift`, `ShuaCrewCore/Extras.swift`; NOT `Extras.swift`, which holds the timer):
+  `Glances` (60 s and 6 s timers, each a `shua.*` toggle in Settings, default on): battery at 20/10% and charging,
+  headphone levels on connect (`system_profiler`), rain before the next event (Open-Meteo, only if location is already
+  allowed), "From your iPhone" (Universal Clipboard marker in `ClipHistory`; row tap asks Shua via `LiveActivity.ask`),
+  meeting mode (`MeetingMode`: a call app holding the mic, two looks; notes offer after 3+ min), weekly wrap
+  (`~/.shuacrew/week.json`, Sunday 17:00 sheet). Quick commands: `note …` → `QuickNote` (Notes, with app/window;
+  `SHUACREW_NOTE_DRY=<file>`), `focus`/`pomodoro` → `FocusSession` (timer, deep-work music if nothing plays, runs a
+  shortcut named "Shua Focus" if present), `guest mode` → `NotchController.setGuest` (`Guest.on`: eye off, no chat
+  history/trophies/clips/rewind/week, brain `/guest` resets with no memory, profile, lessons or skills), `my day` →
+  `DayPlan.card` (also a second pull-down on the empty open notch). Clipboard rows have "Paste as" (plain, summary,
+  English). Grab chips add "File a ticket". YouTube in Chrome/Safari shows in the player (`SparkHands.browserPlaying`,
+  needs Allow JavaScript from Apple Events; polled only while nothing else plays).
+- Real-brain checkup (2026-12-10): `SHUACREW_BENCH_ASKS=<file>` gives the benchmark your own asks ("label|question" a
+  line; "!guest on"/"!guest off" switch guest mode); answers land in `<bench file>.answers.md`. Instant commands leave
+  no speed trace, so don't put them in that file (each waits 3 min). Test runs (`SHUACREW_NOTCH_SNAPSHOT` set) no
+  longer write to Chats. Tool step labels are sent before the tool's input is known, so they name the thing ("Your
+  skills"), not the action. Don't attach `sample` while measuring frames: it pauses the app and inflates drops.
+- Finishing pass (2026-12-10): `Tips` (`ShuaCrewCore/Extras.swift`) is the one list of things to say: the "what can I
+  say" / "help" quick command shows it as a sheet (`showTips`), Home shows it as "Try saying" when no exchange is live,
+  and the empty notch's chips rotate through it by day (`Tips.chips`). The evening card's first row counts the day's
+  calls and quick notes (`DayTally.meetings/notes`, `DayLog.count`). Bench file: "!no" declines the next confirm card
+  (it writes a real rule to `lessons.json`: remove it after); run with `SHUACREW_CLICK_DRY=1` for click asks.

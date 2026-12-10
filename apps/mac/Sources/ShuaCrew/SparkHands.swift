@@ -101,6 +101,8 @@ enum SparkHands {
             guard let text = a["text"] as? String, !text.isEmpty, text.count <= 2000 else { return (false, "Nothing to type.") }
             if focusedIsSecure() { return (false, "That's a password field. Shua won't type there.") }
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier else { return (false, "Couldn't give the keyboard back to \(target?.localizedName ?? "your app") — click into it, then ask again.") }
+            if focusedPid() == ProcessInfo.processInfo.processIdentifier, target != nil { return (false, "Didn't type: the keyboard is still on Shua's own panel. Click into the field, then try again.") }
+            let into = target?.localizedName ?? "the app"
             let before = focusedValue()
             // A line break is the Return key and a tab is Tab (typed as text, most fields ignore them or go wrong).
             for (i, part) in text.components(separatedBy: "\n").enumerated() {
@@ -110,15 +112,7 @@ enum SparkHands {
                     if !piece.isEmpty { type(piece) }
                 }
             }
-            // Say what's really in the field now, so a step that didn't land is never reported as done, and a retry
-            // can see the text is already there instead of typing it twice.
-            usleep(120_000)
-            let into = target?.localizedName ?? "the app"
-            if let now = focusedValue(), now != before {
-                let shown = now.count > 80 ? "…" + now.suffix(80) : now
-                return (true, "Typed \(text.count) characters into \(into) — the field now reads “\(shown)”")
-            }
-            return (true, "Typed \(text.count) characters into \(into) (couldn't read the field back — check the screenshot before typing again)")
+            return confirmTyped(text, before: before, into: into)
         case "key":
             guard let combo = a["keys"] as? String, let (code, flags) = parseKeys(combo) else { return (false, "Unknown keys.") }
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier else { return (false, "Couldn't give the keyboard back to \(target?.localizedName ?? "your app") — click into it, then ask again.") }
@@ -145,6 +139,47 @@ enum SparkHands {
         default:
             return (false, "Shua can't do that.")
         }
+    }
+
+    /// Say what's really in the field now, so a step that didn't land is never reported as done. When the field can be
+    /// read and plainly didn't change, try the other ways in: insert through Accessibility, then paste.
+    private static func confirmTyped(_ text: String, before: String?, into: String) -> (ok: Bool, message: String) {
+        func check(after micros: useconds_t) -> (TypeCheck, String) {
+            usleep(micros)
+            let now = focusedValue()
+            return (TypeCheck.judge(before: before, after: now, text: text), now.map { $0.count > 80 ? "…" + $0.suffix(80) : $0 } ?? "")
+        }
+        var (result, shown) = check(after: 120_000)
+        if result == .nothing { (result, shown) = check(after: 400_000) } // a slow app, not a miss: don't type it twice
+        var how = "Typed"
+        // Not with Return or Tab in it: those may have sent the text and emptied the field.
+        if result == .nothing, !text.contains(where: { $0 == "\n" || $0 == "\t" }) {
+            if insertAtCaret(text) { (result, shown) = check(after: 200_000); how = "Inserted" }
+            if result == .nothing { Dictation.insert(text, exactly: true); (result, shown) = check(after: 400_000); how = "Pasted" }
+        }
+        switch result {
+        case .landed: return (true, "\(how) \(text.count) characters into \(into) — the field now reads “\(shown)”")
+        case .nothing: return (false, "Typing didn't land in \(into): the focused field still reads “\(shown)”. Click into the right field (by x/y), then try again.")
+        case .unchanged: return (true, "Sent \(text.count) characters to \(into). The field already read “\(shown)” and didn't change, so check the screenshot.")
+        case .unreadable: return (true, "NOT CONFIRMED: sent \(text.count) characters to \(into), but no readable text field has the keyboard, so they may have gone nowhere. Don't say it's done until a look shows the text; if it isn't there, click into the field (by x/y) first.")
+        }
+    }
+
+    private static func focusedElement() -> AXUIElement? {
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success, let el = focused else { return nil }
+        return (el as! AXUIElement)
+    }
+
+    private static func focusedPid() -> pid_t? {
+        var pid: pid_t = 0
+        guard let el = focusedElement(), AXUIElementGetPid(el, &pid) == .success else { return nil }
+        return pid
+    }
+
+    private static func insertAtCaret(_ text: String) -> Bool {
+        guard let el = focusedElement() else { return false }
+        return AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 
     private static func move(to p: CGPoint) {
@@ -266,12 +301,18 @@ enum SparkHands {
         return error == nil ? (result?.stringValue ?? "") : nil
     }
 
+    /// Shuffle and repeat as the player has them now ("true,all"), or nil if it didn't answer.
+    nonisolated static func playerModes(_ app: String) -> String? {
+        timed(app, app == "Spotify" ? "tell application \"Spotify\" to return (shuffling as text) & \",\" & (repeating as text)"
+                                    : "tell application \"Music\" to return (shuffle enabled as text) & \",\" & (song repeat as text)")
+    }
+
     nonisolated static func media(_ a: [String: Any]) -> (ok: Bool, message: String) {
         let command = a["command"] as? String ?? "toggle"
         if command.hasPrefix("volume") {
-            let level = max(0, min(100, Int(a["level"] as? Double ?? (command == "volume_up" ? -1 : command == "volume_down" ? -2 : 50))))
-            let script = level == -1 ? "set volume output volume ((output volume of (get volume settings)) + 12)" : level == -2 ? "set volume output volume ((output volume of (get volume settings)) - 12)" : "set volume output volume \(level)"
-            return runResult(script) != nil ? (true, "Volume \(level >= 0 ? "\(level)%" : command == "volume_up" ? "up" : "down")") : (false, "Couldn't change the volume.")
+            let step = command == "volume_up" ? 12 : command == "volume_down" ? -12 : 0
+            let level = step == 0 ? max(0, min(100, Int(a["level"] as? Double ?? 50))) : nil
+            return volume(level: level, delta: step)
         }
         if command == "mute" { return runResult("set volume with output muted") != nil ? (true, "Muted") : (false, "Couldn't mute.") }
         let asked = ["spotify": "Spotify", "music": "Music"][(a["app"] as? String ?? "").lowercased()]
@@ -504,9 +545,14 @@ enum SparkHands {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); p.arguments = ["displaysleepnow"]
             return (try? p.run()) != nil ? (true, "Display sleeping") : (false, "Couldn't sleep the display.")
         case "volume", "volume_up", "volume_down":
-            let level = max(0, min(100, a["level"] as? Int ?? 50))
-            let script = a["what"] as? String == "volume" ? "set volume output volume \(level)" : "set volume output volume ((output volume of (get volume settings)) \(a["what"] as? String == "volume_up" ? "+" : "-") 12)"
-            return run(script) ? (true, a["what"] as? String == "volume" ? "Volume \(level)%" : "Volume \(a["what"] as? String == "volume_up" ? "up" : "down")") : (false, "Couldn't change the volume.")
+            let what = a["what"] as? String
+            let level = (a["level"] as? Int) ?? (a["level"] as? Double).map { Int($0) }
+            // "volume" with no level is a question, not "set it to 50".
+            if what == "volume", level == nil {
+                let now = runResult("output volume of (get volume settings)") ?? "?"
+                return (true, "The volume is \(now)%\(AudioOutputs.current().map { " on \($0.name)" } ?? "")")
+            }
+            return volume(level: what == "volume" ? max(0, min(100, level ?? 50)) : nil, delta: what == "volume_up" ? 12 : what == "volume_down" ? -12 : 0)
         case "mute":
             let on = a["on"] as? Bool ?? true
             return run("set volume output muted \(on)") ? (true, on ? "Muted" : "Unmuted") : (false, "Couldn't change mute.")
@@ -553,6 +599,7 @@ enum SparkHands {
         case "empty_trash":
             return run("tell application \"Finder\" to empty the trash") ? (true, "Emptied the Trash") : (false, "Couldn't empty the Trash. Allow ShuaCrew to control Finder in Privacy & Security → Automation.")
         default:
+            if let what = a["what"] as? String, let done = MacTools.run(what, a) { return done }
             return (false, "Shua can't change that.")
         }
     }
@@ -668,6 +715,16 @@ enum SparkHands {
         let ids = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         return ids.contains("com.spotify.client") ? "Spotify" : ids.contains("com.apple.Music") ? "Music" : nil
     }
+    /// Volume goes where the sound is: the HomePod/AirPlay speakers Music is playing to, or else this Mac's output
+    /// (which already covers Bluetooth speakers and AirPods connected to it).
+    nonisolated static func volume(level: Int?, delta: Int) -> (ok: Bool, message: String) {
+        if let speakers = RemoteSpeakers.change(level: level, delta: delta) { return (true, "Volume: \(speakers)") }
+        let script = level.map { "set volume output volume \($0)" } ?? "set volume output volume ((output volume of (get volume settings)) + (\(delta)))"
+        guard run(script) else { return (false, "Couldn't change the volume.") }
+        let now = runResult("output volume of (get volume settings)") ?? "?"
+        return (true, "Volume \(now)%\(AudioOutputs.current().map { " on \($0.name)" } ?? "")")
+    }
+
     @discardableResult nonisolated private static func run(_ source: String) -> Bool { runResult(source) != nil }
     nonisolated private static func runResult(_ source: String) -> String? {
         var error: NSDictionary?
