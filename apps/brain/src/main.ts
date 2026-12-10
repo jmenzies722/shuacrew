@@ -21,6 +21,10 @@ const MODEL = process.env.SHUA_MODEL ?? "claude-opus-5-5";
 const EFFORT = (process.env.SHUA_EFFORT ?? "low") as "low" | "medium" | "high";
 const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude");
 const CLAUDE_DIR = process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2");
+/** A second Claude login, used only while the main one is out of usage (the app passes it when it's turned on). */
+const BACKUP_DIR = process.env.SHUA_CLAUDE_BACKUP_DIR ?? "";
+/** How a plan running out shows up: an error tag on the reply, or the CLI's own "limit" text. */
+const OUT_OF_USAGE = /usage limit|limit reached|hit your limit|rate.?limit|out of (extra )?usage|credit balance|quota/i;
 
 const log = (...parts: unknown[]) => console.log(new Date().toISOString(), ...parts);
 
@@ -54,6 +58,9 @@ How you act on the Mac (fastest first):
 - Run commands with Bash, quietly in the background. Never open Terminal or any other terminal app, and never type commands into one: the person doesn't want terminal windows appearing.
 2. Only when there's no direct route: look at the screen, then click by the button's visible label (click with label) and type/key. Look again after acting if you need to confirm it worked.
 - Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
+- "this" or "it" with selected text means the selected text: explain, translate, rewrite or answer it. Dropped files are what "these" refers to.
+- Show, don't just tell: when an answer has structure (weather, lists, options, steps, comparisons, numbers, sources, a plan for the day), call show with the right card, with buttons for the obvious next moves, and say only one short sentence. Plain chat answers stay plain.
+- Timers, reminders-in-minutes and focus sessions: use timer, so it counts down in the notch.
 - Use camera when they want you to see them or the real world: "look at me", "what am I holding", "how do I look", "read this label". Describe what you see plainly and help with it.
 - Destructive or outward actions (deleting, sending, pushing, admin rights) pause for the person's yes in the notch automatically; just call the tool.
 
@@ -116,6 +123,35 @@ const mac = createSdkMcpServer({
           };
         } catch (e) { return failed(e); }
       }),
+    tool("show", "Show an interactive card with your answer, in the notch, on the lock screen and in Chats. Use it whenever the answer has shape: weather, a list or ranking, options to pick from, steps to follow, numbers to compare, sources, a schedule. Buttons can ask you a follow-up (ask), open a link (url), copy text (copy) or start a timer (timer, seconds). Keep your spoken/written reply to one short sentence when you show a card; the card carries the detail.",
+      {
+        kind: z.enum(["weather", "list", "stats", "steps", "choices", "links", "progress", "schedule", "note"]),
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        symbol: z.string().optional().describe("An SF Symbol name for the card, e.g. cloud.sun.fill, checklist, chart.bar.fill"),
+        value: z.string().optional().describe("The headline value: a temperature, a total, a score"),
+        items: z.array(z.object({
+          title: z.string(),
+          detail: z.string().optional(),
+          value: z.string().optional().describe("Shown on the right: a time, price, temperature, percent"),
+          symbol: z.string().optional(),
+          progress: z.number().optional().describe("0 to 1, for progress bars"),
+          url: z.string().optional(),
+          ask: z.string().optional().describe("Tapping the row asks Shua this"),
+        })).optional(),
+        actions: z.array(z.object({
+          label: z.string(),
+          symbol: z.string().optional(),
+          ask: z.string().optional(),
+          url: z.string().optional(),
+          copy: z.string().optional(),
+          timer: z.number().optional().describe("Seconds"),
+        })).optional(),
+      },
+      guard(async (a) => text(String((await act("show", a)).message ?? "Shown.")))),
+    tool("timer", "Start a timer that counts down live in the notch and chimes and speaks when it ends (\"10 minute timer for the pasta\", \"focus for 25 minutes\"). seconds 0 cancels the running one.",
+      { seconds: z.number(), label: z.string().optional() },
+      guard(async (a) => text(String((await act("timer", a)).message ?? "timer set")))),
     tool("camera", "See the person through the Mac's camera right now: one photo (the camera light comes on). Use it when they ask you to look at them or at something they're holding or showing, or about their surroundings in the real world.", {},
       async () => {
         try {
@@ -171,7 +207,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", mcp__mac__camera: "Looking through the camera", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 class Conversation {
@@ -185,6 +221,11 @@ class Conversation {
   private confirms = new Map<string, (ok: boolean) => void>();
   private ready = false;
   private started = 0;
+  /** Which login this conversation uses: the main plan, or the backup while the main one is out. */
+  private dir = CLAUDE_DIR;
+  private backupUntil = 0;
+  private limited = false;
+  private lastAsk?: { content: SDKUserMessage["message"]["content"]; locked: boolean; retried: boolean };
 
   start() {
     this.inbox = [];
@@ -198,7 +239,9 @@ class Conversation {
       }
     }
     const env: Record<string, string> = { ...process.env } as Record<string, string>;
-    env.CLAUDE_CONFIG_DIR = CLAUDE_DIR;
+    // Back to the main plan once its limit should have reset (checked at each fresh conversation).
+    if (this.dir !== CLAUDE_DIR && Date.now() > this.backupUntil) { this.dir = CLAUDE_DIR; log("back on the main account"); }
+    env.CLAUDE_CONFIG_DIR = this.dir;
     delete env.ANTHROPIC_API_KEY; // the person's Claude plan, never a stray key
     this.q = query({
       prompt: prompt(),
@@ -237,16 +280,18 @@ class Conversation {
   }
 
   private async pump(q: Query) {
+    // A conversation that was replaced (reset, or moved to the backup account) leaves the current turn alone.
     try {
-      for await (const m of q) this.handle(m);
+      for await (const m of q) { if (this.q !== q) break; this.handle(m); }
       log("conversation ended");
     } catch (e) {
       log("conversation failed:", e instanceof Error ? e.message : e);
-      this.turn?.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      if (this.q === q) this.turn?.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
     }
+    if (this.q !== q) return;
     this.turn?.done();
     this.turn = undefined;
-    if (this.q === q) this.q = undefined; // the next ask starts a fresh one
+    this.q = undefined; // the next ask starts a fresh one
   }
 
   private handle(m: SDKMessage) {
@@ -258,6 +303,7 @@ class Conversation {
     }
     const turn = this.turn;
     if (!turn) return;
+    if (m.type === "assistant" && /rate_limit|billing_error/.test(String((m as { error?: string }).error ?? ""))) this.limited = true;
     if (m.type === "stream_event" && m.parent_tool_use_id === null) {
       const ev = m.event;
       if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") turn.send({ type: "delta", text: ev.delta.text });
@@ -269,7 +315,11 @@ class Conversation {
       if (ev.type === "message_start") turn.send({ type: "step" });
     }
     if (m.type === "result") {
-      turn.send(m.subtype === "success"
+      const said = String((m as { result?: string }).result ?? "") + " " + ((m as { errors?: string[] }).errors ?? []).join(" ");
+      const out = this.limited || ((m as { is_error?: boolean }).is_error === true && OUT_OF_USAGE.test(said));
+      this.limited = false;
+      if (out && this.switchToBackup()) return; // the same question goes again on the backup account
+      turn.send(m.subtype === "success" && (m as { is_error?: boolean }).is_error !== true
         ? { type: "done", ms: m.duration_ms, ttft: m.ttft_ms, cost: m.total_cost_usd }
         : { type: "error", message: (m as { errors?: string[] }).errors?.join("; ") || m.subtype });
       turn.done();
@@ -299,6 +349,26 @@ class Conversation {
     return true;
   }
 
+  /** The main plan is out: move this turn to the backup login (once), for the next five hours. */
+  private switchToBackup(): boolean {
+    const ask = this.lastAsk, turn = this.turn;
+    if (!BACKUP_DIR || this.dir === BACKUP_DIR || !ask || ask.retried || !turn) return false;
+    log("main account is out of usage: switching to the backup account");
+    this.dir = BACKUP_DIR;
+    this.backupUntil = Date.now() + 5 * 3600_000;
+    turn.send({ type: "tool", name: "account", label: "Switching to your backup account" });
+    const old = this.q;
+    this.q = undefined;
+    this.turn = undefined;
+    old?.close?.();
+    this.start();
+    this.ask(ask.content, turn, ask.locked);
+    this.lastAsk = { ...ask, retried: true };
+    return true;
+  }
+
+  get account() { return this.dir === CLAUDE_DIR ? "main" : "backup"; }
+
   get busy() { return !!this.turn; }
   get warm() { return this.ready; }
 
@@ -306,6 +376,7 @@ class Conversation {
     if (!this.q) this.start();
     this.turn = turn;
     this.locked = locked;
+    this.lastAsk = { content, locked, retried: false };
     this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: this.session });
     this.wake?.();
   }
@@ -350,7 +421,7 @@ const server = http.createServer(async (req, res) => {
   if (TOKEN && req.headers["x-shua-token"] !== TOKEN) { res.writeHead(401).end(); return; }
   const json = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
   try {
-    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL });
+    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, account: brain.account, backup: !!BACKUP_DIR });
     if (req.method === "POST" && req.url === "/stop") { await brain.stop(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/reset") { await brain.reset(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/confirm") {
@@ -364,12 +435,14 @@ const server = http.createServer(async (req, res) => {
       if (brain.busy) await brain.stop();
       const locked = b.locked === true;
       const context = locked
-        ? `[${stamp()} · spoken on the LOCK SCREEN: the Mac is locked, so you may only answer, search the web, and control music and volume]`
+        ? `[${stamp()} · spoken on the LOCK SCREEN: the Mac is locked, so you may only answer, search the web, show cards, set timers, and control music and volume. Your answer is spoken aloud on the lock screen: keep it to one or two short sentences, and show a card for weather, headlines, scores or anything with numbers]`
         : [`[${stamp()}`, b.app ? ` · front app: ${b.app}` : "", b.window ? ` · window: ${b.window}` : "", b.voice ? " · spoken" : "", "]"].join("");
       const content: Array<Record<string, unknown>> = [];
       if (!locked && typeof b.image === "string" && b.image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.image } });
       const recent = !locked && typeof b.recent === "string" && b.recent ? `\n[what they've been doing lately: ${b.recent.slice(0, 1500)}]` : "";
-      content.push({ type: "text", text: `${context}${recent}\n${said}` });
+      const selection = !locked && typeof b.selection === "string" && b.selection.trim() ? `\n[text they have selected in ${b.app || "the front app"}: """${b.selection.slice(0, 4000)}"""]` : "";
+      const files = !locked && Array.isArray(b.files) && b.files.length ? `\n[files they dropped on the notch: ${b.files.map(String).join(", ")}]` : "";
+      content.push({ type: "text", text: `${context}${recent}${selection}${files}\n${said}` });
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const t0 = Date.now();
       let first = 0;

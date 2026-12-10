@@ -13,6 +13,10 @@ final class ActionServer {
     var ownWindows: () -> [Int] = { [] }
     /// Told when the camera turns on and off, so the notch can show it.
     var onCamera: @MainActor (Bool) -> Void = { _ in }
+    /// Starts or cancels the notch timer; returns what to tell Shua.
+    var onTimer: @MainActor (Double, String?) -> String = { _, _ in "" }
+    /// Puts a card Shua drew on the current answer; returns what to tell Shua.
+    var onShow: @MainActor (AnswerCard) -> String = { _ in "" }
     /// What the last look saw, so x/y in its screenshot can be turned back into a place on screen.
     private var lastLook: (screen: NSScreen, width: Double, height: Double)?
 
@@ -112,6 +116,12 @@ final class ActionServer {
     func act(_ name: String, _ a: [String: Any]) async -> [String: Any] {
         switch name {
         case "look": return await look()
+        case "show":
+            guard let card = AnswerCard(a) else { return ["ok": false, "message": "A card needs a kind."] }
+            return ["ok": true, "message": onShow(card)]
+        case "timer":
+            let seconds = (a["seconds"] as? Double) ?? Double(a["seconds"] as? Int ?? 0)
+            return ["ok": true, "message": onTimer(seconds, a["label"] as? String)]
         case "camera":
             onCamera(true)
             defer { onCamera(false) }

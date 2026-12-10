@@ -22,6 +22,8 @@ final class NotchModel: ObservableObject {
         var ms: Int?
         /// Asked from the lock screen (the lock card shows it; Shua could only answer, search, and run music then).
         var onLock = false
+        /// Interactive cards Shua drew with this answer.
+        var cards: [AnswerCard] = []
     }
     struct Playing: Equatable {
         var title: String, artist: String, app: String
@@ -69,15 +71,29 @@ final class NotchModel: ObservableObject {
     var seek: (Double) -> Void = { _ in }
     var openPlayer: () -> Void = {}
     var openSettings: () -> Void = {}
+    var openChats: () -> Void = {}
+    /// Ask from the app's Chats page (the notch stays as it is).
+    var submitInApp: (String) -> Void = { _ in }
+    /// Ask from the lock card: answered aloud.
+    var askLock: (String) -> Void = { _ in }
+    var cancelTimer: () -> Void = {}
+    var startTimer: (Double, String?) -> Void = { _, _ in }
+    @Published var timer: LiveTimer?
+    /// Files dropped on the notch, waiting to go with the next question.
+    @Published var attachments: [URL] = []
+    @Published var dropHover = false
     /// The camera is on (Shua is looking through it): the notch shows a green dot.
     @Published var cameraOn = false
     var newChat: () -> Void = {}
     var close: () -> Void = {}
     var open: () -> Void = {}
 
-    static let ear: CGFloat = 46
+    static let ear: CGFloat = 60
 
-    var live: Bool { activity != .idle || playing?.playing == true }
+    /// The answer area's tallest: room for a card when Shua drew one, otherwise a few lines.
+    var answerLimit: CGFloat { turns.last?.cards.isEmpty == false ? 330 : 190 }
+
+    var live: Bool { activity != .idle || playing?.playing == true || timer != nil || dropHover }
 
     /// The shape's size now. The middle `notch.width` is the camera housing: nothing is drawn there but black.
     var size: CGSize {
@@ -85,12 +101,14 @@ final class NotchModel: ObservableObject {
         case .rest:
             return live ? CGSize(width: notch.width + Self.ear * 2, height: notch.height) : notch
         case .peek:
-            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + (playing == nil ? 66 : 170))
+            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + (playing == nil ? 112 : 170))
         case .open:
             // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
             var body: CGFloat = 8 + 44 + 14
             if playing != nil { body += 40 }
-            body += turns.isEmpty ? 38 : min(max(talkHeight, 40), 300) + 10
+            if !attachments.isEmpty { body += 34 }
+            // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
+            body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
             return CGSize(width: max(notch.width + 250, 500), height: notch.height + body)
         }
     }

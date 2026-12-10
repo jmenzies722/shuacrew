@@ -93,6 +93,22 @@ struct NotchView: View {
         let size = m.size
         let shape = NotchShape(top: m.mode == .rest ? 6 : 12, bottom: m.bottomRadius)
         ZStack(alignment: .top) {
+            if musicEars, let p = m.playing {
+                // The beat, glowing out from under the notch in the song's colour.
+                TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                    let beat = Pulse.value(ctx.date.timeIntervalSinceReferenceDate)
+                    shape.fill(p.tint)
+                        .frame(width: size.width, height: size.height)
+                        .blur(radius: 6 + 6 * beat)
+                        .opacity(0.25 + 0.4 * beat)
+                        .scaleEffect(x: 1 + 0.02 * beat, y: 1 + 0.12 * beat, anchor: .top)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+            if m.dropHover && m.mode == .rest {
+                shape.fill(Theme.accent).frame(width: size.width, height: size.height).blur(radius: 10).opacity(0.55).transition(.opacity)
+            }
             Glass(frosted: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1))
                 .clipShape(shape)
                 .overlay {
@@ -113,7 +129,7 @@ struct NotchView: View {
                 if m.mode == .peek { PeekCard(m: m).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
                 if m.mode == .open { OpenPanel(m: m).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top))) }
             }
-            .padding(.horizontal, m.mode == .rest ? 7 : 12 + 12)
+            .padding(.horizontal, m.mode == .rest ? 0 : 12 + 12)
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(shape)
         }
@@ -123,6 +139,9 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.turns.isEmpty)
         .animation(Theme.spring, value: m.playing == nil)
         .animation(Theme.spring, value: m.talkHeight)
+        .animation(Theme.spring, value: m.dropHover)
+        .animation(Theme.spring, value: m.timer)
+        .animation(Theme.spring, value: m.attachments)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
         .id(prefs.accent) // a new accent repaints everything
@@ -150,11 +169,17 @@ struct NotchView: View {
             HStack(spacing: 2) {
                 if m.mode == .open {
                     IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Unmute Shua" : "Mute Shua") { m.muted.toggle() }
+                    IconButton(symbol: "bubble.left.and.bubble.right.fill", help: "All chats, in the ShuaCrew app") { m.openChats() }
                     IconButton(symbol: "square.and.pencil", help: "New conversation") { m.newChat() }
                     IconButton(symbol: "gearshape.fill", help: "Settings") { m.openSettings() }
                     IconButton(symbol: "xmark", help: "Close (Esc)") { m.close() }
                 } else if m.mode == .peek {
                     PeekStatus()
+                    IconButton(symbol: "bubble.left.fill", help: "Chat with Shua (⌥Space)") { m.open() }
+                } else if m.dropHover {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.accent)
+                } else if let timer = m.timer, m.activity == .idle {
+                    TimerText(timer: timer, size: 12)
                 } else if showsEars {
                     Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true, tint: m.playing?.tint)
                 }
@@ -163,13 +188,23 @@ struct NotchView: View {
             .frame(width: resting ? NotchModel.ear : nil, alignment: .center)
             .frame(maxWidth: resting ? nil : .infinity, alignment: .trailing)
         }
-        .frame(width: resting ? m.size.width - 2 * 7 + 0 : nil)
+        .frame(width: resting ? m.size.width : nil)
         .padding(.top, 1)
     }
 
     @ViewBuilder private var leftEar: some View {
-        if musicEars, let p = m.playing {
-            CoverArt(image: p.art, size: 22, radius: 6)
+        if m.mode == .rest && m.dropHover {
+            Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.glow)
+                .symbolEffect(.bounce, options: .repeating)
+        } else if musicEars, let p = m.playing {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                let beat = Pulse.value(ctx.date.timeIntervalSinceReferenceDate)
+                CoverArt(image: p.art, size: 22, radius: 6)
+                    .scaleEffect(1 + beat * 0.07)
+                    .shadow(color: p.tint.opacity(0.35 + 0.45 * beat), radius: 2 + 5 * beat)
+            }
+        } else if m.mode == .rest, let timer = m.timer, m.activity == .idle {
+            TimerRing(timer: timer, size: 16)
         } else if m.mode == .peek {
             Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19) }
                 .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
@@ -300,6 +335,13 @@ struct PeekCard: View {
     }
 
     private var idle: some View {
+        VStack(spacing: 12) {
+            idleTop
+            QuickActions(m: m)
+        }
+    }
+
+    private var idleTop: some View {
         HStack(spacing: 14) {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 VStack(alignment: .leading, spacing: 0) {
@@ -407,6 +449,53 @@ struct Scrubber: View {
 
 // MARK: - Open: the conversation and the input
 
+/// One-tap things Shua can do with whatever you're on: the selection, the screen, a focus timer.
+struct QuickActions: View {
+    @ObservedObject var m: NotchModel
+    private let actions: [(String, String, String)] = [
+        ("text.magnifyingglass", "Explain", "Explain this simply."),
+        ("doc.text", "Summarize", "Summarize what's on my screen in three short lines."),
+        ("character.bubble", "Translate", "Translate this into English (or into Spanish if it's already English)."),
+        ("timer", "Focus 25", "Start a 25 minute focus timer."),
+    ]
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(actions, id: \.1) { a in
+                Chip(symbol: a.0, text: a.1) { m.submit(a.2) }
+            }
+            if let t = m.timer {
+                Button(action: m.cancelTimer) {
+                    HStack(spacing: 5) { TimerRing(timer: t, size: 12); TimerText(timer: t, size: 11.5) }
+                        .padding(.horizontal, 9).frame(height: 28).background(Capsule().fill(Theme.accent.opacity(0.16)))
+                }
+                .buttonStyle(PressStyle()).help("\(t.label): click to cancel")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Files dropped on the notch, going with your next question.
+struct Attachments: View {
+    @ObservedObject var m: NotchModel
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(m.attachments, id: \.self) { url in
+                HStack(spacing: 5) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 15, height: 15)
+                    Text(url.lastPathComponent).font(Theme.font(11, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Button { m.attachments.removeAll { $0 == url } } label: {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim)
+                    }.buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8).frame(height: 24)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 struct OpenPanel: View {
     @ObservedObject var m: NotchModel
     var body: some View {
@@ -415,8 +504,9 @@ struct OpenPanel: View {
             if m.turns.isEmpty {
                 Suggestions(m: m).frame(height: 28)
             } else {
-                Conversation(m: m).frame(height: min(max(m.talkHeight, 40), 300))
+                Conversation(m: m).frame(height: min(max(m.talkHeight, 40), m.answerLimit))
             }
+            if !m.attachments.isEmpty { Attachments(m: m).frame(height: 24).transition(.opacity.combined(with: .move(edge: .bottom))) }
             InputBar(m: m)
         }
         .padding(.top, 8)
@@ -490,7 +580,7 @@ struct Conversation: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
-                    ForEach(m.turns) { turn in TurnView(turn: turn, m: m).id(turn.id) }
+                    ForEach(m.turns.suffix(1)) { turn in TurnView(turn: turn, m: m).id(turn.id) }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.vertical, 4)
@@ -529,6 +619,10 @@ struct TurnView: View {
                     .lineSpacing(2.5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             } else if !turn.done && turn.failed == nil && turn.confirm == nil {
                 Thinking()
+            }
+            ForEach(turn.cards) { card in
+                AnswerCardView(card: card, handlers: CardHandlers(ask: m.submit, timer: { s, l in m.startTimer(s, l) }))
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
             if let c = turn.confirm { ConfirmCard(confirm: c) { ok in m.answer(c.id, ok) } }
             if let f = turn.failed {

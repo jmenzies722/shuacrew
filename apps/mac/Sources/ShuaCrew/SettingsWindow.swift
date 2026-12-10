@@ -4,21 +4,33 @@ import SwiftUI
 
 /// ShuaCrew's settings: one dark glass window with a sidebar, opened from the notch's gear, the menu, or ⌘,.
 @MainActor
-final class SettingsWindow {
+final class SettingsNav: ObservableObject {
+    static let shared = SettingsNav()
+    @Published var page: SettingsPage = .home
+}
+
+@MainActor
+final class SettingsWindow: NSObject, NSWindowDelegate {
     static let shared = SettingsWindow()
     private var window: NSWindow?
     var notch: NotchModel?
     var voice: Voice?
     var lockModel = LockModel()
-    var startPage: SettingsPage = .general
+    var startPage: SettingsPage { get { SettingsNav.shared.page } set { SettingsNav.shared.page = newValue } }
 
     func show(_ page: SettingsPage? = nil) {
         if let page { startPage = page }
         if window == nil { make() }
+        // A real app while its window is open: in the Dock and ⌘Tab. Back to notch-only when it closes.
+        NSApp.setActivationPolicy(.regular)
         lockModel.battery = Battery.read(); lockModel.next = NextEvent.read(); lockModel.output = AudioOutputs.current()
         NSApp.activate(ignoringOtherApps: true)
-        window?.center()
+        if window?.isVisible != true { window?.center() }
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
     }
 
     /// For snapshots: a fresh window on one page, shown without taking focus from whatever you're doing.
@@ -45,23 +57,26 @@ final class SettingsWindow {
         w.backgroundColor = .clear
         w.isOpaque = false
         w.appearance = NSAppearance(named: .darkAqua)
-        w.title = "ShuaCrew Settings"
-        w.contentView = NSHostingView(rootView: SettingsView(notch: notch, voice: voice, lock: lockModel, page: startPage))
+        w.title = "ShuaCrew"
+        w.delegate = self
+        w.contentView = NSHostingView(rootView: SettingsView(notch: notch, voice: voice, lock: lockModel, nav: SettingsNav.shared))
         window = w
     }
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, shua, senses, knowledge, notch, playing, lock, permissions, about
+    case home, chats, general, shua, senses, knowledge, notch, playing, lock, permissions, about
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .home: "Home"; case .chats: "Chats"
         case .general: "General"; case .shua: "Shua"; case .senses: "Screen & Camera"; case .knowledge: "Mac Knowledge"
         case .notch: "Notch"; case .playing: "Now Playing"; case .lock: "Lock Screen"; case .permissions: "Permissions"; case .about: "About"
         }
     }
     var symbol: String {
         switch self {
+        case .home: "house.fill"; case .chats: "bubble.left.and.bubble.right.fill"
         case .general: "gearshape.fill"; case .shua: "sparkles"; case .senses: "eye.fill"; case .knowledge: "brain.head.profile"
         case .notch: "rectangle.topthird.inset.filled"; case .playing: "play.fill"; case .lock: "lock.fill"
         case .permissions: "hand.raised.fill"; case .about: "info.circle.fill"
@@ -69,13 +84,14 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
     var color: Color {
         switch self {
+        case .home: Color(red: 0.3, green: 0.5, blue: 1); case .chats: .green
         case .general: .gray; case .shua: Color(red: 0.35, green: 0.55, blue: 1); case .senses: .teal; case .knowledge: .purple
         case .notch: .indigo; case .playing: .pink; case .lock: Color(white: 0.25); case .permissions: .orange; case .about: .blue
         }
     }
     var group: String {
         switch self {
-        case .general: ""; case .shua, .senses, .knowledge: "Assistant"; case .notch, .playing, .lock: "Surfaces"; case .permissions, .about: "ShuaCrew"
+        case .home, .chats: ""; case .shua, .senses, .knowledge: "Assistant"; case .notch, .playing, .lock: "Surfaces"; case .general, .permissions, .about: "ShuaCrew"
         }
     }
 }
@@ -84,26 +100,31 @@ struct SettingsView: View {
     @ObservedObject var notch: NotchModel
     var voice: Voice?
     @ObservedObject var lock: LockModel
-    @State var page: SettingsPage
+    @ObservedObject var nav: SettingsNav
     @ObservedObject private var prefs = Prefs.shared
+    private var page: SettingsPage { nav.page }
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar
             Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 10) {
-                        Tile(symbol: page.symbol, color: page.color, size: 26)
-                        Text(page.title).font(Theme.font(20, .bold))
+            if page == .chats {
+                ChatsPane(notch: notch, history: ChatHistory.shared).transition(.opacity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack(spacing: 10) {
+                            Tile(symbol: page.symbol, color: page.color, size: 26)
+                            Text(page.title).font(Theme.font(20, .bold))
+                        }
+                        .padding(.top, 6)
+                        detail.id(page).transition(.opacity.combined(with: .offset(y: 8)))
                     }
-                    .padding(.top, 6)
-                    detail.id(page).transition(.opacity.combined(with: .offset(y: 8)))
+                    .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 30)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollIndicators(.never)
             }
-            .scrollIndicators(.never)
         }
         .frame(width: 820, height: 600)
         .background(backdrop)
@@ -131,7 +152,7 @@ struct SettingsView: View {
                     Text(group).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.4)).padding(.leading, 12).padding(.top, 12).padding(.bottom, 3)
                 }
                 ForEach(pages) { p in
-                    Button { page = p } label: {
+                    Button { nav.page = p } label: {
                         HStack(spacing: 10) {
                             Tile(symbol: p.symbol, color: p.color, size: 22)
                             Text(p.title).font(Theme.font(13, .medium)).foregroundStyle(.white.opacity(page == p ? 1 : 0.8))
@@ -160,6 +181,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var detail: some View {
         switch page {
+        case .home: HomePane(notch: notch, lock: lock, history: ChatHistory.shared, profile: MacProfile.shared)
+        case .chats: EmptyView()
         case .general: general
         case .shua: shua
         case .senses: senses
@@ -235,6 +258,20 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Claude accounts") {
+                Card {
+                    Row(Accounts.main?.email ?? "Main account", symbol: "person.crop.circle.fill", color: .blue) {
+                        Text("Main").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+                    }
+                    if let backup = Accounts.backup {
+                        Row(backup.email, symbol: "person.crop.circle.badge.clock", color: .gray) {
+                            Toggle("", isOn: Binding(get: { Accounts.useBackup }, set: { Accounts.useBackup = $0; notch.objectWillChange.send(); Prefs.shared.onBrainChange() }))
+                                .labelsHidden().toggleStyle(.switch)
+                        }
+                        Note("Backup: when the main plan runs out of usage, Shua moves to this login for five hours, then goes back. Your work login is never used.")
+                    }
+                }
+            }
             Section("Research") {
                 Card {
                     Row("Looks things up before answering", symbol: "globe", color: .blue) { Text("Always").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent) }
@@ -288,6 +325,7 @@ struct SettingsView: View {
             Card {
                 Row("Cover and bars beside the notch", symbol: "music.note", color: .pink) { Toggle("", isOn: $prefs.musicEars).labelsHidden().toggleStyle(.switch) }
                 Row("Glow in the song's colours", symbol: "paintpalette.fill", color: .purple) { Toggle("", isOn: $prefs.glowFromArtwork).labelsHidden().toggleStyle(.switch) }
+                Row("Fade music while Shua listens and talks", symbol: "speaker.wave.1.fill", color: .blue) { Toggle("", isOn: $prefs.duckMusic).labelsHidden().toggleStyle(.switch) }
                 Note("Works with Apple Music and Spotify. The speaker button switches where the sound plays: the Mac, AirPods, a display or AirPlay.")
             }
         }
@@ -321,14 +359,10 @@ struct SettingsView: View {
                     }
                 }
             }
-            Section("Widgets") {
+            Section("On the card") {
                 Card {
                     Row("Now Playing", symbol: "play.fill", color: .pink) { Toggle("", isOn: $prefs.lockPlayer).labelsHidden().toggleStyle(.switch) }
                     Row("Ask Shua", symbol: "sparkles", color: .blue) { Toggle("", isOn: $prefs.lockShua).labelsHidden().toggleStyle(.switch) }
-                    Row("Next event", symbol: "calendar", color: .red) { Toggle("", isOn: $prefs.lockCalendar).labelsHidden().toggleStyle(.switch) }
-                    Row("Sound output", symbol: "airpodspro", color: .gray) { Toggle("", isOn: $prefs.lockOutput).labelsHidden().toggleStyle(.switch) }
-                    Row("Connectivity", symbol: "wifi", color: .teal) { Toggle("", isOn: $prefs.lockWiFi).labelsHidden().toggleStyle(.switch) }
-                    Row("Battery", symbol: "battery.75percent", color: .green) { Toggle("", isOn: $prefs.lockBattery).labelsHidden().toggleStyle(.switch) }
                 }
             }
             Section("Preview") {

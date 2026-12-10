@@ -68,3 +68,25 @@ test("the camera is never used from the lock screen", () => {
   assert.equal(judgeLocked("mcp__mac__camera", {}).kind, "deny");
   assert.equal(judge("mcp__mac__camera", {}).kind, "allow");
 });
+
+test("timers work from the lock screen", () => {
+  assert.equal(judgeLocked("mcp__mac__timer", { seconds: 60 }).kind, "allow");
+});
+
+test("cards show on the lock screen", () => {
+  assert.equal(judgeLocked("mcp__mac__show", { kind: "weather" }).kind, "allow");
+});
+
+test("no terminal through open -na, -n -a or a bundle id", () => {
+  assert.equal(judge("Bash", { command: "open -na Ghostty --args -e /bin/zsh -lic claude" }).kind, "deny");
+  assert.equal(judge("Bash", { command: "open -n -a Terminal" }).kind, "deny");
+  assert.equal(judge("Bash", { command: "open -b com.mitchellh.ghostty" }).kind, "deny");
+  assert.equal(judge("Bash", { command: "open -a Safari https://example.com" }).kind, "allow");
+  assert.equal(judge("Bash", { command: "open ~/Code/sable/README.md" }).kind, "allow");
+});
+
+test("web search can be loaded and used while locked, nothing else can", () => {
+  assert.equal(judgeLocked("ToolSearch", { query: "select:WebSearch,WebFetch" }).kind, "allow");
+  assert.equal(judgeLocked("ToolSearch", { query: "select:Bash" }).kind, "deny");
+  assert.equal(judgeLocked("WebFetch", { url: "https://weather.gov" }).kind, "allow");
+});

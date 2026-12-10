@@ -23,6 +23,16 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `~/.shuacrew/mac-profile.md` (0600), read by the brain per conversation; it skips `~/Code/nectar` (work stays out).
 - `Camera`: one photo on request via the brain's `camera` tool (`shua.camera`); never from the lock screen.
 - The brain researches first: anything that may have changed since training is searched and read on the web.
+- Answers can carry interactive cards (brain tool `show` → `AnswerCard`/`AnswerCardView`): weather, list, stats, steps,
+  choices, links, progress, schedule; buttons ask a follow-up, open a link, copy, or start a timer. Same view in the
+  notch, the lock card and Chats.
+- The notch keeps only the latest exchange; `ChatHistory` (~/.shuacrew/history.json, 0600) feeds the app's Chats page.
+  The app window (Home, Chats, settings) opens from the gear, the menu, or reopening ShuaCrew; it's in the Dock only
+  while open.
+- Notch extras: `timer` tool (live countdown, chime), files dropped on the notch go with the next question, the
+  selected text goes with each question, music fades (`Ducker`, the player's own volume) while Shua listens/talks.
+- Accounts: if the main plan runs out of usage, the brain moves the turn to the backup login (`~/.claude-bwpro`,
+  `SHUA_CLAUDE_BACKUP_DIR`, Settings → Shua) for five hours. Never the work login (`~/.claude-nectar`).
 - Lock screen: questions asked there run in the brain's locked mode (`judgeLocked`, enforced in a PreToolUse hook for
   every tool): answers, web search, music and volume only.
 - Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
@@ -23,6 +24,9 @@ final class NotchController {
     private var hoverTimer: DispatchWorkItem?
     private var collapseTimer: DispatchWorkItem?
     private var spokenTurn = false
+    private let ducker = Ducker()
+    private var duckWatch: AnyCancellable?
+    private var restoreWork: DispatchWorkItem?
     private var screen: NSScreen = NSScreen.main ?? NSScreen.screens[0]
     private static let canvas = CGSize(width: 760, height: 560)
 
@@ -39,12 +43,25 @@ final class NotchController {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = true
-        let host = NSHostingView(rootView: NotchView(m: model))
+        let host = DropHost(rootView: NotchView(m: model))
         host.sizingOptions = [] // the panel keeps its size; SwiftUI must not shrink it to the shape
         host.frame = NSRect(origin: .zero, size: Self.canvas)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
+        host.onHover = { [weak self] on in withAnimation(Theme.snappy) { self?.model.dropHover = on } }
+        host.onDrop = { [weak self] urls in
+            guard let self else { return }
+            withAnimation(Theme.spring) { self.model.attachments += urls.filter { !self.model.attachments.contains($0) } }
+            self.openPanel()
+        }
         actions.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
+        actions.onShow = { [weak self] card in
+            guard let self, let i = self.model.turns.indices.last else { return "There's no answer to attach the card to." }
+            withAnimation(Theme.spring) { self.model.turns[i].cards.append(card) }
+            if self.model.mode == .rest && !self.model.locked { self.openPanel() }
+            return "Shown."
+        }
+        actions.onTimer = { [weak self] seconds, label in self?.startTimer(seconds, label) ?? "" }
         actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
         SettingsWindow.shared.notch = model
         SettingsWindow.shared.voice = voice
@@ -64,6 +81,21 @@ final class NotchController {
         }
         watchPointer()
         Activity.shared.start()
+        // Music fades down while you talk and while Shua answers, and back up when it's done.
+        duckWatch = model.$activity.removeDuplicates().sink { [weak self] activity in
+            guard let self else { return }
+            switch activity {
+            case .listening, .speaking:
+                self.restoreWork?.cancel()
+                if let p = self.model.playing, p.playing { self.ducker.duck(p.app) }
+            case .idle:
+                let work = DispatchWorkItem { [weak self] in if self?.model.activity == .idle { self?.ducker.restore() } }
+                self.restoreWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+            case .thinking:
+                break // stay down between hearing you and answering
+            }
+        }
         if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil {
             // Learn this Mac on first run (and weekly), a minute after launch so startup stays quick.
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MacProfile.shared.learnIfStale() }
@@ -77,6 +109,36 @@ final class NotchController {
             while let self, !self.brain.ready { try? await Task.sleep(for: .milliseconds(250)) }
             self?.model.brainReady = true
         }
+    }
+
+    // MARK: timer
+
+    private var timerWork: DispatchWorkItem?
+
+    /// Starts (or with 0, cancels) the notch timer. Returns what to tell Shua.
+    func startTimer(_ seconds: Double, _ label: String?) -> String {
+        timerWork?.cancel()
+        guard seconds > 0 else {
+            let had = model.timer != nil
+            withAnimation(Theme.spring) { model.timer = nil }
+            return had ? "Timer cancelled." : "There was no timer running."
+        }
+        let name = (label?.isEmpty == false ? label! : "Timer")
+        withAnimation(Theme.spring) { model.timer = LiveTimer(label: name, end: Date().addingTimeInterval(seconds), total: seconds) }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            withAnimation(Theme.spring) { self.model.timer = nil }
+            NSSound(named: "Glass")?.play()
+            if self.model.mode == .rest && !self.model.locked {
+                self.set(.peek)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in if self?.model.mode == .peek { self?.set(.rest) } }
+            }
+            if !self.model.muted { self.voice.speak(streaming: name == "Timer" ? "Your timer is done.\n" : "\(name) is done.\n"); self.voice.flush() }
+            Log.line("timer done: \(name)")
+        }
+        timerWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        return "Timer set: \(name), \(LiveTimer.clock(seconds)). It's counting down in the notch."
     }
 
     // MARK: placement
@@ -117,7 +179,9 @@ final class NotchController {
         if let l = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
             guard let self else { return e }
             if e.type == .rightMouseDown { Task { @MainActor in self.showMenu(e) }; return nil }
-            if self.model.mode != .open { Task { @MainActor in self.openPanel() }; return nil }
+            // Resting: a click opens Shua. Peeking: the click goes to the controls (play, skip, scrub…) and never opens
+            // the chat by itself; the chat has its own button there.
+            if self.model.mode == .rest { Task { @MainActor in self.openPanel() }; return nil }
             return e
         }) { monitors.append(l) }
     }
@@ -244,7 +308,12 @@ final class NotchController {
             withAnimation(Theme.spring) { self.model.turns = []; self.model.activity = .idle }
         }
         model.close = { [weak self] in self?.close() }
-        model.openSettings = { [weak self] in self?.close(); SettingsWindow.shared.show() }
+        model.openSettings = { [weak self] in self?.close(); SettingsWindow.shared.show(.general) }
+        model.openChats = { [weak self] in self?.close(); SettingsWindow.shared.show(.chats) }
+        model.submitInApp = { [weak self] text in self?.ask(text, spoken: false, panel: false) }
+        model.askLock = { [weak self] text in self?.ask(text, spoken: true) }
+        model.cancelTimer = { [weak self] in _ = self?.startTimer(0, nil) }
+        model.startTimer = { [weak self] seconds, label in _ = self?.startTimer(seconds, label) }
         model.open = { [weak self] in self?.openPanel() }
 
         voice.onWords = { [weak self] words in self?.model.heard = words }
@@ -323,12 +392,15 @@ final class NotchController {
         if !voice.listening { model.activity = .idle }
     }
 
-    func ask(_ text: String, spoken: Bool) {
+    func ask(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
         collapseTimer?.cancel()
         voice.stopSpeaking()
         spokenTurn = spoken
         let locked = model.locked
-        if model.mode != .open && !locked { openPanel() }
+        if model.mode != .open && !locked && showPanel { openPanel() }
+        let selection = locked ? "" : (Selection.read()?.text ?? "")
+        let files = locked ? [] : model.attachments.map(\.path)
+        if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = [] } }
         let looking = model.eye && !locked
         withAnimation(Theme.spring) {
             var turn = NotchModel.Turn(asked: text, spoken: spoken, looked: looking)
@@ -343,7 +415,7 @@ final class NotchController {
                 let look = await actions.act("look", [:])
                 image = look["image"] as? String
             }
-            brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary()) { [weak self] event in self?.handle(event) }
+            brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary(), selection: selection, files: files) { [weak self] event in self?.handle(event) }
         }
     }
 
@@ -372,11 +444,13 @@ final class NotchController {
             model.turns[i].done = true
             model.turns[i].step = nil
             model.turns[i].ms = ms
+            ChatHistory.shared.add(model.turns[i])
             if speak { voice.flush() }
             if !voice.speaking { model.activity = .idle; scheduleCollapse() }
         case .error(let message):
             model.turns[i].failed = message
             model.turns[i].done = true
+            ChatHistory.shared.add(model.turns[i])
             model.turns[i].step = nil
             if !voice.speaking { model.activity = .idle }
         }

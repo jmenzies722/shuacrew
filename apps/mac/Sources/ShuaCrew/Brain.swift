@@ -60,6 +60,7 @@ final class Brain {
         env["SHUA_APP_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + NSHomeDirectory() + "/.local/bin"
         if let model = UserDefaults.standard.string(forKey: "shua.model"), !model.isEmpty { env["SHUA_MODEL"] = model }
+        if let backup = Accounts.backup, Accounts.useBackup { env["SHUA_CLAUDE_BACKUP_DIR"] = backup.dir }
         p.environment = env
         let out = Pipe()
         p.standardOutput = out
@@ -131,7 +132,7 @@ final class Brain {
     }
 
     /// Ask Shua. Events arrive on the main actor as they stream; a new ask cancels the one before it.
-    func ask(_ text: String, image: String? = nil, voice: Bool = false, locked: Bool = false, recent: String = "", onEvent: @escaping @MainActor (Event) -> Void) {
+    func ask(_ text: String, image: String? = nil, voice: Bool = false, locked: Bool = false, recent: String = "", selection: String = "", files: [String] = [], onEvent: @escaping @MainActor (Event) -> Void) {
         current?.cancel()
         let front = NSWorkspace.shared.frontmostApplication
         var body: [String: Any] = ["text": text, "voice": voice]
@@ -141,6 +142,8 @@ final class Brain {
             if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier { body["app"] = front.localizedName ?? "" }
             if let image { body["image"] = image }
             if !recent.isEmpty { body["recent"] = recent }
+            if !selection.isEmpty { body["selection"] = selection }
+            if !files.isEmpty { body["files"] = files }
         }
         current = Task { [weak self] in
             guard let self else { return }

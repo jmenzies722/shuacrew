@@ -49,7 +49,10 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
   const name = tool.replace(/^mcp__mac__/, "");
   if (name === "Bash" || name === "shell") {
     const command = String(input.command ?? "");
-    if (/\bopen\b[^|;&]*-a\s+["']?[^|;&]*/i.test(command) && TERMINAL.test(command.match(/-a\s+(["']?)([^"'|;&]+)\1/)?.[2] ?? "")) return { kind: "deny", reason: NO_TERMINAL };
+    // open -a, -na, -n -a, -b <bundle id>, in any segment of the command.
+    for (const m of command.matchAll(/\bopen\b[^|;&]*?\s-[a-zA-Z]*([ab])\s+(["']?)([^"'|;&\s]+(?:\s[^-|;&"'][^|;&"'\s]*)*)\2/gi)) {
+      if (TERMINAL.test(m[3]) || /com\.apple\.Terminal|com\.googlecode\.iterm2|com\.mitchellh\.ghostty|dev\.warp|net\.kovidgoyal\.kitty|org\.alacritty|wezterm/i.test(m[3])) return { kind: "deny", reason: NO_TERMINAL };
+    }
     if (/\bopen\b[^|;&]*\.(command|tool|sh)\b/i.test(command)) return { kind: "deny", reason: NO_TERMINAL };
     if (/\bosascript\b/.test(command) && /tell\s+application\s+(id\s+)?\S*\s*["']?[^"']*(Terminal|iTerm|Ghostty|Warp|Sable)/i.test(command)) return { kind: "deny", reason: NO_TERMINAL };
     const never = match(NEVER, command);
@@ -94,7 +97,9 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
  */
 export function judgeLocked(tool: string, input: Record<string, unknown>): Verdict {
   const name = tool.replace(/^mcp__mac__/, "");
-  if (name === "media" || name === "WebSearch") return { kind: "allow" };
+  if (name === "media" || name === "WebSearch" || name === "WebFetch" || name === "timer" || name === "show") return { kind: "allow" };
+  // Web search is loaded on demand: let it (and only it) be loaded.
+  if (name === "ToolSearch" && /^select:(WebSearch|WebFetch)(,(WebSearch|WebFetch))*$/.test(String(input.query ?? "").replace(/\s/g, ""))) return { kind: "allow" };
   if (name === "system" && /^(volume|mute)$/.test(String(input.action ?? ""))) return { kind: "allow" };
-  return { kind: "deny", reason: "The Mac is locked, so Shua can only answer, look things up, and control music and volume. Say that, and that it can do the rest once the Mac is unlocked." };
+  return { kind: "deny", reason: "The Mac is locked, so Shua can only answer, look things up, set timers, and control music and volume. Say that, and that it can do the rest once the Mac is unlocked." };
 }

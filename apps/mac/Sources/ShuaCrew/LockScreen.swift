@@ -110,6 +110,12 @@ final class LockModel: ObservableObject {
 
 struct LockCard: View {
     static let width: CGFloat = 420
+    static let asks: [(String, String, String)] = [
+        ("cloud.sun.fill", "Weather", "What's the weather here today? One sentence."),
+        ("newspaper.fill", "Headlines", "What are the top two news headlines right now? One short sentence each."),
+        ("play.fill", "Music", "Play something good."),
+        ("timer", "10 min", "Set a 10 minute timer."),
+    ]
     @ObservedObject var model: LockModel
     @ObservedObject var notch: NotchModel
     @ObservedObject private var prefs = Prefs.shared
@@ -120,60 +126,18 @@ struct LockCard: View {
                 if prefs.lockPlayer, let p = notch.playing { PlayerCard(p: p, m: notch, place: .lock).transition(.opacity.combined(with: .scale(scale: 0.96))) }
                 if prefs.lockShua { ask }
             }
-            .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, widgets.isEmpty ? 22 : 18)
+            .padding(22)
             .frame(width: Self.width)
             .background(LockGlass(style: prefs.lockStyle, tint: notch.playing?.tint ?? Theme.accent))
-            if !widgets.isEmpty {
-                HStack(spacing: 8) { ForEach(widgets, id: \.self) { widget($0) } }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
         }
         .environment(\.colorScheme, .dark)
         .id(prefs.accent)
         .animation(Theme.spring, value: notch.turns.last?.reply)
         .animation(Theme.spring, value: notch.activity)
         .animation(Theme.spring, value: notch.playing?.title)
+        .animation(Theme.spring, value: notch.timer)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 4)
-    }
-
-    private var widgets: [String] {
-        var w: [String] = []
-        if prefs.lockCalendar { w.append("calendar") }
-        if prefs.lockOutput { w.append("output") }
-        if prefs.lockWiFi { w.append("wifi") }
-        if prefs.lockBattery, model.battery != nil { w.append("battery") }
-        return w
-    }
-
-    @ViewBuilder private func widget(_ kind: String) -> some View {
-        HStack(spacing: 7) {
-            switch kind {
-            case "calendar":
-                Image(systemName: "calendar").foregroundStyle(Theme.accent)
-                if let next = model.next {
-                    Text(next.title).foregroundStyle(.white).lineLimit(1)
-                    Text(next.when, format: .relative(presentation: .named)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-                } else {
-                    Text("Nothing else today").foregroundStyle(.white.opacity(0.75))
-                }
-            case "output":
-                Image(systemName: model.output?.symbol ?? "speaker.wave.2").foregroundStyle(Theme.accent)
-                Text(model.output?.name ?? "Speakers").foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-            case "wifi":
-                Image(systemName: model.online ? "wifi" : "wifi.slash").foregroundStyle(model.online ? Theme.accent : .orange)
-                Text(model.online ? "Online" : "Offline").foregroundStyle(.white.opacity(0.85))
-            default:
-                if let b = model.battery {
-                    Image(systemName: b.charging ? "battery.100percent.bolt" : b.percent > 60 ? "battery.75percent" : b.percent > 25 ? "battery.50percent" : "battery.25percent")
-                        .foregroundStyle(b.percent <= 20 && !b.charging ? Color.orange : b.charging ? Color.green : Theme.accent)
-                    Text("\(b.percent)%").monospacedDigit().foregroundStyle(.white.opacity(0.85))
-                }
-            }
-        }
-        .font(Theme.font(12, .semibold))
-        .padding(.horizontal, 12).frame(height: 32)
-        .background(LockGlass(style: prefs.lockStyle, tint: Theme.accent, radius: 16, shadow: false))
     }
 
     /// Talk to Shua from the lock screen: what it heard, what it's doing, and its answer, right here.
@@ -197,6 +161,10 @@ struct LockCard: View {
                 }
                 .font(Theme.font(13.5, .medium)).lineLimit(1).truncationMode(.head)
                 Spacer(minLength: 6)
+                if let t = notch.timer {
+                    HStack(spacing: 5) { TimerRing(timer: t, size: 12); TimerText(timer: t, size: 12) }
+                        .transition(.scale.combined(with: .opacity))
+                }
                 Button(action: notch.talk) {
                     Image(systemName: listening ? "waveform" : "mic.fill")
                         .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
@@ -215,6 +183,29 @@ struct LockCard: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             } else if thinking {
                 Thinking().transition(.opacity)
+            }
+            if let turn {
+                ForEach(turn.cards) { card in
+                    AnswerCardView(card: card, handlers: CardHandlers(ask: notch.askLock, timer: { s, l in notch.startTimer(s, l) }, locked: true), compact: true)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
+            }
+            if !listening && !thinking {
+                // No keyboard on the lock screen: one tap asks, and Shua answers out loud.
+                HStack(spacing: 6) {
+                    ForEach(LockCard.asks, id: \.1) { a in
+                        Button { notch.askLock(a.2) } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: a.0).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
+                                Text(a.1).font(Theme.font(11.5, .semibold)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                            }
+                            .padding(.horizontal, 9).frame(height: 26)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .transition(.opacity)
             }
         }
         .padding(.leading, 12).padding(.trailing, 7).padding(.vertical, 7)
@@ -238,7 +229,7 @@ struct LockGlass: View {
                 Color.black
             case .clear:
                 if !Glass.flat { Frost(material: .hudWindow) }
-                Color.black.opacity(0.18)
+                Color.black.opacity(0.32) // light enough to see the wallpaper, dark enough to read on a bright one
             case .frosted:
                 if !Glass.flat { Frost(material: .hudWindow) }
                 Color.white.opacity(0.10)

@@ -73,7 +73,30 @@ enum Snapshots {
             try? "asked: \(q)\nreply: \(m.turns.last?.reply ?? "")\nsteps: \(m.turns.last?.steps ?? [])\n".write(toFile: "\(base)-learned.txt", atomically: true, encoding: .utf8)
         }
         // Settings, page by page, in a window that never takes focus.
-        for page in [SettingsPage.general, .shua, .senses, .knowledge, .playing, .lock, .permissions] {
+        // A timer in the resting notch.
+        _ = notch.startTimer(90, "Pasta")
+        withAnimation(Theme.spring) { m.mode = .rest }
+        let savedPlaying = m.playing
+        m.playing = nil
+        try? await Task.sleep(for: .milliseconds(700))
+        await shot(notch, "\(base)-timer.png")
+        m.playing = savedPlaying
+        _ = notch.startTimer(0, nil)
+        // Music fading while Shua talks: read the player's volume before, during and after.
+        if let p = m.playing, p.playing, ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_DUCK"] != nil {
+            let read = { () -> String in
+                var e: NSDictionary?
+                return NSAppleScript(source: "tell application \"\(p.app)\" to get sound volume")?.executeAndReturnError(&e).stringValue ?? "?"
+            }
+            let before = read()
+            m.activity = .speaking
+            try? await Task.sleep(for: .milliseconds(1200))
+            let during = read()
+            m.activity = .idle
+            try? await Task.sleep(for: .milliseconds(2200))
+            Log.line("duck test \(p.app): before \(before), during \(during), after \(read())")
+        }
+        for page in [SettingsPage.home, .chats, .general, .shua, .senses, .knowledge, .playing, .lock, .permissions] {
             let n = SettingsWindow.shared.snapshotWindow(page)
             try? await Task.sleep(for: .milliseconds(700))
             for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; try? await Task.sleep(for: .milliseconds(400)) }

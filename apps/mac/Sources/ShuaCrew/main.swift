@@ -10,6 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchController!
     private var lock: LockScreen!
 
+    /// Opening ShuaCrew again (Spotlight, Finder, the Dock) brings up its window: Home, Chats and every setting.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindow.shared.show(.home)
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         Log.line("ShuaCrew \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "dev") starting")

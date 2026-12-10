@@ -56,6 +56,7 @@ final class Prefs: ObservableObject {
     // Look
     @Published var accent: Accent { didSet { save("accent", accent.rawValue) } }
     @Published var glowFromArtwork: Bool { didSet { save("glowFromArtwork", glowFromArtwork) } }
+    @Published var duckMusic: Bool { didSet { save("duckMusic", duckMusic) } }
     // Notch
     @Published var hoverToPeek: Bool { didSet { save("hoverToPeek", hoverToPeek) } }
     @Published var hoverDelay: Double { didSet { save("hoverDelay", hoverDelay) } }
@@ -79,7 +80,7 @@ final class Prefs: ObservableObject {
     @Published var soundOnLock: Bool { didSet { save("soundOnLock", soundOnLock) } }
     @Published var soundOnUnlock: Bool { didSet { save("soundOnUnlock", soundOnUnlock) } }
 
-    /// Called when the model changes, so the brain can restart on it.
+        /// Called when the model changes, so the brain can restart on it.
     var onBrainChange: () -> Void = {}
 
     private init() {
@@ -87,6 +88,7 @@ final class Prefs: ObservableObject {
         func bool(_ k: String, _ fallback: Bool) -> Bool { d.object(forKey: "shua.\(k)") as? Bool ?? fallback }
         accent = Accent(rawValue: d.string(forKey: "shua.accent") ?? "") ?? .blue
         glowFromArtwork = bool("glowFromArtwork", true)
+        duckMusic = bool("duckMusic", true)
         hoverToPeek = bool("hoverToPeek", true)
         hoverDelay = d.object(forKey: "shua.hoverDelay") as? Double ?? 0.12
         haptics = bool("haptics", true)
@@ -109,4 +111,22 @@ final class Prefs: ObservableObject {
     }
 
     private func save(_ key: String, _ value: Any) { UserDefaults.standard.set(value, forKey: "shua.\(key)") }
+}
+
+/// The Claude logins Shua can use: the main plan (~/.shuacrew/claude-accounts/2) and, while it's out of usage, a backup
+/// login already signed in on this Mac (Claude Code's ~/.claude-bwpro). The work login (~/.claude-nectar) is never used.
+enum Accounts {
+    struct Login { let dir: String; let email: String }
+    static var useBackup: Bool {
+        get { UserDefaults.standard.object(forKey: "shua.useBackupAccount") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "shua.useBackupAccount") }
+    }
+    static var main: Login? { login(NSHomeDirectory() + "/.shuacrew/claude-accounts/2") }
+    static var backup: Login? { login(NSHomeDirectory() + "/.claude-bwpro") }
+    private static func login(_ dir: String) -> Login? {
+        guard let data = FileManager.default.contents(atPath: dir + "/.claude.json"),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = json["oauthAccount"] as? [String: Any], let email = account["emailAddress"] as? String else { return nil }
+        return Login(dir: dir, email: email)
+    }
 }
