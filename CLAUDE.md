@@ -158,4 +158,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
 - Pick up where I left off (2026-12-10): locking saves every window's place (`~/.shuacrew/desk-last.json`, 0600); the
   unlock offer's "Pick up" calls `Desk.resume` (raises the window you were in, moves drifted windows back) with no trip
   to the brain, and falls back to asking the brain when that app is closed.
+- Screen rewind (2026-12-10, `ScreenRewind.swift`, `ShuaCrewCore/Rewind`, `shua.rewind`, OFF by default, brain `rewind`
+  tool): every 30 s the front window's words (Vision, on-device) are kept in memory for 30 min. Never pictures, never
+  disk; `Rewind.privateApps` (password managers, Outlook, Teams, Slack, Zoom) and private/sign-in/bank/nectar window
+  titles are decided before any capture; secret-looking lines are dropped; off or locked forgets/pauses.
 

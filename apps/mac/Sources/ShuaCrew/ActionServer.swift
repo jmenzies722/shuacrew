@@ -209,6 +209,9 @@ final class ActionServer {
                 return ["ok": false, "message": "I changed the Dock's settings, but the Dock didn't take the change. Say it didn't work; don't claim it's done."]
             }
             return ["ok": r.ok, "message": r.message]
+        case "rewind":
+            let minutes = (a["minutes"] as? Double) ?? (a["minutes"] as? Int).map(Double.init)
+            return ["ok": true, "message": ScreenRewind.shared.answer(query: a["query"] as? String ?? "", minutes: minutes)]
         case "desk":
             let r = Desk.perform(a)
             return ["ok": r.ok, "message": r.message]

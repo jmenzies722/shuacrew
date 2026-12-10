@@ -121,6 +121,8 @@ final class NotchController {
         actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
         actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail); self?.flash(.proud) }
         watchMood()
+        ScreenRewind.shared.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil { ScreenRewind.shared.start() }
         actions.onRemind = { [weak self] text, at in self?.proactive.add(text, at: at) ?? "" }
         actions.onLive = { [weak self] id, a in if let a { self?.showActivity(a) } else { self?.endActivity(id) } }
         actions.onProgress = { [weak self] step, total, label in
@@ -176,6 +178,7 @@ final class NotchController {
         }
         proactive.start()
         lockWatch = model.$locked.removeDuplicates().dropFirst().sink { [weak self] locked in
+            ScreenRewind.shared.locked = locked
             if locked { self?.proactive.awaySince = Date(); self?.model.offer = nil; Log.line("desk: remembered \(Desk.rememberNow()) windows at lock") }
             else { Task { @MainActor in self?.proactive.unlocked(); self?.glanceOnWake() } }
         }

@@ -428,6 +428,10 @@ struct SettingsView: View {
                     Toggle("", isOn: Binding(get: { Activity.enabled }, set: { UserDefaults.standard.set($0, forKey: "shua.watch"); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                 }
                 Note("The apps and windows you used in the last 30 minutes, kept in memory only, sent with each question.")
+                Row("Screen rewind", symbol: "gobackward.30", color: .purple) {
+                    Toggle("", isOn: Binding(get: { ScreenRewind.enabled }, set: { UserDefaults.standard.set($0, forKey: "shua.rewind"); if !$0 { ScreenRewind.shared.forget() }; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                }
+                Note("Ask “what was that error ten minutes ago?”. Every 30 seconds the front window's words are read on this Mac and kept in memory for 30 minutes: no pictures, nothing saved to disk, never password managers, private windows, sign-in pages, or work apps like Outlook and Teams. Off forgets everything.")
             }
             Card {
                 Row("Camera", symbol: "camera.fill", color: .green) {
