@@ -43,6 +43,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Snapshots only: open the page scrolled to its end, to see what's below the fold.
     var snapshotBottom = false
 
+    func snapshotWindow(_ page: SettingsPage, width: CGFloat) -> Int {
+        let n = snapshotWindow(page)
+        if let w = window { w.setContentSize(NSSize(width: width, height: 680)); w.center() }
+        return n
+    }
+
     func snapshotWindow(_ page: SettingsPage) -> Int {
         window?.orderOut(nil); window = nil
         startPage = page
@@ -57,8 +63,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private func make() {
         guard let notch else { return }
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
-                         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        // A real window: resize it, tile it beside another app, or take it full screen (and into Split View).
+        w.collectionBehavior = [.fullScreenPrimary, .fullScreenAllowsTiling]
+        w.minSize = NSSize(width: 620, height: 480)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.isMovableByWindowBackground = false
@@ -69,7 +78,50 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         w.title = "ShuaCrew"
         w.delegate = self
         w.contentView = NSHostingView(rootView: SettingsView(notch: notch, voice: voice, lock: lockModel, nav: SettingsNav.shared))
+        w.setContentSize(NSSize(width: 980, height: 680))
         window = w
+    }
+
+    /// Open the app on a page and put its window somewhere: a half of the screen (the app you were in takes the
+    /// other half), the whole desk, the middle, or full screen. Asked for by voice through the brain's `app` tool.
+    func place(page: SettingsPage?, where spot: String) -> (ok: Bool, message: String) {
+        let other = NSWorkspace.shared.frontmostApplication.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0.localizedName }
+        show(page)
+        guard let w = window, let screen = w.screen ?? NSScreen.main else { return (false, "The ShuaCrew window didn't open.") }
+        let full = w.styleMask.contains(.fullScreen)
+        if spot == "fullscreen" {
+            if !full { w.toggleFullScreen(nil) }
+            return (true, "ShuaCrew is full screen\(page.map { " on \($0.title)" } ?? ""). To share the screen with another app, hold the green button and pick a side.")
+        }
+        if full { w.toggleFullScreen(nil) }
+        let v = screen.visibleFrame
+        let half = NSSize(width: (v.width / 2).rounded(), height: v.height)
+        let frame: NSRect
+        switch spot {
+        case "left": frame = NSRect(origin: v.origin, size: half)
+        case "right": frame = NSRect(origin: CGPoint(x: v.minX + half.width, y: v.minY), size: half)
+        case "fill": frame = v
+        case "center": frame = NSRect(x: v.midX - 490, y: v.midY - 340, width: 980, height: 680).intersection(v)
+        default: return (true, "Opened ShuaCrew\(page.map { " on \($0.title)" } ?? "").")
+        }
+        w.setFrame(frame, display: true, animate: !full)
+        var said = "ShuaCrew is \(spot == "fill" ? "filling the screen" : spot == "center" ? "in the middle" : "on the \(spot)")\(page.map { ", on \($0.title)" } ?? "")"
+        if spot == "left" || spot == "right", other != nil {
+            let beside = Desk.beside(left: spot == "right")
+            said += beside.ok ? ", with \(beside.message) on the other side" : " (\(beside.message))"
+        }
+        return (true, said + ".")
+    }
+}
+
+extension SettingsPage {
+    /// The pages that have to do with what was just said ("make the notch bigger" → Notch), best match first.
+    static func related(to said: String) -> [SettingsPage] {
+        let words = Set(said.lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 4 })
+        guard !words.isEmpty else { return [] }
+        return allCases.filter { $0 != .home && $0 != .about }
+            .map { p in (p, Set((p.keywords + " " + p.title).lowercased().split { !$0.isLetter }.map(String.init)).intersection(words).count) }
+            .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
     }
 }
 
@@ -125,6 +177,8 @@ struct SettingsView: View {
     private var page: SettingsPage { nav.page }
     @Namespace private var pill
     @State private var hovered: SettingsPage?
+    /// A narrow window (half a small screen): the sidebar folds down to its icons.
+    @State private var compact = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -145,14 +199,16 @@ struct SettingsView: View {
                         .padding(.top, 6)
                         detail.id(page).transition(.liquid)
                     }
-                    .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 30)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, compact ? 18 : 26).padding(.top, 34).padding(.bottom, 30)
+                    .frame(maxWidth: 1040, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
                 .scrollIndicators(.never)
                 .defaultScrollAnchor(SettingsWindow.shared.snapshotBottom ? .bottom : .top)
             }
         }
-        .frame(width: 980, height: 680)
+        .frame(minWidth: 620, idealWidth: 980, maxWidth: .infinity, minHeight: 480, idealHeight: 680, maxHeight: .infinity)
+        .background(GeometryReader { g in Color.clear.onAppear { compact = g.size.width < 800 }.onChange(of: g.size.width) { _, w in if (w < 800) != compact { withAnimation(Theme.snappy) { compact = w < 800 } } } })
         .background(backdrop)
         .environment(\.colorScheme, .dark)
         .tint(Theme.accent)
@@ -165,6 +221,7 @@ struct SettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             Spacer().frame(height: 40)
+            if !compact {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
                 TextField("Search", text: $nav.search).textFieldStyle(.plain).font(Theme.font(12.5))
@@ -173,18 +230,23 @@ struct SettingsView: View {
             .padding(.horizontal, 9).frame(height: 28)
             .glass(9, level: .inset)
             .padding(.horizontal, 2).padding(.bottom, 6)
+            }
             ForEach(Array(Dictionary(grouping: SettingsPage.allCases.filter { nav.matches($0) }, by: \.group).sorted { order($0.key) < order($1.key) }), id: \.key) { group, pages in
-                if !group.isEmpty {
+                if !group.isEmpty && compact { Color.white.opacity(0.08).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 6) }
+                if !group.isEmpty && !compact {
                     Text(group).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.4)).padding(.leading, 12).padding(.top, 12).padding(.bottom, 3)
                 }
                 ForEach(pages) { p in
                     Button { nav.page = p } label: {
                         HStack(spacing: 10) {
                             Tile(symbol: p.symbol, color: p.color, size: 22)
-                            Text(p.title).font(Theme.font(13, .medium)).foregroundStyle(.white.opacity(page == p ? 1 : 0.8))
-                            Spacer()
+                            if !compact {
+                                Text(p.title).font(Theme.font(13, .medium)).foregroundStyle(.white.opacity(page == p ? 1 : 0.8))
+                                Spacer()
+                            }
                         }
                         .padding(.horizontal, 8).frame(height: 32)
+                        .help(p.title)
                         .background {
                             // One pane of glass that slides to the page you pick.
                             if page == p { Color.clear.glass(9, tint: p.color).matchedGeometryEffect(id: "pill", in: pill) }
@@ -199,12 +261,12 @@ struct SettingsView: View {
             Spacer()
             HStack(spacing: 8) {
                 ShuaFace(activity: notch.activity, level: notch.level, size: 18)
-                Text(notch.brainReady ? "Shua is ready" : "Shua is waking up").font(Theme.font(11.5, .medium)).foregroundStyle(.white.opacity(0.55))
+                if !compact { Text(notch.brainReady ? "Shua is ready" : "Shua is waking up").font(Theme.font(11.5, .medium)).foregroundStyle(.white.opacity(0.55)) }
             }
             .padding(12)
         }
         .padding(.horizontal, 10)
-        .frame(width: 212)
+        .frame(width: compact ? 58 : 212)
         .modifier(FloatingSidebar())
     }
 
@@ -304,6 +366,9 @@ struct SettingsView: View {
                     Note("After Shua answers out loud it listens again by itself, so you can just keep talking. Say “yes” or “no” when it asks before doing something. Five quiet seconds end the conversation.")
                     Row("Ghost hands: show where Shua clicks", symbol: "cursorarrow.motionlines", color: .purple) {
                         Toggle("", isOn: Binding(get: { GhostHands.enabled }, set: { UserDefaults.standard.set($0, forKey: GhostHands.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row("Your pointer stays where you left it", symbol: "cursorarrow.and.square.on.square.dashed", color: .purple) {
+                        Toggle("", isOn: Binding(get: { GhostHands.keepPointer }, set: { UserDefaults.standard.set($0, forKey: GhostHands.keepKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Note("A glowing ring glides to each spot before Shua clicks, scrolls or types. Move the mouse or press a key and you're back in control: Shua stops at once. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {

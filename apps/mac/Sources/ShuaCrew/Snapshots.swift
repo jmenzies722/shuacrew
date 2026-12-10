@@ -404,6 +404,20 @@ enum Snapshots {
             await pause(900)
             for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; await pause(400) }
         }
+        // The app at half a screen's width (the sidebar folds to icons), with a made-up conversation on Home.
+        m.turns = [.init(asked: "Make the notch a bit bigger and turn the lyrics on", reply: "Done. The notch is one size up and lyrics are on under the player.", done: true)]
+        let narrow = SettingsWindow.shared.snapshotWindow(.home, width: 700)
+        await pause(900)
+        for _ in 1...3 { if await capture(narrow, "\(base)-app-narrow.png") { break }; await pause(400) }
+        let wide = SettingsWindow.shared.snapshotWindow(.home, width: 1280)
+        await pause(900)
+        for _ in 1...3 { if await capture(wide, "\(base)-app-wide.png") { break }; await pause(400) }
+        Log.line("app rehearsal: related pages \(SettingsPage.related(to: m.turns.last?.asked ?? "").map(\.rawValue)); window resizable \(NSApp.windows.contains { $0.styleMask.contains(.resizable) && $0.collectionBehavior.contains(.fullScreenAllowsTiling) })")
+        m.turns = []
+        // Shua's own cursor, on a made-up button: nothing is clicked and your pointer isn't touched.
+        let ghost = await GhostHands.shared.demo()
+        await pause(250)
+        _ = await capture(ghost, "\(base)-cursor.png")
         Log.line(Desk.rehearse())
         Log.line(await ScreenRewind.shared.rehearse())
         SettingsWindow.shared.hide()

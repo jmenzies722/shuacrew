@@ -105,6 +105,15 @@ enum Desk {
         return back == 0 ? (false, "I tried to put the windows back, but they didn't move.") : (true, "Put \(back) of \(total) window\(total == 1 ? "" : "s") back where \(total == 1 ? "it was" : "they were").")
     }
 
+    /// The front window of the app you were in goes to the left or right half of the screen (ShuaCrew has the other).
+    static func beside(left: Bool) -> (ok: Bool, message: String) {
+        guard AXIsProcessTrusted() else { return (false, "Shua needs Accessibility to move the other app") }
+        guard let front = windows().first else { return (false, "no other window to put beside it") }
+        let s = stage, half = (s.w / 2).rounded()
+        let r = apply([(live: front, to: .init(x: left ? s.x : s.x + half, y: s.y, w: half, h: s.h))], what: "Side by side with ShuaCrew")
+        return (r.ok, r.ok ? front.win.app : "\(front.win.app) didn't move")
+    }
+
     // MARK: saved layouts
 
     static func layouts() -> [String: [DeskLayout.Win]] {

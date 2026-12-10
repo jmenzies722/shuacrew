@@ -1,4 +1,5 @@
 import AppKit
+import ShuaCrewCore
 import SwiftUI
 
 // MARK: Chats: every conversation with Shua, searchable, and a place to keep talking
@@ -184,8 +185,13 @@ struct HomePane: View {
         ("moon.fill", "Wind down", Color(red: 0.3, green: 0.3, blue: 0.7), "Turn on dark mode, set the volume to 25%, and play something calm."),
     ]
 
+    /// The page's own width: eight shortcuts sit four across, or two across in a narrow window (never a ragged row).
+    @State private var width: CGFloat = 700
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            Color.clear.frame(height: 0).frame(maxWidth: .infinity)
+                .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in if (w < 600) != (width < 600) { width = w } } })
             HStack(alignment: .center, spacing: 18) {
                 ShuaFace(activity: notch.activity, level: notch.level, size: 40)
                     .frame(width: 76, height: 76)
@@ -198,7 +204,9 @@ struct HomePane: View {
                 }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            if let turn = notch.turns.last, !turn.asked.isEmpty { rightNow(turn) }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: width < 600 ? 2 : 4), spacing: 10) {
                 ForEach(actions, id: \.1) { a in
                     Button { notch.submitInApp(a.3); SettingsNav.shared.page = .chats } label: {
                         VStack(alignment: .leading, spacing: 10) {
@@ -262,6 +270,39 @@ struct HomePane: View {
                 }
             }
         }
+    }
+
+    /// What you and Shua are on right now: the question, the answer as it arrives, and the pages it has to do with.
+    private func rightNow(_ turn: NotchModel.Turn) -> some View {
+        let pages = SettingsPage.related(to: turn.asked)
+        return Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    if !turn.done { PulseDot() }
+                    Text(turn.done ? "Just now" : "Right now").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
+                    Spacer()
+                    Button("Open chat") { SettingsNav.shared.page = .chats }.buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+                }
+                Text(turn.asked).font(Theme.font(15, .semibold)).lineLimit(2)
+                if !turn.reply.isEmpty {
+                    Text(AnswerText.prepare(turn.reply, streaming: !turn.done)).font(Theme.font(13)).foregroundStyle(.white.opacity(0.7)).lineLimit(4)
+                } else if let step = turn.steps.last, !turn.done {
+                    Text(step).font(Theme.font(12.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                }
+                if !pages.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(pages) { p in
+                            Button { SettingsNav.shared.page = p } label: {
+                                HStack(spacing: 6) { Tile(symbol: p.symbol, color: p.color, size: 18); Text(p.title).font(Theme.font(12, .medium)) }
+                                    .padding(.leading, 5).padding(.trailing, 10).padding(.vertical, 4).glassCapsule(level: .inset, interactive: true)
+                            }.buttonStyle(PressStyle())
+                        }
+                    }
+                }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .transition(.liquid)
     }
 
     private var greeting: String {

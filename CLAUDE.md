@@ -194,3 +194,10 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   repeat (off → all → one), sleep timer (15/30/60 min or end of song, `NotchController.sleepMusic`), more like this
   (Music only), the Mac's volume; audio of 15 min or more skips ±15/30 s instead of by track. Notch only, not the
   lock card.
+- App window and Shua's cursor (2026-12-10): the app window is resizable, tiles and goes full screen
+  (`.fullScreenAllowsTiling`); under 800 pt wide the sidebar folds to icons, Home's shortcuts go two across. Brain `app`
+  tool → action `app` → `SettingsWindow.place(page:where:)` (left/right puts the app you were in on the other half via
+  `Desk.beside`; real Split View can't be entered by code, only full screen). Home shows the live exchange with
+  `SettingsPage.related(to:)` page chips. Ghost cursor is a frosted round dot with a dark name tag and a rounded
+  highlight that wraps the control (no arrow, no brackets); after a hand action your real pointer is warped back
+  (`shua.keepPointer`, on by default; AX presses never move it). The ghost panel is capturable only in snapshot runs.
