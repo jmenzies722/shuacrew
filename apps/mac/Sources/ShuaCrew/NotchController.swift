@@ -45,6 +45,11 @@ final class NotchController {
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
         actions.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
+        actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
+        SettingsWindow.shared.notch = model
+        SettingsWindow.shared.voice = voice
+        Prefs.shared.onBrainChange = { [weak brain] in brain?.restart() }
+        MacProfile.shared.onLearned = { [weak brain] in brain?.reset() }
         wire()
     }
 
@@ -58,6 +63,11 @@ final class NotchController {
             Task { @MainActor in self?.place() }
         }
         watchPointer()
+        Activity.shared.start()
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil {
+            // Learn this Mac on first run (and weekly), a minute after launch so startup stays quick.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MacProfile.shared.learnIfStale() }
+        }
         bindKeys()
         watchMusic()
         if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil {
@@ -121,14 +131,15 @@ final class NotchController {
         let inside = shapeRect(margin: model.mode == .rest ? 6 : 2).contains(p)
         panel.ignoresMouseEvents = !inside
         switch model.mode {
-        case .rest where inside:
+        case .rest where inside && Prefs.shared.hoverToPeek:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.model.mode == .rest, self.shapeRect(margin: 6).contains(NSEvent.mouseLocation) else { return }
                 self.set(.peek)
+                if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
             }
             hoverTimer = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Prefs.shared.hoverDelay, execute: work)
         case .peek where !inside:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -233,6 +244,7 @@ final class NotchController {
             withAnimation(Theme.spring) { self.model.turns = []; self.model.activity = .idle }
         }
         model.close = { [weak self] in self?.close() }
+        model.openSettings = { [weak self] in self?.close(); SettingsWindow.shared.show() }
         model.open = { [weak self] in self?.openPanel() }
 
         voice.onWords = { [weak self] words in self?.model.heard = words }
@@ -267,7 +279,7 @@ final class NotchController {
 
     private func modifiersChanged(_ raw: NSEvent.ModifierFlags) {
         let mods = raw.intersection([.control, .option, .command, .shift])
-        if mods == [.control, .option] {
+        if mods == [.control, .option] && Prefs.shared.holdToTalk {
             guard holdTimer == nil, !holding else { return }
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -331,7 +343,7 @@ final class NotchController {
                 let look = await actions.act("look", [:])
                 image = look["image"] as? String
             }
-            brain.ask(text, image: image, voice: spoken, locked: locked) { [weak self] event in self?.handle(event) }
+            brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary()) { [weak self] event in self?.handle(event) }
         }
     }
 
@@ -372,7 +384,7 @@ final class NotchController {
 
     /// After a spoken exchange, tuck the notch away again unless you're using it.
     private func scheduleCollapse() {
-        guard spokenTurn, model.mode == .open else { return }
+        guard spokenTurn, model.mode == .open, Prefs.shared.autoCollapse else { return }
         collapseTimer?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.model.mode == .open, self.model.activity == .idle, self.model.turns.last?.confirm == nil,
@@ -462,7 +474,9 @@ final class NotchController {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(.separator())
-        add("Set up permissions…") { Self.setUpPermissions() }
+        add("Settings…", ",") { SettingsWindow.shared.show() }
+        add("Learn my Mac again") { SettingsWindow.shared.show(.knowledge); MacProfile.shared.learn() }
+        add("Set up permissions…") { SettingsWindow.shared.show(.permissions) }
         add("Open logs") { NSWorkspace.shared.open(Log.dir) }
         menu.addItem(.separator())
         add("Quit ShuaCrew", "q") { NSApp.terminate(nil) }

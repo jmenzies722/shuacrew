@@ -46,8 +46,39 @@ enum Snapshots {
         while m.turns.last?.done != true, Date().timeIntervalSince(lockStarted) < 60 { try? await Task.sleep(for: .milliseconds(200)) }
         try? "locked asked: \(lockQuestion)\nlocked reply: \(m.turns.last?.reply ?? "")\n".write(toFile: "\(base)-lock.txt", atomically: true, encoding: .utf8)
         await lockShot(m, to: "\(base)-lock.png")
+        // The other looks too (and put the owner's choice back).
+        let chosen = Prefs.shared.lockStyle
+        for style in [Prefs.CardStyle.midnight, .frosted] {
+            Prefs.shared.lockStyle = style
+            try? await Task.sleep(for: .milliseconds(1200))
+            await lockShot(m, to: "\(base)-lock-\(style.rawValue).png")
+        }
+        Prefs.shared.lockStyle = chosen
         m.locked = false
         withAnimation(Theme.spring) { m.mode = .rest }
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_LEARN"] != nil {
+            MacProfile.shared.learn()
+            let n = SettingsWindow.shared.snapshotWindow(.knowledge)
+            try? await Task.sleep(for: .milliseconds(1400))
+            _ = await capture(n, "\(base)-learning.png")
+            let t0 = Date()
+            while MacProfile.shared.running, Date().timeIntervalSince(t0) < 90 { try? await Task.sleep(for: .milliseconds(200)) }
+            Log.line("learn took \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            // A fresh conversation now knows the Mac: ask it something only the profile answers.
+            try? await Task.sleep(for: .seconds(2))
+            let q = "Without using any tools, name three of my code projects I touched most recently, and how many apps I have."
+            let started = Date()
+            notch.ask(q, spoken: false)
+            while m.turns.last?.done != true, Date().timeIntervalSince(started) < 60 { try? await Task.sleep(for: .milliseconds(200)) }
+            try? "asked: \(q)\nreply: \(m.turns.last?.reply ?? "")\nsteps: \(m.turns.last?.steps ?? [])\n".write(toFile: "\(base)-learned.txt", atomically: true, encoding: .utf8)
+        }
+        // Settings, page by page, in a window that never takes focus.
+        for page in [SettingsPage.general, .shua, .senses, .knowledge, .playing, .lock, .permissions] {
+            let n = SettingsWindow.shared.snapshotWindow(page)
+            try? await Task.sleep(for: .milliseconds(700))
+            for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; try? await Task.sleep(for: .milliseconds(400)) }
+        }
+        SettingsWindow.shared.hide()
         Log.line("snapshots written to \(base)-*.png")
     }
 
@@ -64,14 +95,34 @@ enum Snapshots {
         host.sizingOptions = []
         panel.contentView = host
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        panel.setFrame(NSRect(x: screen.frame.midX - (LockCard.width + 40) / 2, y: screen.frame.midY - 220, width: LockCard.width + 40, height: 440), display: true)
+        panel.setFrame(NSRect(x: screen.frame.midX - (LockCard.width + 40) / 2, y: screen.frame.midY - 220, width: LockCard.width + 40, height: 520), display: true)
         panel.orderFrontRegardless()
         try? await Task.sleep(for: .milliseconds(900))
         for _ in 1...3 { if await capture(panel.windowNumber, file) { break }; try? await Task.sleep(for: .milliseconds(500)) }
         panel.orderOut(nil)
     }
 
+    /// Layout proof: the notch drawn at its exact size over a mock menu bar, with the camera housing marked in red
+    /// outline, so you can see what sits beside the camera and what would hide behind it.
+    static func renderFit(_ m: NotchModel, to file: String) {
+        let size = m.size
+        let canvas = CGSize(width: max(size.width + 80, 560), height: size.height + 50)
+        let view = ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(red: 0.55, green: 0.62, blue: 0.75), Color(red: 0.32, green: 0.36, blue: 0.48)], startPoint: .top, endPoint: .bottom)
+            Rectangle().fill(Color.white.opacity(0.35)).frame(height: m.notch.height)
+            NotchView(m: m).frame(width: canvas.width, height: canvas.height)
+            UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10)
+                .stroke(Color.red.opacity(0.85), lineWidth: 1)
+                .frame(width: m.notch.width, height: m.notch.height)
+        }
+        .frame(width: canvas.width, height: canvas.height)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        if let cg = renderer.cgImage { try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file)) }
+    }
+
     private static func shot(_ notch: NotchController, _ file: String) async {
+        renderFit(notch.model, to: file.replacingOccurrences(of: "notch-", with: "fit-"))
         Log.line("shot \((file as NSString).lastPathComponent) mode=\(notch.model.mode) size=\(notch.model.size)")
         for attempt in 1...3 {
             if await capture(notch.windowNumber, file) { return }

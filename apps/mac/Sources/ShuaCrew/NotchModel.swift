@@ -28,7 +28,7 @@ final class NotchModel: ObservableObject {
         var playing: Bool
         var art: NSImage?
         /// The cover's average colour, brightened: tints the bars, the scrubber and the glow behind the card.
-        var tint: Color = Theme.accent
+        var tint: Color = Color(red: 0.40, green: 0.70, blue: 1.0)
         var position: Double = 0
         var duration: Double = 0
         /// When `position` was read; the elapsed time runs on from here while it plays.
@@ -48,7 +48,7 @@ final class NotchModel: ObservableObject {
     @Published var input = ""
     @Published var heard = ""
     @Published var level: Float = 0
-    @Published var eye = UserDefaults.standard.bool(forKey: "shua.eye") { didSet { UserDefaults.standard.set(eye, forKey: "shua.eye") } }
+    @Published var eye = UserDefaults.standard.object(forKey: "shua.eye") as? Bool ?? true { didSet { UserDefaults.standard.set(eye, forKey: "shua.eye") } }
     @Published var muted = UserDefaults.standard.bool(forKey: "shua.muted") { didSet { UserDefaults.standard.set(muted, forKey: "shua.muted") } }
     @Published var playing: Playing?
     @Published var notch = CGSize(width: 200, height: 32)
@@ -68,6 +68,9 @@ final class NotchModel: ObservableObject {
     var media: (String) -> Void = { _ in }
     var seek: (Double) -> Void = { _ in }
     var openPlayer: () -> Void = {}
+    var openSettings: () -> Void = {}
+    /// The camera is on (Shua is looking through it): the notch shows a green dot.
+    @Published var cameraOn = false
     var newChat: () -> Void = {}
     var close: () -> Void = {}
     var open: () -> Void = {}
@@ -82,7 +85,7 @@ final class NotchModel: ObservableObject {
         case .rest:
             return live ? CGSize(width: notch.width + Self.ear * 2, height: notch.height) : notch
         case .peek:
-            return CGSize(width: max(notch.width + Self.ear * 2 + 70, 420), height: notch.height + (playing == nil ? 66 : 94))
+            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + (playing == nil ? 66 : 170))
         case .open:
             // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
             var body: CGFloat = 8 + 44 + 14
@@ -107,12 +110,12 @@ final class NotchModel: ObservableObject {
 // MARK: - Look
 
 enum Theme {
-    /// Electric blue on black: the accent (eyes, glows, buttons) and its deeper indigo partner.
-    static let accent = Color(red: 0.40, green: 0.70, blue: 1.0)
-    static let deep = Color(red: 0.25, green: 0.36, blue: 1.0)
-    static let glow = LinearGradient(colors: [accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
-    /// The glass edge: light catching the top, fading to a blue hint at the bottom.
-    static let rim = LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.05), accent.opacity(0.22)], startPoint: .top, endPoint: .bottom)
+    /// The accent (eyes, glows, buttons) and its deeper partner, from Settings → Appearance (electric blue by default).
+    @MainActor static var accent: Color { Prefs.shared.accent.colors.0 }
+    @MainActor static var deep: Color { Prefs.shared.accent.colors.1 }
+    @MainActor static var glow: LinearGradient { LinearGradient(colors: [accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing) }
+    /// The glass edge: light catching the top, fading to an accent hint at the bottom.
+    @MainActor static var rim: LinearGradient { LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.05), accent.opacity(0.22)], startPoint: .top, endPoint: .bottom) }
     static let ink = Color.white
     static let dim = Color.white.opacity(0.55)
     static let faint = Color.white.opacity(0.08)
@@ -127,7 +130,7 @@ enum Theme {
     }
 
     /// The average colour of an image, lifted so it reads on black.
-    static func tint(of image: NSImage) -> Color {
+    @MainActor static func tint(of image: NSImage) -> Color {
         var rect = NSRect(origin: .zero, size: image.size)
         guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return accent }
         var px = [UInt8](repeating: 0, count: 4)

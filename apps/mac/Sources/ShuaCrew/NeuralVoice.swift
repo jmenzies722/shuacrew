@@ -82,7 +82,7 @@ final class NeuralVoice: NSObject, AVAudioPlayerDelegate {
         let id = "\(generation)-\(counter)"
         outstanding.insert(id)
         setBusy(true)
-        guard let line = try? JSONSerialization.data(withJSONObject: ["id": id, "text": text, "speaker": Self.speaker, "speed": 1.06]) else { return }
+        guard let line = try? JSONSerialization.data(withJSONObject: ["id": id, "text": text, "speaker": Self.speaker, "speed": UserDefaults.standard.object(forKey: "shua.speechRate") as? Double ?? 1.06]) else { return }
         input.write(line + Data("\n".utf8))
     }
 

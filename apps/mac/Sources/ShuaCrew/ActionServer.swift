@@ -11,6 +11,8 @@ final class ActionServer {
     private var listener: NWListener?
     /// Windows of ours to leave out of screenshots (the notch, the lock-screen card).
     var ownWindows: () -> [Int] = { [] }
+    /// Told when the camera turns on and off, so the notch can show it.
+    var onCamera: @MainActor (Bool) -> Void = { _ in }
     /// What the last look saw, so x/y in its screenshot can be turned back into a place on screen.
     private var lastLook: (screen: NSScreen, width: Double, height: Double)?
 
@@ -110,6 +112,11 @@ final class ActionServer {
     func act(_ name: String, _ a: [String: Any]) async -> [String: Any] {
         switch name {
         case "look": return await look()
+        case "camera":
+            onCamera(true)
+            defer { onCamera(false) }
+            do { return ["ok": true, "image": try await Camera.snap(), "summary": "A photo from the Mac's camera, just now."] }
+            catch { return ["ok": false, "message": "\(error)"] }
         case "click": return await click(a)
         case "type":
             await focus()

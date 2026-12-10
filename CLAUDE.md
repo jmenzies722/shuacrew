@@ -16,6 +16,13 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   app's macOS permissions.
 - `apps/speech/kokoro_worker.py`: Shua's natural voice (Kokoro-82M on MLX), spawned by `NeuralVoice` with the runtime
   and model already installed in `~/.shuacrew/speech/installed`; falls back to the Mac voice if they're missing.
+- Settings window (`SettingsWindow`, `Prefs`: every setting in UserDefaults `shua.*`); the lock card (`LockCard`,
+  `PlayerCard`) mirrors its Lock Screen choices. `AudioOutputs` switches the sound output (Core Audio).
+- Context: every ask sends a screenshot (`shua.eye`, on by default) and the last 30 min of apps/windows (`Activity`,
+  memory only). `MacProfile` learns the Mac (apps, projects, recent files, calendars, contacts, tools) into
+  `~/.shuacrew/mac-profile.md` (0600), read by the brain per conversation; it skips `~/Code/nectar` (work stays out).
+- `Camera`: one photo on request via the brain's `camera` tool (`shua.camera`); never from the lock screen.
+- The brain researches first: anything that may have changed since training is searched and read on the web.
 - Lock screen: questions asked there run in the brain's locked mode (`judgeLocked`, enforced in a PreToolUse hook for
   every tool): answers, web search, music and volume only.
 - Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model

@@ -63,3 +63,8 @@ test("on the lock screen Shua answers and runs music and volume, nothing else", 
     assert.equal(judgeLocked(tool, input as Record<string, unknown>).kind, "deny", tool);
   }
 });
+
+test("the camera is never used from the lock screen", () => {
+  assert.equal(judgeLocked("mcp__mac__camera", {}).kind, "deny");
+  assert.equal(judge("mcp__mac__camera", {}).kind, "allow");
+});

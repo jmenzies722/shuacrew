@@ -5,7 +5,7 @@
 
 import http from "node:http";
 import { execFile } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
@@ -37,22 +37,35 @@ function installedApps(): string[] {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-const SYSTEM = `You are Shua, the assistant that lives in the notch of ${process.env.USER ?? "the owner"}'s Mac. You can see the screen and do anything on this Mac: open and drive apps, click, type, run shell commands, AppleScript and Shortcuts, read and write files, search the web.
+const BASE = `You are Shua, the assistant that lives in the notch of ${process.env.USER ?? "the owner"}'s Mac. You can see the screen and do anything on this Mac: open and drive apps, click, type, run shell commands, AppleScript and Shortcuts, read and write files, search the web.
 
 How you answer:
 - You are usually heard, not read. Answer in one to three short spoken sentences. No markdown, lists, headings or code blocks unless asked to write something out.
 - Act, don't describe. When asked to do something, do it, then say in a few words what you did. Ask only when a request is truly ambiguous.
 - Be honest: if something failed or you couldn't check it, say so. Never claim you did what you didn't.
 
+Research first:
+- Your training has a cutoff and the world has moved on. For anything that could have changed since (news, prices, scores, weather, releases and versions, laws, people's roles, products, APIs, "latest", "current", "best"), search the web with WebSearch and read the best source with WebFetch before answering, then answer from what you found and name the source in a few words. Don't answer those from memory, and don't say you can't know: look it up.
+- For questions about this Mac or the person's own stuff, check it (files, apps, calendar, the screen) rather than guessing.
+- You are always watching: each request comes with a picture of the screen (unless the person turned that off) and what they've been doing lately. Use it without being asked when it helps.
+
 How you act on the Mac (fastest first):
 1. A direct route: open (apps, files, URLs), applescript (Music, Mail, Messages, Notes, Reminders, Calendar, Finder, Safari, System Events, and any scriptable app), shortcut (the person's own Shortcuts), or Bash.
 - Run commands with Bash, quietly in the background. Never open Terminal or any other terminal app, and never type commands into one: the person doesn't want terminal windows appearing.
 2. Only when there's no direct route: look at the screen, then click by the button's visible label (click with label) and type/key. Look again after acting if you need to confirm it worked.
 - Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
+- Use camera when they want you to see them or the real world: "look at me", "what am I holding", "how do I look", "read this label". Describe what you see plainly and help with it.
 - Destructive or outward actions (deleting, sending, pushing, admin rights) pause for the person's yes in the notch automatically; just call the tool.
 
 Apps installed on this Mac: ${installedApps().join(", ")}.
 Home folder: ${homedir()}.`;
+
+/** The base prompt plus what ShuaCrew learned about this Mac (Settings → Mac knowledge), read fresh per conversation. */
+function system(): string {
+  let profile = "";
+  try { profile = readFileSync(join(homedir(), ".shuacrew", "mac-profile.md"), "utf8").slice(0, 24_000).trim(); } catch { /* not learned yet */ }
+  return profile ? `${BASE}\n\nWhat you know about this Mac and its owner (learned on this Mac; use it, keep it private):\n${profile}` : BASE;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Tools. Screen, mouse and keyboard go to the app (it owns Screen Recording and Accessibility); the rest runs here,
@@ -103,6 +116,13 @@ const mac = createSdkMcpServer({
           };
         } catch (e) { return failed(e); }
       }),
+    tool("camera", "See the person through the Mac's camera right now: one photo (the camera light comes on). Use it when they ask you to look at them or at something they're holding or showing, or about their surroundings in the real world.", {},
+      async () => {
+        try {
+          const r = await act("camera", {});
+          return { content: [{ type: "image" as const, data: String(r.image), mimeType: "image/jpeg" }, { type: "text" as const, text: String(r.summary ?? "A photo from the camera.") }] };
+        } catch (e) { return failed(e); }
+      }),
     tool("click", "Click something on screen. Prefer label (the button, link, menu or field's visible text). Use x/y (pixels in the last look's screenshot) only when there's no label.",
       { label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), double: z.boolean().optional(), right: z.boolean().optional() },
       guard(async (a) => text(String((await act("click", a)).message ?? "clicked")))),
@@ -151,7 +171,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", mcp__mac__camera: "Looking through the camera", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 class Conversation {
@@ -186,7 +206,7 @@ class Conversation {
         model: MODEL,
         effort: EFFORT,
         thinking: { type: "adaptive" },
-        systemPrompt: SYSTEM,
+        systemPrompt: system(),
         settingSources: [],
         strictMcpConfig: true,
         mcpServers: { mac },
@@ -348,7 +368,8 @@ const server = http.createServer(async (req, res) => {
         : [`[${stamp()}`, b.app ? ` · front app: ${b.app}` : "", b.window ? ` · window: ${b.window}` : "", b.voice ? " · spoken" : "", "]"].join("");
       const content: Array<Record<string, unknown>> = [];
       if (!locked && typeof b.image === "string" && b.image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.image } });
-      content.push({ type: "text", text: `${context}\n${said}` });
+      const recent = !locked && typeof b.recent === "string" && b.recent ? `\n[what they've been doing lately: ${b.recent.slice(0, 1500)}]` : "";
+      content.push({ type: "text", text: `${context}${recent}\n${said}` });
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const t0 = Date.now();
       let first = 0;

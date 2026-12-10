@@ -87,6 +87,7 @@ struct Bars: View {
 
 struct NotchView: View {
     @ObservedObject var m: NotchModel
+    @ObservedObject private var prefs = Prefs.shared
 
     var body: some View {
         let size = m.size
@@ -124,48 +125,77 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.talkHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
+        .id(prefs.accent) // a new accent repaints everything
     }
 
     private var showsEars: Bool { m.mode != .rest || m.live }
     /// Resting with music on and Shua quiet: the ears are the song (cover left, its beat right), like a living island.
-    private var musicEars: Bool { m.mode == .rest && m.activity == .idle && m.playing?.playing == true }
+    private var musicEars: Bool { prefs.musicEars && m.mode == .rest && m.activity == .idle && m.playing?.playing == true }
 
-    /// The row level with the camera housing: Shua (or the cover) on the left, what's happening on the right.
+    /// The row level with the camera housing. Resting, each ear holds one thing, centred in it; open, the left side has
+    /// Shua and what it's doing, the right side the buttons. Nothing is ever drawn behind the camera.
     private var header: some View {
-        HStack(spacing: 8) {
-            if showsEars {
-                Group {
-                    if musicEars, let p = m.playing {
-                        CoverArt(image: p.art, size: 20, radius: 5).transition(.scale.combined(with: .opacity))
-                    } else if m.mode == .peek {
-                        Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19) }
-                            .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
-                    } else {
-                        ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19)
-                    }
-                }
-                .transition(.opacity.combined(with: .scale))
+        let resting = m.mode == .rest
+        return HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if showsEars { leftEar.transition(.opacity.combined(with: .scale(scale: 0.6))) }
                 if m.mode == .open {
                     Text(m.statusLine).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
-                        .contentTransition(.opacity)
-                        .transition(.opacity)
+                        .contentTransition(.opacity).transition(.opacity)
                 }
             }
-            Spacer(minLength: m.notch.width + 8)
-            if m.mode == .open {
-                HStack(spacing: 2) {
+            .frame(width: resting ? NotchModel.ear : nil, alignment: resting ? .center : .leading)
+            .frame(maxWidth: resting ? nil : .infinity, alignment: .leading)
+            Color.clear.frame(width: m.notch.width - (resting ? 0 : 16))
+            HStack(spacing: 2) {
+                if m.mode == .open {
                     IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Unmute Shua" : "Mute Shua") { m.muted.toggle() }
                     IconButton(symbol: "square.and.pencil", help: "New conversation") { m.newChat() }
+                    IconButton(symbol: "gearshape.fill", help: "Settings") { m.openSettings() }
                     IconButton(symbol: "xmark", help: "Close (Esc)") { m.close() }
+                } else if m.mode == .peek {
+                    PeekStatus()
+                } else if showsEars {
+                    Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true, tint: m.playing?.tint)
                 }
-                .transition(.opacity)
-            } else if showsEars {
-                Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true, tint: m.playing?.tint)
-                    .padding(.trailing, 2)
-                    .transition(.opacity.combined(with: .scale))
+            }
+            .transition(.opacity)
+            .frame(width: resting ? NotchModel.ear : nil, alignment: .center)
+            .frame(maxWidth: resting ? nil : .infinity, alignment: .trailing)
+        }
+        .frame(width: resting ? m.size.width - 2 * 7 + 0 : nil)
+        .padding(.top, 1)
+    }
+
+    @ViewBuilder private var leftEar: some View {
+        if musicEars, let p = m.playing {
+            CoverArt(image: p.art, size: 22, radius: 6)
+        } else if m.mode == .peek {
+            Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19) }
+                .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
+        } else {
+            ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19)
+                .overlay(alignment: .topTrailing) {
+                    // Shua is looking through the camera right now.
+                    if m.cameraOn { Circle().fill(Color.green).frame(width: 6, height: 6).shadow(color: .green, radius: 4).offset(x: 5, y: -3).transition(.scale) }
+                }
+        }
+    }
+}
+
+/// Beside the camera while peeking: the battery, quietly.
+struct PeekStatus: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            if let b = Battery.read() {
+                HStack(spacing: 4) {
+                    Text("\(b.percent)%").font(Theme.font(11, .semibold)).monospacedDigit()
+                    Image(systemName: b.charging ? "battery.100percent.bolt" : b.percent > 60 ? "battery.75percent" : b.percent > 25 ? "battery.50percent" : "battery.25percent")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .foregroundStyle(b.percent <= 20 && !b.charging ? Color.orange : Theme.dim)
             }
         }
-        .padding(.top, 1)
     }
 }
 
@@ -174,11 +204,13 @@ struct NotchView: View {
 struct Glass: View {
     var frosted: Bool
     var solidTop: CGFloat
+    /// Off-screen renders (layout proofs) can't draw the system blur; they get the tint alone.
+    static var flat = false
     var body: some View {
         ZStack {
             Color.black
             if frosted {
-                Frost().transition(.opacity)
+                if !Self.flat { Frost().transition(.opacity) }
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
                     .init(color: .black, location: min(0.9, solidTop)),
@@ -264,29 +296,7 @@ struct PeekCard: View {
     }
 
     private func music(_ p: NotchModel.Playing) -> some View {
-        VStack(spacing: 11) {
-            HStack(spacing: 12) {
-                Button(action: m.openPlayer) {
-                    CoverArt(image: p.art, size: 46, radius: 11)
-                        .shadow(color: p.tint.opacity(0.45), radius: 10, y: 2)
-                }
-                .buttonStyle(PressStyle()).help("Open \(p.app)")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text(p.artist).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                HStack(spacing: 0) {
-                    if p.app == "Music" {
-                        Control(symbol: m.loved ? "heart.fill" : "heart", size: 13, tint: m.loved ? p.tint : Theme.dim, help: "Favourite") { m.media("love") }
-                    }
-                    Control(symbol: "backward.fill", size: 14, help: "Previous") { m.media("previous") }
-                    Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 21, width: 38, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
-                    Control(symbol: "forward.fill", size: 14, help: "Next") { m.media("next") }
-                }
-            }
-            Scrubber(p: p, seek: m.seek)
-        }
+        PlayerCard(p: p, m: m, place: .notch).padding(.top, 2)
     }
 
     private var idle: some View {
