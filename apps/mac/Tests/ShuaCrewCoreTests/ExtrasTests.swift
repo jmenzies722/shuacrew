@@ -53,4 +53,20 @@ import Testing
         #expect(QuickCommand.parse("what's left today?") == .day)
         #expect(QuickNoteText.html("Buy <filters>", app: "Safari", window: "Amazon", when: "Thu 3:00 pm").contains("in Safari — Amazon"))
     }
+
+    @Test func tipsAndChips() {
+        #expect(QuickCommand.parse("What can I say?") == .tips)
+        #expect(QuickCommand.parse("help") == .tips)
+        let a = Tips.chips(day: 10), b = Tips.chips(day: 11)
+        #expect(a.count == 6 && Set(a.map(\.text)).count == 6)
+        #expect(a[0].text == b[0].text && a.map(\.text) != b.map(\.text))
+        for d in 0..<8 { #expect(Set(Tips.chips(day: d).map(\.text)).count == 6) }
+    }
+
+    @Test func eveningCountsCallsAndNotes() {
+        var t = DayTally(day: "2026-12-10"); t.add(app: "Xcode", seconds: 3600, day: "2026-12-10"); t.meetings = 2; t.notes = 1
+        #expect(DayReview.rows(t, asks: 0, tomorrow: nil)[0].detail == "Most of it in Xcode · 2 calls · 1 note")
+        let old = try? JSONDecoder().decode(DayTally.self, from: Data(#"{"day":"2026-12-09","seconds":{},"shown":false}"#.utf8))
+        #expect(old?.meetings == nil && old != nil)
+    }
 }

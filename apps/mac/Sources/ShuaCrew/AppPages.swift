@@ -186,6 +186,27 @@ struct HomePane: View {
         ("moon.fill", "Wind down", Color(red: 0.3, green: 0.3, blue: 0.7), "Turn on dark mode, set the volume to 25%, and play something calm."),
     ]
 
+    /// Things you can say that you might not know about; a tap runs one.
+    private var trySaying: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Try saying", systemImage: "quote.bubble").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
+                ForEach(Array(Tips.all.enumerated()), id: \.offset) { _, tip in
+                    Button { notch.submit(tip.say) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: tip.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).frame(width: 18)
+                            Text("\u{201C}\(tip.say)\u{201D}").font(Theme.font(13, .medium)).foregroundStyle(.white).lineLimit(1)
+                            Text(tip.does).font(Theme.font(12)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     /// The page's own width: eight shortcuts sit four across, or two across in a narrow window (never a ragged row).
     @State private var width: CGFloat = 700
 
@@ -206,6 +227,7 @@ struct HomePane: View {
             }
 
             if let turn = notch.turns.last, !turn.asked.isEmpty { rightNow(turn) }
+            else { trySaying }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: width < 600 ? 2 : 4), spacing: 10) {
                 ForEach(actions, id: \.1) { a in

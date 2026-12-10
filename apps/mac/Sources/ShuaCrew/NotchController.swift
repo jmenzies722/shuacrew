@@ -176,6 +176,7 @@ final class NotchController {
         proactive.nightShown = { [weak self] in self?.brain.nightShown() }
         QuickRunner.onGuest = { [weak self] on in self?.setGuest(on) ?? "" }
         QuickRunner.onDay = { [weak self] in self?.showDay() == true ? "Here's the rest of today." : nil }
+        QuickRunner.onTips = { [weak self] in self?.showTips() == true ? "Here are a few things to try." : nil }
         QuickRunner.isPlaying = { [weak self] in self?.model.playing?.playing == true }
         model.setGuest = { [weak self] on in _ = self?.setGuest(on) }
         ClipHistory.shared.onRemote = { text in Glances.shared.handoff(text) }
@@ -559,6 +560,14 @@ final class NotchController {
     private var eyeBeforeGuest = true
 
     /// The rest of today, as a sheet under the notch.
+    /// "What can I say?": the short list of things worth knowing, drawn on the Mac.
+    @discardableResult func showTips() -> Bool {
+        guard !model.locked, let card = AnswerCard(["kind": "brief", "title": "Try saying", "subtitle": "Hold ⌥Space, or type it",
+                                                    "items": Tips.all.prefix(6).map { ["title": "\u{201C}\($0.say)\u{201D}", "detail": $0.does, "symbol": $0.symbol] }]) else { return false }
+        if model.mode == .open { close() }
+        return showSheet(card, force: true)
+    }
+
     @discardableResult func showDay() -> Bool {
         guard !model.locked, let card = DayPlan.card() else { return false }
         if model.mode == .open { close() }

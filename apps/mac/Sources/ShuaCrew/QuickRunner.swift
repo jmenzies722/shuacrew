@@ -9,7 +9,7 @@ enum QuickRunner {
     static func allowedLocked(_ c: QuickCommand) -> Bool {
         switch c {
         case .media, .volume, .volumeStep, .mute, .time, .date, .timer, .cancelTimer: true
-        case .open, .darkMode, .undo, .remind, .focus, .note, .guest, .day: false
+        case .open, .darkMode, .undo, .remind, .focus, .note, .guest, .day, .tips: false
         }
     }
 
@@ -24,6 +24,7 @@ enum QuickRunner {
     /// Set by the notch: guest mode and the day sheet live there.
     static var onGuest: (Bool) -> String = { _ in "" }
     static var onDay: () -> String? = { nil }
+    static var onTips: () -> String? = { nil }
     static var isPlaying: () -> Bool = { false }
 
     static func run(_ c: QuickCommand, timer: (Double, String?) -> String, remind: (String, Date) -> String = { _, _ in "" }) async -> String? {
@@ -71,6 +72,8 @@ enum QuickRunner {
             return onGuest(on)
         case .day:
             return onDay()
+        case .tips:
+            return onTips()
         case .time:
             return "It's " + Date().formatted(date: .omitted, time: .shortened) + "."
         case .date:

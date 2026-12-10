@@ -218,3 +218,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   no speed trace, so don't put them in that file (each waits 3 min). Test runs (`SHUACREW_NOTCH_SNAPSHOT` set) no
   longer write to Chats. Tool step labels are sent before the tool's input is known, so they name the thing ("Your
   skills"), not the action. Don't attach `sample` while measuring frames: it pauses the app and inflates drops.
+- Finishing pass (2026-12-10): `Tips` (`ShuaCrewCore/Extras.swift`) is the one list of things to say: the "what can I
+  say" / "help" quick command shows it as a sheet (`showTips`), Home shows it as "Try saying" when no exchange is live,
+  and the empty notch's chips rotate through it by day (`Tips.chips`). The evening card's first row counts the day's
+  calls and quick notes (`DayTally.meetings/notes`, `DayLog.count`). Bench file: "!no" declines the next confirm card
+  (it writes a real rule to `lessons.json`: remove it after); run with `SHUACREW_CLICK_DRY=1` for click asks.

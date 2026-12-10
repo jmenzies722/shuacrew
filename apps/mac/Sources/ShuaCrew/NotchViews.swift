@@ -907,10 +907,7 @@ struct NowStrip: View {
 
 struct Suggestions: View {
     @ObservedObject var m: NotchModel
-    private let ideas: [(String, String)] = [
-        ("eye", "What's on my screen?"), ("calendar", "What's next today?"), ("music.note", "Play something chill"),
-        ("folder", "Tidy my Downloads"), ("moon", "Dark mode on"), ("doc.text.magnifyingglass", "Summarize this page"),
-    ]
+    private let ideas: [(String, String)] = Tips.chips(day: Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0).map { ($0.symbol, $0.text) }
     var body: some View {
         // Only whole chips: the ones that don't fit are left out rather than cut off at the edge.
         FitRow(spacing: 6) {

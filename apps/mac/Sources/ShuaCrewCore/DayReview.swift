@@ -6,6 +6,9 @@ public struct DayTally: Codable, Equatable, Sendable {
     public var day: String
     public var seconds: [String: Double] = [:]
     public var shown = false
+    /// Calls and quick notes today (optional so an older day.json still reads).
+    public var meetings: Int?
+    public var notes: Int?
     public init(day: String) { self.day = day }
 
     /// Adds time in an app; a new day starts a new tally.
@@ -37,9 +40,10 @@ public enum DayReview {
     }
 
     /// The card's rows (title, detail, symbol), top first.
+    static func count(_ n: Int?, _ word: String) -> String? { (n ?? 0) > 0 ? "\(n!) \(word)\(n == 1 ? "" : "s")" : nil }
     public static func rows(_ tally: DayTally, asks: Int, tomorrow: String?, streak: Int = 0, trophies: [String] = []) -> [(title: String, detail: String, symbol: String)] {
         let top = tally.top
-        var rows: [(String, String, String)] = [("\(clock(tally.total)) at the Mac", top.first.map { "Most of it in \($0.app)" } ?? "", "desktopcomputer")]
+        var rows: [(String, String, String)] = [("\(clock(tally.total)) at the Mac", ([top.first.map { "Most of it in \($0.app)" }] + [count(tally.meetings, "call"), count(tally.notes, "note")]).compactMap { $0 }.joined(separator: " · "), "desktopcomputer")]
         // Six rows fit the sheet with its buttons: a streak or a trophy takes the place of the third and second app.
         for t in top.prefix(max(1, 3 - (streak >= 2 ? 1 : 0) - (trophies.isEmpty ? 0 : 1))) where t.seconds >= 60 {
             rows.append((t.app, "\(clock(t.seconds)) · \(Int((t.seconds / max(tally.total, 1) * 100).rounded()))% of your day", "app.fill"))

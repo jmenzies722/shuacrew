@@ -45,13 +45,25 @@ enum Bench {
         }
         var answers = ""
         for (label, text) in list {
+            // "!no": says no to the next confirm card (and notes whether a second opinion reached it first).
+            if text == "!no" {
+                Task { @MainActor in
+                    for _ in 0..<600 { if m.turns.last?.confirm != nil { break }; try? await Task.sleep(for: .milliseconds(100)) }
+                    guard let c = m.turns.last?.confirm else { Log.line("bench: no confirm card came"); return }
+                    try? await Task.sleep(for: .seconds(6))
+                    let now = m.turns.last?.confirm
+                    Log.line("bench: confirm card \"\(c.reason)\", second opinion \(now?.opinion.map { "\($0.risk): \($0.note)" } ?? "none yet"); answering no")
+                    m.answer(c.id, false)
+                }
+                continue
+            }
             if text.hasPrefix("!guest") { notch.setGuest(text.hasSuffix("on")); try? await Task.sleep(for: .seconds(4)); continue }
             guard let t = await ask(text) else { rows.append("| \(label) | timed out |||||||"); continue }
             traces.append(t)
             let tools = t.tools.isEmpty ? "–" : t.tools.map { "\($0.name) \(s($0.ms))" }.joined(separator: ", ")
             let cards = m.turns.last?.cards.count ?? 0
             rows.append("| \(label) | \(s(t.sentMs)) | \(s(t.firstEventMs)) | \(s(t.firstWordMs)) | \(tools) | \(s(t.cardMs)) | \(s(t.totalMs)) | \(t.failed ? "FAILED" : cards > 0 ? "card" : "ok") |")
-            answers += "## \(label)\nQ: \(text)\nA: \(m.turns.last?.reply ?? "")\nCards: \((m.turns.last?.cards ?? []).map { "\($0.kind) \($0.title ?? "")" }.joined(separator: ", "))\nSteps: \((m.turns.last?.steps ?? []).joined(separator: " → "))\n\n"
+            answers += "## \(label)\nQ: \(text)\nA: \(m.turns.last?.reply ?? "")\nCards: \((m.turns.last?.cards ?? []).map { "\($0.kind) \($0.title ?? "")" }.joined(separator: ", "))\nSteps: \((m.turns.last?.steps ?? []).joined(separator: " → "))\nPlan: \(m.turns.last?.plan.map { "\($0)" } ?? "none")\nCheck: \(m.turns.last?.check.map { "\($0)" } ?? "none")\nLesson: \(m.turns.last?.lesson ?? "none")\n\n"
             Log.line("bench: \(label) done in \(t.totalMs ?? -1) ms")
         }
         let totals = traces.compactMap(\.totalMs).sorted(), words = traces.compactMap(\.firstWordMs).sorted()

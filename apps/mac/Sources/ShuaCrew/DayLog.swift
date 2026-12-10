@@ -31,6 +31,15 @@ final class DayLog {
         if unsaved >= 8 { save() }
     }
 
+    /// A call that ended or a quick note saved: both show on the evening card.
+    func count(meeting: Bool) {
+        guard Prefs.shared.dayReview, !Guest.on, ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil else { return }
+        let today = DayReview.day(Date())
+        if tally.day != today { tally = DayTally(day: today) }
+        if meeting { tally.meetings = (tally.meetings ?? 0) + 1 } else { tally.notes = (tally.notes ?? 0) + 1 }
+        save()
+    }
+
     func save() {
         unsaved = 0
         guard let d = try? JSONEncoder().encode(tally) else { return }

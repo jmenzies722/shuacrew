@@ -104,6 +104,7 @@ final class Glances {
         case .ended(let minutes):
             notch.endActivity("meeting")
             Log.line("meeting mode: ended after \(minutes) min")
+            if minutes >= 1 { DayLog.shared.count(meeting: true) }
             if minutes >= 3 {
                 glance(LiveActivity(id: "meeting-notes", symbol: "note.text", title: "Notes for \(meetingTitle)?", detail: "\(minutes) min · tap and Shua starts them", short: "Notes", tint: .yellow,
                                     ask: "My call \"\(meetingTitle)\" just ended after \(minutes) minutes. Make a note in Notes titled with its name and today's date, with the attendees from my calendar if you can find them and empty Decisions and Action items sections, then open it."), seconds: 45)
@@ -241,6 +242,7 @@ enum QuickNote {
             return error == nil
         }.value
         Log.line("quick note: \(ok ? "saved" : "Notes didn't take it")")
+        if ok { DayLog.shared.count(meeting: false) }
         return ok ? "Noted." : nil
     }
 }

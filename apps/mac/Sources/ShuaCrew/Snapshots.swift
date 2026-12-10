@@ -437,6 +437,7 @@ enum Snapshots {
             if let day = AnswerCard(["kind": "brief", "title": "Rest of today", "subtitle": "Thursday, 10 December", "items": [
                 ["title": "Design review", "detail": "3:00 – 3:30 PM · Zoom", "symbol": "record.circle"], ["title": "Dentist", "detail": "5:15 – 6:00 PM · High St", "symbol": "calendar"]]]) {
                 await pause(500); _ = notch.showSheet(day, force: true); await pause(1100); await shot(notch, "\(base)-day-plan.png"); m.dismissBrief()
+                await pause(500); _ = notch.showTips(); await pause(1100); await shot(notch, "\(base)-tips.png"); m.dismissBrief()
             }
             notch.frozen = was; await pause(400)
         }

@@ -251,7 +251,8 @@ struct BriefSheet: View {
         VStack(spacing: 10) {
             AnswerCardView(card: card, handlers: CardHandlers(ask: { q in m.dismissBrief(); m.submit(q) }, timer: { s, l in m.startTimer(s, l) }))
             HStack(spacing: 8) {
-                Chip(symbol: "bubble.left.fill", text: "Ask about my day") { m.dismissBrief(); m.submit("Tell me more about my day: what should I do first?") }
+                // The same sheet shows "Try saying", which isn't about your day.
+                if card.title != "Try saying" { Chip(symbol: "bubble.left.fill", text: "Ask about my day") { m.dismissBrief(); m.submit("Tell me more about my day: what should I do first?") } }
                 Spacer(minLength: 0)
                 Button { m.dismissBrief() } label: {
                     Text("Done").font(Theme.font(12, .semibold)).foregroundStyle(Theme.ink)

@@ -20,6 +20,7 @@ public enum QuickCommand: Equatable, Sendable {
     case note(String)             // straight into Notes, with where you were
     case guest(Bool)              // guest mode on/off
     case day                      // the rest of today, as a sheet
+    case tips                     // what you can say, as a sheet
 
     public static func parse(_ raw: String) -> QuickCommand? {
         var s = raw.lowercased()
@@ -50,6 +51,7 @@ public enum QuickCommand: Equatable, Sendable {
         switch s {
         case "guest mode", "guest mode on", "turn on guest mode", "start guest mode": return .guest(true)
         case "guest mode off", "turn off guest mode", "end guest mode", "stop guest mode": return .guest(false)
+        case "what can i say", "what can you do", "what can i ask", "what can i ask you", "tips", "help": return .tips
         case "my day", "show my day", "what's left today", "what's on today", "rest of my day", "what's next today": return .day
         case "pause", "pause the music", "pause music", "pause it", "stop the music", "stop music", "pause the song": return .media("pause")
         case "play", "resume", "play music", "resume music", "resume the music", "unpause", "play the music", "keep playing": return .media("play")

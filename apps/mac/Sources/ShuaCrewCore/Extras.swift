@@ -98,6 +98,28 @@ public enum WeekWrap {
     }
 }
 
+/// Things worth knowing you can say: one list for the notch's "what can I say" sheet and the app's Home.
+public enum Tips {
+    public static let all: [(say: String, does: String, symbol: String)] = [
+        ("My day", "The rest of today's calendar, as a sheet", "calendar"),
+        ("Note that the landlord called", "Straight into Notes, with the app you were in", "note.text"),
+        ("Focus for 25 minutes", "A timer, and deep-work music if nothing is playing", "timer"),
+        ("Tidy my desk", "Arranges your windows; \"put it back\" undoes it", "rectangle.3.group"),
+        ("Put yourself on the right", "ShuaCrew beside the app you're in", "rectangle.righthalf.inset.filled"),
+        ("Guest mode", "Nothing seen, remembered or saved until you turn it off", "person.fill.questionmark"),
+        ("Undo that", "Reverses the last thing Shua did", "arrow.uturn.backward"),
+    ]
+    /// Chips for the empty notch: the two everyday ones, then four that change with the day so the rest get seen.
+    public static func chips(day: Int) -> [(symbol: String, text: String)] {
+        let fixed: [(String, String)] = [("eye", "What's on my screen?"), ("calendar", "My day")]
+        let pool: [(String, String)] = [("music.note", "Play something chill"), ("timer", "Focus for 25 minutes"), ("rectangle.3.group", "Tidy my desk"),
+                                        ("folder", "Tidy my Downloads"), ("moon", "Dark mode on"), ("doc.text.magnifyingglass", "Summarize this page"),
+                                        ("questionmark.circle", "What can I say?"), ("sun.max", "Brief me")]
+        let start = ((day % pool.count) + pool.count) % pool.count
+        return (fixed + (0..<4).map { pool[(start + $0 * 3) % pool.count] }).map { (symbol: $0.0, text: $0.1) }
+    }
+}
+
 public enum QuickNoteText {
     /// The note as Notes wants it: the words, then where you were when you said them.
     public static func html(_ text: String, app: String, window: String, when: String) -> String {
