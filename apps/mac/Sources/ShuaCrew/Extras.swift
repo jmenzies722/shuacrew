@@ -70,9 +70,9 @@ final class DropHost<Content: View>: NSHostingView<Content> {
 
 /// A soft beat for the music visuals (a steady pulse, not read from the audio).
 enum Pulse {
-    /// 0…1, peaking on each beat and falling away quickly, like a kick drum.
+    /// 0…1, swelling to each beat and easing back: smooth all the way round (a kick-drum snap read as a flicker).
     static func value(_ t: TimeInterval, bpm: Double = 112) -> CGFloat {
         let phase = (t * bpm / 60).truncatingRemainder(dividingBy: 1)
-        return CGFloat(pow(1 - phase, 3.2))
+        return CGFloat(pow(0.5 + 0.5 * cos(2 * .pi * phase), 2))
     }
 }

@@ -269,9 +269,9 @@ enum SparkHands {
     nonisolated static func media(_ a: [String: Any]) -> (ok: Bool, message: String) {
         let command = a["command"] as? String ?? "toggle"
         if command.hasPrefix("volume") {
-            let level = max(0, min(100, Int(a["level"] as? Double ?? (command == "volume_up" ? -1 : command == "volume_down" ? -2 : 50))))
-            let script = level == -1 ? "set volume output volume ((output volume of (get volume settings)) + 12)" : level == -2 ? "set volume output volume ((output volume of (get volume settings)) - 12)" : "set volume output volume \(level)"
-            return runResult(script) != nil ? (true, "Volume \(level >= 0 ? "\(level)%" : command == "volume_up" ? "up" : "down")") : (false, "Couldn't change the volume.")
+            let step = command == "volume_up" ? 12 : command == "volume_down" ? -12 : 0
+            let level = step == 0 ? max(0, min(100, Int(a["level"] as? Double ?? 50))) : nil
+            return volume(level: level, delta: step)
         }
         if command == "mute" { return runResult("set volume with output muted") != nil ? (true, "Muted") : (false, "Couldn't mute.") }
         let asked = ["spotify": "Spotify", "music": "Music"][(a["app"] as? String ?? "").lowercased()]
@@ -504,9 +504,9 @@ enum SparkHands {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); p.arguments = ["displaysleepnow"]
             return (try? p.run()) != nil ? (true, "Display sleeping") : (false, "Couldn't sleep the display.")
         case "volume", "volume_up", "volume_down":
-            let level = max(0, min(100, a["level"] as? Int ?? 50))
-            let script = a["what"] as? String == "volume" ? "set volume output volume \(level)" : "set volume output volume ((output volume of (get volume settings)) \(a["what"] as? String == "volume_up" ? "+" : "-") 12)"
-            return run(script) ? (true, a["what"] as? String == "volume" ? "Volume \(level)%" : "Volume \(a["what"] as? String == "volume_up" ? "up" : "down")") : (false, "Couldn't change the volume.")
+            let what = a["what"] as? String
+            let level = (a["level"] as? Int) ?? (a["level"] as? Double).map { Int($0) } ?? 50
+            return volume(level: what == "volume" ? max(0, min(100, level)) : nil, delta: what == "volume_up" ? 12 : what == "volume_down" ? -12 : 0)
         case "mute":
             let on = a["on"] as? Bool ?? true
             return run("set volume output muted \(on)") ? (true, on ? "Muted" : "Unmuted") : (false, "Couldn't change mute.")
@@ -668,6 +668,16 @@ enum SparkHands {
         let ids = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         return ids.contains("com.spotify.client") ? "Spotify" : ids.contains("com.apple.Music") ? "Music" : nil
     }
+    /// Volume goes where the sound is: the HomePod/AirPlay speakers Music is playing to, or else this Mac's output
+    /// (which already covers Bluetooth speakers and AirPods connected to it).
+    nonisolated static func volume(level: Int?, delta: Int) -> (ok: Bool, message: String) {
+        if let speakers = RemoteSpeakers.change(level: level, delta: delta) { return (true, "Volume: \(speakers)") }
+        let script = level.map { "set volume output volume \($0)" } ?? "set volume output volume ((output volume of (get volume settings)) + (\(delta)))"
+        guard run(script) else { return (false, "Couldn't change the volume.") }
+        let now = runResult("output volume of (get volume settings)") ?? "?"
+        return (true, "Volume \(now)%\(AudioOutputs.current().map { " on \($0.name)" } ?? "")")
+    }
+
     @discardableResult nonisolated private static func run(_ source: String) -> Bool { runResult(source) != nil }
     nonisolated private static func runResult(_ source: String) -> String? {
         var error: NSDictionary?

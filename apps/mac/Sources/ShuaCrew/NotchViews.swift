@@ -62,7 +62,7 @@ struct Bars: View {
     var music: Bool
     var tint: Color? = nil
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: activity == .idle && !music)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: activity == .idle && !music)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { i in
@@ -75,13 +75,21 @@ struct Bars: View {
         }
     }
     private func height(_ i: Int, _ t: Double) -> CGFloat {
-        let phase = Double(i) * 0.9
         switch activity {
-        case .listening: return 3 + CGFloat(level) * 13 * CGFloat(0.55 + 0.45 * abs(sin(t * 9 + phase)))
-        case .speaking: return 4 + 10 * CGFloat(abs(sin(t * 6.5 + phase)))
+        case .listening: return 3 + CGFloat(level) * 13 * CGFloat(0.55 + 0.45 * Self.flow(i, t, speed: 4.2))
+        case .speaking: return 4 + 10 * CGFloat(Self.flow(i, t, speed: 3.4))
         case .thinking: return 3 + 9 * CGFloat(max(0, sin(t * 5 - Double(i) * 0.7)))
-        case .idle: return music ? 3 + 9 * CGFloat(abs(sin(t * 3.2 + phase * 1.3))) : 3
+        case .idle: return music ? 3 + 10 * CGFloat(Self.flow(i, t, speed: 2.2)) : 3
         }
+    }
+
+    /// 0…1, smooth everywhere: two sine waves at unrelated speeds travelling across the bars, so the row ripples
+    /// like a wave instead of every bar bouncing off the floor (abs(sin) has a hard corner at zero, which reads as a pulse).
+    static func flow(_ i: Int, _ t: Double, speed: Double) -> Double {
+        let x = Double(i)
+        let a = 0.5 + 0.5 * sin(t * speed - x * 0.85)
+        let b = 0.5 + 0.5 * sin(t * speed * 1.618 + x * 1.37 + 1.1)
+        return 0.15 + 0.85 * (0.62 * a + 0.38 * b)
     }
 }
 
@@ -460,7 +468,8 @@ struct QuickActions: View {
     ]
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(actions, id: \.1) { a in
+            // A running timer takes the focus chip's place, so the row never overflows and truncates labels.
+            ForEach(actions.filter { m.timer == nil || $0.0 != "timer" }, id: \.1) { a in
                 Chip(symbol: a.0, text: a.1) { m.submit(a.2) }
             }
             if let t = m.timer {
@@ -541,12 +550,33 @@ struct Suggestions: View {
         ("folder", "Tidy my Downloads"), ("moon", "Dark mode on"), ("doc.text.magnifyingglass", "Summarize this page"),
     ]
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(ideas, id: \.1) { idea in Chip(symbol: idea.0, text: idea.1) { m.submit(idea.1) } }
-            }
+        // Only whole chips: the ones that don't fit are left out rather than cut off at the edge.
+        FitRow(spacing: 6) {
+            ForEach(ideas, id: \.1) { idea in Chip(symbol: idea.0, text: idea.1) { m.submit(idea.1) } }
         }
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+    }
+}
+
+/// A single row that shows its children in order and drops (hides) every one from the first that wouldn't fit.
+struct FitRow: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        return CGSize(width: proposal.width ?? subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width + spacing }, height: height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var full = false
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if full || x + size.width > bounds.maxX + 0.5 {
+                full = true
+                view.place(at: CGPoint(x: -10_000, y: bounds.midY), anchor: .leading, proposal: .zero) // off-panel, unclickable
+                continue
+            }
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+        }
     }
 }
 
@@ -559,7 +589,7 @@ struct Chip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.accent)
-                Text(text).font(Theme.font(12, .medium)).foregroundStyle(Theme.ink.opacity(0.9)).lineLimit(1)
+                Text(text).font(Theme.font(12, .medium)).foregroundStyle(Theme.ink.opacity(0.9)).lineLimit(1).fixedSize()
             }
             .padding(.horizontal, 11).frame(height: 28)
             .background(Capsule().fill(hover ? Color.white.opacity(0.13) : Color.white.opacity(0.07)))

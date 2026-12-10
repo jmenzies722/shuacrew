@@ -31,7 +31,8 @@ enum Snapshots {
         await shot(notch, "\(base)-open.png")
         let question = ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_ASK"] ?? "Which app am I using right now, and what's playing in Music, if anything?"
         let started = Date()
-        notch.ask(question, spoken: false)
+        // SHUACREW_SNAPSHOT_SPOKEN=1 asks as if spoken, so the reply is read aloud (checks the voice end to end).
+        notch.ask(question, spoken: ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_SPOKEN"] != nil)
         while m.turns.last?.done != true, Date().timeIntervalSince(started) < 60 { try? await Task.sleep(for: .milliseconds(200)) }
         try? await Task.sleep(for: .milliseconds(600))
         await shot(notch, "\(base)-chat.png")

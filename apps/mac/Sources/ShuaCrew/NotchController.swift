@@ -26,6 +26,7 @@ final class NotchController {
     private var spokenTurn = false
     private let ducker = Ducker()
     private var duckWatch: AnyCancellable?
+    private var muteWatch: AnyCancellable?
     private var restoreWork: DispatchWorkItem?
     private var screen: NSScreen = NSScreen.main ?? NSScreen.screens[0]
     private static let canvas = CGSize(width: 760, height: 560)
@@ -67,6 +68,12 @@ final class NotchController {
         SettingsWindow.shared.voice = voice
         Prefs.shared.onBrainChange = { [weak brain] in brain?.restart() }
         MacProfile.shared.onLearned = { [weak brain] in brain?.reset() }
+        // The speech engine reads mute from here: the notch button, menu and Settings all flip model.muted.
+        muteWatch = model.$muted.removeDuplicates().sink { [weak self] muted in
+            guard let self else { return }
+            self.voice.muted = muted
+            if muted { self.voice.stopSpeaking() }
+        }
         wire()
     }
 
@@ -429,8 +436,10 @@ final class NotchController {
             model.turns[i].reply += text
             model.turns[i].step = nil
             if speak { voice.speak(streaming: text) } else if model.activity != .speaking { model.activity = .thinking("Answering") }
-        case .tool(_, let label):
+        case .tool(let name, let label):
             if model.turns[i].steps.last != label { model.turns[i].steps.append(label) }
+            // The backup login takes up to a minute to warm: say so, so a spoken question isn't met with silence.
+            if name == "account" && speak { voice.speak(streaming: "One sec, I'm switching to your backup account.\n") }
             model.turns[i].step = label
             // A new step after words: start the next part of the reply on its own line.
             if !model.turns[i].reply.isEmpty && !model.turns[i].reply.hasSuffix("\n") { model.turns[i].reply += "\n\n" }
@@ -452,6 +461,9 @@ final class NotchController {
             model.turns[i].done = true
             ChatHistory.shared.add(model.turns[i])
             model.turns[i].step = nil
+            Log.line("turn failed: \(message.prefix(160))")
+            // A spoken question gets a spoken answer, even when it's a failure: silence reads as "voice is broken".
+            if speak { voice.flush(); voice.speak(streaming: "Sorry, I couldn't finish that one.\n") }
             if !voice.speaking { model.activity = .idle }
         }
     }

@@ -115,10 +115,10 @@ final class NeuralVoice: NSObject, AVAudioPlayerDelegate {
     private func playNext() {
         guard !clips.isEmpty else { player = nil; settle(); return }
         let wav = clips.removeFirst()
-        guard let p = try? AVAudioPlayer(data: wav) else { playNext(); return }
+        guard let p = try? AVAudioPlayer(data: wav) else { Log.line("voice: couldn't open a Kokoro clip"); playNext(); return }
         p.delegate = self
         player = p
-        p.play()
+        if !p.play() { Log.line("voice: a Kokoro clip wouldn't play"); player = nil; playNext() }
     }
 
     private func settle() {

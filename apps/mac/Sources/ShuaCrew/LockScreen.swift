@@ -172,7 +172,6 @@ struct LockCard: View {
                         .frame(width: 38, height: 38)
                         .background(Circle().fill(Theme.glow))
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-                        .shadow(color: Theme.accent.opacity(0.6), radius: listening ? 14 : 8)
                         .scaleEffect(listening ? 1 + CGFloat(notch.level) * 0.18 : 1)
                 }
                 .buttonStyle(PressStyle()).help(listening ? "Done" : "Talk to Shua")
@@ -219,7 +218,8 @@ struct LockGlass: View {
     var style: Prefs.CardStyle
     var tint: Color
     var radius: CGFloat = 34
-    var shadow = true
+    /// Off on the lock screen: the card sits flat on the wallpaper.
+    var shadow = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)

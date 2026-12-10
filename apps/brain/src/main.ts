@@ -5,7 +5,7 @@
 
 import http from "node:http";
 import { execFile } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
@@ -23,6 +23,8 @@ const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude
 const CLAUDE_DIR = process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2");
 /** A second Claude login, used only while the main one is out of usage (the app passes it when it's turned on). */
 const BACKUP_DIR = process.env.SHUA_CLAUDE_BACKUP_DIR ?? "";
+/** When the backup switch ends (survives restarts). */
+const BACKUP_STATE = join(process.env.SHUACREW_HOME ?? join(homedir(), ".shuacrew"), "backup-account.json");
 /** How a plan running out shows up: an error tag on the reply, or the CLI's own "limit" text. */
 const OUT_OF_USAGE = /usage limit|limit reached|hit your limit|rate.?limit|out of (extra )?usage|credit balance|quota/i;
 
@@ -224,6 +226,15 @@ class Conversation {
   /** Which login this conversation uses: the main plan, or the backup while the main one is out. */
   private dir = CLAUDE_DIR;
   private backupUntil = 0;
+
+  constructor() {
+    // Remember a switch to the backup across restarts: otherwise every relaunch tries the spent main plan first and
+    // the first question waits a minute for the backup to warm up.
+    try {
+      const until = Number(JSON.parse(readFileSync(BACKUP_STATE, "utf8")).until);
+      if (BACKUP_DIR && until > Date.now()) { this.dir = BACKUP_DIR; this.backupUntil = until; log("still on the backup account until", new Date(until).toISOString()); }
+    } catch { /* no saved switch */ }
+  }
   private limited = false;
   private lastAsk?: { content: SDKUserMessage["message"]["content"]; locked: boolean; retried: boolean };
 
@@ -356,6 +367,7 @@ class Conversation {
     log("main account is out of usage: switching to the backup account");
     this.dir = BACKUP_DIR;
     this.backupUntil = Date.now() + 5 * 3600_000;
+    try { writeFileSync(BACKUP_STATE, JSON.stringify({ until: this.backupUntil }), { mode: 0o600 }); } catch { /* best effort */ }
     turn.send({ type: "tool", name: "account", label: "Switching to your backup account" });
     const old = this.q;
     this.q = undefined;

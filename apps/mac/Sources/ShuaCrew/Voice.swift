@@ -177,6 +177,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        Log.line("voice: say \(Self.natural && neural.ready ? "kokoro" : "mac") \(clean.count) chars")
         if Self.natural && neural.ready {
             neural.say(clean)
             return

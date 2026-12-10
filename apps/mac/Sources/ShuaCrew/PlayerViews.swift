@@ -19,7 +19,7 @@ struct PlayerCard: View {
                     TimelineView(.animation(minimumInterval: 1 / 30, paused: !p.playing)) { ctx in
                         let beat = p.playing ? Pulse.value(ctx.date.timeIntervalSinceReferenceDate) : 0
                         CoverArt(image: p.art, size: cover, radius: cover * 0.22)
-                            .shadow(color: p.tint.opacity(Prefs.shared.glowFromArtwork ? 0.4 + 0.35 * beat : 0), radius: 12 + 10 * beat, y: 4)
+                            .shadow(color: p.tint.opacity(Prefs.shared.glowFromArtwork && place == .notch ? 0.4 + 0.35 * beat : 0), radius: 12 + 10 * beat, y: 4) // flat on the lock screen
                             .scaleEffect((p.playing ? 1 : 0.94) + beat * 0.025)
                     }
                     .animation(Theme.spring, value: p.playing)
