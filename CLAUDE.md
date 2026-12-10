@@ -225,6 +225,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   (it writes a real rule to `lessons.json`: remove it after); run with `SHUACREW_CLICK_DRY=1` for click asks.
 - Streaming frames (2026-12-10): the cost while an answer is written is not the text (slowing its timeline to 8 a
   second changed nothing) but the glass growing: with `Theme.spring` on `talkHeight` the panel never came to rest
-  between lines. While a turn is streaming the height eases for 0.12 s per line instead; the spring is kept for every
-  other height change. Dropped frames went from 52-178 of ~700 (run to run) to a steady 23-27. Measure three runs
-  before believing one: a single run varies by 3x.
+  between lines. While words are arriving (`model.writing`, cleared 0.35 s after the last piece) the height eases for
+  0.12 s per line; everything else keeps the spring (a card arriving on the short ease dropped ~30 frames). Model
+  updates are gathered to ~10 a second. A/B over interleaved runs: ~69 dropped of ~680 before, ~32 after. One run
+  varies by 3x: compare several. `SHUACREW_FRAMES_GAP=<ms>` sets when the test's card arrives (default 600).

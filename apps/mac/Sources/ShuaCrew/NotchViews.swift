@@ -247,8 +247,9 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.playing == nil)
         // While an answer is being written a new line lands several times a second: the long spring would never
         // come to rest, and the glass (gradients, rim, shadow) would be redrawn on every frame of it. A short ease per
-        // line settles between lines; the spring is for everything else that changes the height.
-        .animation(m.turns.last.map { !$0.done && !$0.reply.isEmpty } == true ? .easeOut(duration: 0.12) : Theme.spring, value: m.talkHeight)
+        // line settles between lines; the spring is for everything else that changes the height (a card arriving with
+        // the short ease dropped frames, so `writing` is only true while words are actually arriving).
+        .animation(m.writing ? .easeOut(duration: 0.12) : Theme.spring, value: m.talkHeight)
         .animation(.spring(response: 0.38, dampingFraction: 0.68), value: m.dropHover)
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: m.swallowing)
         .animation(.easeOut(duration: 0.18), value: m.gaze)

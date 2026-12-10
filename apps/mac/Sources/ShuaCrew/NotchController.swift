@@ -1399,6 +1399,7 @@ final class NotchController {
     // so pieces are gathered and applied about 10 times a second (each one redraws the whole notch); the letter-by-letter reveal smooths the rest.
     private var replyBuffer = ""
     private var replyFlush: DispatchWorkItem?
+    private var writingOff: DispatchWorkItem?
 
     func feed(_ text: String) {
         guard let i = model.turns.indices.last else { return }
@@ -1423,6 +1424,11 @@ final class NotchController {
         replyBuffer = ""
         guard let i = model.turns.indices.last else { return }
         model.turns[i].reply += text
+        if !model.writing { model.writing = true }
+        writingOff?.cancel()
+        let off = DispatchWorkItem { [weak self] in if self?.model.writing == true { self?.model.writing = false } }
+        writingOff = off
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: off)
         if model.turns[i].step != nil { model.turns[i].step = nil }
     }
 
