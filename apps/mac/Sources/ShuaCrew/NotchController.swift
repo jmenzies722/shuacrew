@@ -604,6 +604,7 @@ final class NotchController {
         if let want, let name = profiles.first(where: { $0.caseInsensitiveCompare(want) == .orderedSame }) {
             Log.line("focus: dock → \(DockControl.perform(["op": "apply_profile", "name": name]).message)")
         }
+        if let new { Desk.focusChanged(to: new.name) } // a window layout named after the Focus
         if let new, !model.locked {
             set(.peek); scheduleCollapse()
         }

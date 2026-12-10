@@ -3,7 +3,7 @@
  * the fast model; anything that acts on the Mac, touches the owner's apps, needs research or reads like real work
  * stays on the main one. When unsure, the main model: a slow right answer beats a fast wrong one.
  */
-const WORK = /\b(open|close|quit|click|type|press|scroll|drag|run|install|delete|remove|move|rename|copy|paste|send|text|email|mail|message|call|reply|draft|write|rewrite|edit|fix|build|code|deploy|commit|book|order|buy|pay|schedule|remind|calendar|meeting|inbox|notion|linear|drive|slack|file|folder|download|dock|undo|search|look up|find|research|compare|latest|newest|news|price|weather|score|today|tomorrow|tonight|yesterday|this week|plan|summari[sz]e|analy[sz]e|review|teach|lesson|quiz|learn|remember|forget|timer|task|background|prompt|formali[sz]e|step by step|and then|after that)\b/i;
+const WORK = /\b(open|close|quit|click|type|press|scroll|drag|run|install|delete|remove|move|rename|copy|paste|send|text|email|mail|message|call|reply|draft|write|rewrite|edit|fix|build|code|deploy|commit|book|order|buy|pay|schedule|remind|calendar|meeting|inbox|notion|linear|drive|slack|file|folder|download|dock|desk|windows?|tidy|layout|undo|search|look up|find|research|compare|latest|newest|news|price|weather|score|today|tomorrow|tonight|yesterday|this week|plan|summari[sz]e|analy[sz]e|review|teach|lesson|quiz|learn|remember|forget|timer|task|background|prompt|formali[sz]e|step by step|and then|after that)\b/i;
 
 export type RouteInput = { text: string; files?: number; selection?: boolean; locked?: boolean; remote?: boolean };
 

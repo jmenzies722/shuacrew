@@ -16,6 +16,8 @@ final class UndoLog {
         case file(path: String, backup: String?)
         /// The Dock before Shua changed it (a `defaults export` of com.apple.dock).
         case dock(backup: String)
+        /// Windows Shua arranged (Desk keeps where they were).
+        case desk
     }
 
     private var changes: [(at: Date, change: Change, what: String)] = []
@@ -55,6 +57,8 @@ final class UndoLog {
             try? await Task.sleep(for: .milliseconds(150))
             _ = SparkHands.act(["type": "key", "keys": "cmd+z"], screen: NSScreen.main ?? NSScreen.screens[0])
             return "Undid the typing in \(name)."
+        case .desk:
+            return Desk.putBack().message
         case .dock(let backup):
             return await DockControl.restoreChecked(backup) ? "Put the Dock back the way it was." : "I tried to put the Dock back, but it didn't take. It's still changed."
         case .file(let path, let backup):

@@ -209,6 +209,9 @@ final class ActionServer {
                 return ["ok": false, "message": "I changed the Dock's settings, but the Dock didn't take the change. Say it didn't work; don't claim it's done."]
             }
             return ["ok": r.ok, "message": r.message]
+        case "desk":
+            let r = Desk.perform(a)
+            return ["ok": r.ok, "message": r.message]
         case "live":
             let id = "brain:" + ((a["id"] as? String) ?? (a["title"] as? String) ?? "activity").lowercased()
             if (a["op"] as? String) == "end" { onLive(id, nil); return ["ok": true, "message": "Ended."] }

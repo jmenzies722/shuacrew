@@ -308,6 +308,7 @@ enum Snapshots {
             await pause(900)
             for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; await pause(400) }
         }
+        Log.line(Desk.rehearse())
         SettingsWindow.shared.hide()
         Log.line("design snapshots written to \(base)-*.png")
     }
