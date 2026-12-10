@@ -74,26 +74,29 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
 
     func listen(patience: TimeInterval = 8) {
         guard !listening else { return }
+        let t0 = CFAbsoluteTimeGetCurrent()
         self.patience = patience
         stopSpeaking()
         guard let recognizer, recognizer.isAvailable else { onFinished?(""); return }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
+        request.contextualStrings = Whisper.words
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
         self.request = request
         words = ""
-        lastChange = Date()
+        lastChange = Date(); lastLoud = .distantPast; loudPeak = 0
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
+        let t1 = CFAbsoluteTimeGetCurrent()
         let recorder = Whisper.enabled ? SpeechRecorder(input: format) : nil
         self.recorder = recorder
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer)
             recorder?.append(buffer)
             let level = Self.rms(buffer)
-            Task { @MainActor in self?.onLevel?(level) }
+            Task { @MainActor in self?.onLevel?(level); self?.heardLevel(level) }
         }
         do {
             engine.prepare()
@@ -105,6 +108,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             return
         }
         listening = true
+        Log.line("mic: listening \(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)) ms after the ask to listen (input ready \(Int((t1 - t0) * 1000)) ms, engine start \(Int((CFAbsoluteTimeGetCurrent() - t1) * 1000)) ms)")
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let final = result?.isFinal ?? false
@@ -120,7 +124,10 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
                 guard let self, self.listening else { return }
                 let quiet = Date().timeIntervalSince(self.lastChange)
                 if self.held { if quiet > 60 { self.finish() }; return }
-                if (!self.words.isEmpty && quiet > 1.1) || (self.words.isEmpty && quiet > self.patience) { self.finish() }
+                // Apple's live words lag and miss quiet ones: while your voice is still clearly there the turn stays
+                // open (up to 1.5 s more), so the end of a sentence isn't cut off before Whisper reads it.
+                let voiced = Date().timeIntervalSince(self.lastLoud) < 0.6
+                if (!self.words.isEmpty && quiet > 1.1 && (!voiced || quiet > 2.6)) || (self.words.isEmpty && quiet > self.patience) { self.finish() }
             }
         }
     }
@@ -142,12 +149,31 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         recorder = nil
         // Apple's recognizer doubles as the voice detector: nothing heard means nothing said (Whisper would invent a
         // "Thank you." from room noise). Otherwise Whisper's more accurate reading of the same audio wins.
-        guard !heard.isEmpty, Whisper.enabled, Whisper.shared.ready else { onFinished?(heard); return }
+        // An instant command (volume, music, a timer…) is already understood: it doesn't wait a second for Whisper.
+        guard !heard.isEmpty, Whisper.enabled, Whisper.shared.ready, !isInstant(heard) else { onFinished?(heard); return }
         Task { @MainActor in
             let better = await Whisper.shared.transcribe(audio)
             if let better, better != heard { self.onWords?(better) }
             self.onFinished?(better ?? heard)
         }
+    }
+
+    /// True when what was heard can run without the brain (set by the notch).
+    var isInstant: (String) -> Bool = { _ in false }
+
+    /// Touch the mic's input ahead of time. The first touch after launch (or a new mic) takes ~160 ms on the main
+    /// thread; done while the keys are still going down, listening starts without that wait. Doesn't open the mic.
+    func warm() {
+        guard !listening else { return }
+        _ = engine.inputNode.outputFormat(forBus: 0)
+    }
+
+    private var lastLoud = Date.distantPast
+    private var loudPeak: Float = 0
+    /// Voice-level sound: at least half of this turn's loudest, so steady room noise or music doesn't count.
+    private func heardLevel(_ level: Float) {
+        loudPeak = max(loudPeak * 0.999, level)
+        if level > 0.06, level > loudPeak * 0.5 { lastLoud = Date() }
     }
 
     func cancelListening() {

@@ -20,7 +20,18 @@ final class Whisper {
     /// `shua.whisperWords` default, comma-separated.
     static var vocabulary: String {
         let extra = UserDefaults.standard.string(forKey: "shua.whisperWords") ?? ""
-        return "Shua, ShuaCrew, NetShua, Brazework, HomePod, AirPods, Claude, Kokoro, Spotify, Apple Music. \(extra)"
+        return "Hey Shua. Shua, ShuaCrew, NetShua, Brazework, HomePod, AirPods, Claude, Kokoro, Spotify, Apple Music\(learned.isEmpty ? "" : ", " + learned.joined(separator: ", ")). \(extra)"
+    }
+
+    /// App and people names from what Shua learned about this Mac, read once per launch.
+    static let learned: [String] = {
+        guard let profile = try? String(contentsOfFile: NSHomeDirectory() + "/.shuacrew/mac-profile.md", encoding: .utf8) else { return [] }
+        return HeyShua.vocabulary(profile: profile)
+    }()
+
+    /// Words for Apple's live recognizer to favour.
+    static var words: [String] {
+        ["Shua", "Hey Shua", "ShuaCrew", "NetShua", "Brazework", "HomePod", "AirPods", "Claude", "Spotify"] + learned
     }
 
     /// A fixed port: a server left by the last launch is reused instead of loading the model twice.
@@ -84,11 +95,16 @@ final class Whisper {
         }
         field("response_format", "json")
         field("temperature", "0")
+        // Five candidates kept instead of one: measured here it fixed wrong word endings for about 0.07 s more.
+        field("beam_size", "5")
+        field("best_of", "5")
         field("prompt", Self.vocabulary)
         body += Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8)
-        body += WhisperAudio.wav(samples)
+        // A third of a second of quiet at each end: Whisper drops or invents words on clips that start or stop hard.
+        let quiet = [Float](repeating: 0, count: 16_000 / 3)
+        body += WhisperAudio.wav(quiet + samples + quiet)
         body += Data("\r\n--\(boundary)--\r\n".utf8)
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(Self.port)/inference")!, timeoutInterval: 6)
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(Self.port)/inference")!, timeoutInterval: 6 + Double(samples.count) / 16_000 * 0.4)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body

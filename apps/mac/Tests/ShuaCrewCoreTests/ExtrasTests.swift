@@ -80,4 +80,46 @@ import Testing
         for _ in 0..<400 { _ = g.apply(0.05) }  // a cough doesn't flatten what follows for long
         #expect(g.apply(0.05) > 0.6)
     }
+
+    @Test func spokenAsksStayMinimal() {
+        #expect(!WorkAware.opensChat(spoken: true, minimal: true, muted: false))
+        #expect(WorkAware.opensChat(spoken: true, minimal: true, muted: true))   // muted: the chat is the only answer
+        #expect(WorkAware.opensChat(spoken: false, minimal: true, muted: false)) // typed: you opened it
+        #expect(WorkAware.opensChat(spoken: true, minimal: false, muted: false))
+    }
+
+    @Test func heyShua() {
+        #expect(HeyShua.match("Hey Shua what's the weather") == "what's the weather")
+        #expect(HeyShua.match("so anyway hey, Schwa. Play some music") == "Play some music")
+        #expect(HeyShua.match("Hey Shua") == "")
+        #expect(HeyShua.match("hey shoe a set a timer") == "set a timer")
+        #expect(HeyShua.match("hey sure, what's the weather") == nil)
+        #expect(HeyShua.match("I told Shua about it") == nil)
+        #expect(HeyShua.match("hey Shua one thing hey Shua what time is it") == "what time is it")
+    }
+
+    @Test func talkingOverShua() {
+        let spoken = "Tomorrow starts cool at 41 degrees and climbs to 55 by the afternoon, with no rain expected."
+        #expect(BargeIn.novel(heard: "tomorrow starts cool at 41 degrees and climbs", spoken: spoken) == nil)
+        #expect(BargeIn.novel(heard: "tomorrow starts cold at 41 degrees", spoken: spoken) == nil)          // one misheard word isn't you
+        #expect(BargeIn.novel(heard: "tomorrow starts cool wait what about Saturday", spoken: spoken) == "wait what about Saturday")
+        #expect(BargeIn.novel(heard: "stop", spoken: spoken) == nil)                                           // too short to be sure
+        #expect(BargeIn.novel(heard: "okay stop please", spoken: spoken) == "okay stop please")
+    }
+
+    @Test func ownVoiceIsNotAQuestion() {
+        let spoken = "Tomorrow starts cool at 41 degrees and climbs to 55 by the afternoon, with no rain expected."
+        #expect(BargeIn.echo(heard: "no rain expected", spoken: spoken))
+        #expect(BargeIn.echo(heard: "climbs to 55 by the after noon with no rain expected", spoken: spoken))
+        #expect(!BargeIn.echo(heard: "no", spoken: spoken))
+        #expect(!BargeIn.echo(heard: "what about Saturday", spoken: spoken))
+        #expect(!BargeIn.echo(heard: "and the rain on Sunday morning", spoken: spoken))
+    }
+
+    @Test func wordsWhisperShouldKnow() {
+        let profile = "# This Mac\n## Apps\n- Most used: Xcode, Linear, Arc Browser, 1Password\n## Folders\n- Secret Project\n## People\n- Priya Raman, Devon (devon@example.com)\n"
+        #expect(HeyShua.vocabulary(profile: profile) == ["Most used", "Xcode", "Linear", "Arc Browser", "Priya Raman", "Devon"])
+        #expect(HeyShua.greeted("Hey you up what time is it"))
+        #expect(!HeyShua.greeted("they went home"))
+    }
 }

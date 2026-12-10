@@ -234,3 +234,17 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   after each listen, 0 meaning no sound reached it). The five `Bars`: in the right ear at rest, and beside the status
   text when the notch is open or peeking (the ears hold buttons there, so before this there was no wave at all while
   an answer was spoken). The feature snapshot run says one sentence aloud (`waveCheck`) and logs `wave rehearsal`.
+- Voice, minimal and hands-free (2026-12-10, `Ears.swift`, `ShuaCrewCore/Ears.swift`): a spoken ask stays in the notch
+  (`shua.minimalVoice`, on; `WorkAware.opensChat`, `stayMinimal`): wave in the ear while Shua thinks and talks, then the
+  tucked dot; pointer on the notch, a click or ⌥Space brings the chat down. Confirms, plans and cards still open; muted
+  voice opens the chat. `Ears` is the between-turns listener (one at a time with `Voice`; off while locked, in guest
+  mode, in test runs, and on a Bluetooth mic, which would drop AirPods to call quality): talking over Shua
+  (`shua.bargeIn`, on; `BargeIn.novel`: three words in a row Shua didn't say stop it and become your ask) and "Hey
+  Shua" (`shua.heyShua`, off: the mic stays open, orange dot). Apple's recognizer can't spell "Shua" ("you up",
+  "Sheila") and a custom language model wouldn't build, so Apple only notices a greeting and Whisper confirms the name
+  (`HeyShua.match`). Auto-talk waits 0.7 s and drops Shua's own words coming back through the mic (`BargeIn.echo`).
+  Talk keys: hold is 0.16 s, the mic input is warmed on key-down (`Voice.warm`; log `mic: listening N ms`), instant
+  commands skip the Whisper re-read. Whisper asks use beam 5, a third of a second of quiet at each end, a timeout that
+  grows with length, and a prompt with app and people names from the Mac profile (`HeyShua.vocabulary`); the turn
+  stays open up to 1.5 s more while your voice is still audible. Feature snapshot run: `rehearseMinimal`,
+  `rehearseEars` (`SHUACREW_WAKE_PHRASES="a|@Voice:b"`, synthesised to files, never played), `micCheck`.

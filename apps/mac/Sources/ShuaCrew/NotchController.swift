@@ -19,6 +19,8 @@ final class NotchController {
     private let panel: NotchPanel
     private let brain: Brain
     let voice = Voice()
+    let ears = Ears()
+    private var earsTimer: Timer?
     private let actions: ActionServer
     private var monitors: [Any] = []
     private var hotKeys: [HotKey] = []
@@ -696,6 +698,119 @@ final class NotchController {
 
     /// Back into the notch without touching the answer, the voice or the app in front. A dot in the ear says an
     /// answer is waiting; resting the pointer on the notch (or ⌥Space) brings it back.
+    /// A spoken ask with "keep it minimal" on: the notch stays a notch. Its ears show the wave while Shua thinks and
+    /// talks, then a dot for the waiting answer; resting the pointer there, a click or ⌥Space brings the chat down.
+    private func stayMinimal() {
+        Log.line("minimal: spoken ask stays in the notch")
+        endListenIsland(after: 0.15)
+        withAnimation(Theme.spring) { model.tucked = true }
+        tuckedWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            // Not while Shua is still on it: the dot goes three minutes after the answer, not after the question.
+            guard let self else { return }
+            if self.model.activity != .idle { self.stayMinimal(quiet: true) } else { withAnimation(Theme.spring) { self.model.tucked = false } }
+        }
+        tuckedWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: work)
+    }
+    private func stayMinimal(quiet: Bool) {
+        let work = DispatchWorkItem { [weak self] in withAnimation(Theme.spring) { self?.model.tucked = false } }
+        tuckedWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: work)
+    }
+
+    /// Snapshot runs only: one harmless spoken ask through the real brain with "keep it minimal" on. Reports whether
+    /// the notch stayed closed the whole time, whether the wave's speaking state was seen, and whether the chat came
+    /// down with the answer when asked for.
+    private var noAutoTalk = false
+    private var earsRehearsing = false
+    /// The listening now open was started by auto-talk, right after Shua spoke: its own voice may still be in the room.
+    private var autoListening = false
+    private var echoRetries = 0
+
+    /// Snapshot runs only. "Hey Shua": three phrases are synthesised to sound files (never played) and read by the
+    /// same on-device recognizer. Talking over: Shua says two sentences aloud with its ears open, and nothing may be
+    /// taken for you. Your own voice can't be rehearsed here.
+    func rehearseEars() async -> String {
+        var wake: [String] = []
+        let dir = FileManager.default.temporaryDirectory
+        let phrases = ProcessInfo.processInfo.environment["SHUACREW_WAKE_PHRASES"]?.components(separatedBy: "|") ?? ["Hey Shua, what time is it", "Hey Shua", "Hey Shua, set a timer for five minutes"]
+        for (i, phrase) in phrases.enumerated() {
+            let file = dir.appendingPathComponent("shua-wake-\(i).aiff")
+            let say = Process(); say.executableURL = URL(fileURLWithPath: "/usr/bin/say"); say.arguments = ["-o", file.path] + (phrase.hasPrefix("@") ? ["-v", String(phrase.dropFirst().prefix { $0 != ":" }), String(phrase.drop { $0 != ":" }.dropFirst())] : [phrase])
+            try? say.run(); say.waitUntilExit()
+            let apple = await Ears.transcribe(file: file)
+            let read = HeyShua.greeted(apple) ? await Ears.whisper(file: file) : "(no greeting heard: \(apple))"
+            try? FileManager.default.removeItem(at: file)
+            wake.append("\u{201C}\(read)\u{201D} → \(HeyShua.match(read).map { "\u{201C}\($0)\u{201D}" } ?? "missed")")
+        }
+        let line = "Tomorrow starts cool and climbs to fifty five by the afternoon. No rain is expected, so you can leave the umbrella at home."
+        earsRehearsing = true; ears.dry = true
+        let was = ears.spoken; ears.spoken = { line }
+        ears.set(.barge)
+        let opened = ears.mode == .barge
+        voice.speak(streaming: line + "\n"); voice.flush()
+        var spoke = false
+        for _ in 0..<150 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if voice.speaking { spoke = true } else if spoke { break }
+        }
+        try? await Task.sleep(for: .milliseconds(700))
+        let heard = ears.lastHeard, hit = ears.dryHit
+        ears.set(.off); ears.dry = false; ears.spoken = was; earsRehearsing = false
+        return "ears rehearsal: hey shua \(wake.joined(separator: "; ")). Talking over: ears open \(opened) (bluetooth mic \(Ears.micIsBluetooth())), Shua spoke \(spoke), mic heard \u{201C}\(heard)\u{201D}, taken for you: \(hit ?? "nothing"), echo filter would drop it \(BargeIn.echo(heard: heard, spoken: line))"
+    }
+
+    /// Which way Shua's ears are turned right now. Never while the usual listening has the mic, while locked or in
+    /// guest mode, or in a test run; talking-over only during a spoken answer.
+    private func updateEars() {
+        guard !ears.capturing, !earsRehearsing else { return }
+        let test = ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] != nil
+        var want = Ears.Mode.off
+        if !test, !Ears.micIsBluetooth(), !voice.listening, !model.locked, !model.guest, !model.muted || Prefs.shared.heyShua {
+            if voice.speaking, spokenTurn, Prefs.shared.bargeIn, !model.muted { want = .barge }
+            else if Prefs.shared.heyShua, !voice.speaking, model.activity == .idle, model.dictating == nil { want = .wake }
+        }
+        ears.set(want)
+    }
+
+    /// Snapshot runs only: opens the mic the way the talk keys do, twice, and closes it at once without handing
+    /// anything on. The log's "mic: listening" lines say how long each start held the app up.
+    func micCheck() async {
+        for _ in 0..<2 {
+            voice.listen()
+            try? await Task.sleep(for: .milliseconds(250))
+            voice.cancelListening()
+            try? await Task.sleep(for: .milliseconds(800))
+        }
+    }
+
+    func rehearseMinimal(shot: (String) async -> Void) async -> String {
+        // Room noise must never become a real ask in a test run: no listening again after the answer.
+        noAutoTalk = true
+        defer { noAutoTalk = false }
+        model.turns = []; set(.rest)
+        try? await Task.sleep(for: .milliseconds(500))
+        ask("Say hi in three words.", spoken: true)
+        var stayedClosed = true, spoke = false, thought = false, shotTaken = false
+        for _ in 0..<300 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if model.mode == .open { stayedClosed = false }
+            if case .thinking = model.activity { thought = true }
+            if model.activity == .speaking { spoke = true; if !shotTaken { shotTaken = true; await shot("minimal-1-speaking") } }
+            if model.turns.last?.done == true, model.activity == .idle { break }
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        let dot = model.tucked && model.mode == .rest
+        await shot("minimal-2-waiting")
+        openPanel(.card)
+        try? await Task.sleep(for: .milliseconds(900))
+        let came = model.mode == .open && model.turns.last?.reply.isEmpty == false
+        await shot("minimal-3-chat")
+        model.turns = []; set(.rest)
+        return "minimal rehearsal: notch stayed closed \(stayedClosed), thinking seen \(thought), speaking seen \(spoke), answer waiting as a dot \(dot), chat came down with the answer \(came)"
+    }
+
     private func tuck() {
         typing.reset()
         collapseTimer?.cancel()
@@ -1089,7 +1204,14 @@ final class NotchController {
         model.open = { [weak self] in self?.openPanel() }
         model.startGrab = { [weak self] in self?.grab() }
 
-        voice.onWords = { [weak self] words in self?.model.heard = words }
+        voice.onWords = { [weak self] words in
+            guard let self else { return }
+            // Shua's own words coming back through the mic are never shown as yours.
+            if self.autoListening, let said = self.model.turns.last?.reply, BargeIn.echo(heard: words, spoken: said) { return }
+            self.model.heard = words
+        }
+        voice.isInstant = { [weak self] words in self?.model.attachments.isEmpty == true && QuickCommand.parse(words) != nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.voice.warm() }
         voice.onLevel = { [weak self] level in self?.model.level = level; VoiceWave.shared.push(level) }
         voice.onSpeechLevel = { [weak self] level in
             guard let self, self.model.activity == .speaking else { return }
@@ -1119,6 +1241,15 @@ final class NotchController {
                 self.scheduleCollapse() // the conversation went quiet: tuck away as usual
                 return
             }
+            // Auto-talk heard Shua's own answer coming out of the speakers: not a question. Listen once more for you.
+            if self.autoListening, let said = self.model.turns.last?.reply, BargeIn.echo(heard: words, spoken: said) {
+                Log.line("auto-talk: dropped Shua's own voice (\(words.split(separator: " ").count) words)")
+                self.model.heard = ""; self.model.activity = .idle
+                self.echoRetries += 1
+                if self.echoRetries <= 2 { self.keepTalking() } else { self.endListenIsland(); self.scheduleCollapse() }
+                return
+            }
+            self.autoListening = false; self.echoRetries = 0
             self.model.heard = ""
             // A spoken yes or no answers the question Shua is waiting on.
             if let c = self.model.turns.last?.confirm, let yes = SpokenAnswer.yesOrNo(words) { self.model.answer(c.id, yes); return }
@@ -1126,6 +1257,32 @@ final class NotchController {
             self.ask(words, spoken: true)
         }
         voice.onSound = { Scorecard.shared.heardSpeech() }
+        ears.spoken = { [weak self] in self?.model.turns.last?.reply ?? "" }
+        ears.onLevel = { [weak self] level in self?.model.level = level; VoiceWave.shared.push(level) }
+        ears.onWords = { [weak self] words in self?.model.heard = words }
+        ears.onStart = { [weak self] mode in
+            guard let self else { return }
+            Log.line(mode == .barge ? "ears: you talked over Shua" : "ears: heard the name")
+            self.collapseTimer?.cancel()
+            if mode == .barge { self.model.stop() }
+            self.model.heard = ""
+            self.startListenIsland()
+            self.model.activity = .listening
+        }
+        ears.onDone = { [weak self] mode, words in
+            guard let self else { return }
+            self.model.heard = ""
+            if self.model.activity == .listening { self.model.activity = .idle }
+            if words.isEmpty {
+                // Just the name: over to the usual listening (a chime, the wave, your question).
+                if mode == .wake { self.talk() } else { self.endListenIsland(); self.scheduleCollapse() }
+                return
+            }
+            if let c = self.model.turns.last?.confirm, let yes = SpokenAnswer.yesOrNo(words) { self.model.answer(c.id, yes); return }
+            Sounds.play(.heard)
+            self.ask(words, spoken: true)
+        }
+        earsTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in Task { @MainActor in self?.updateEars() } }
         voice.onSpeaking = { [weak self] on in
             guard let self else { return }
             if on { self.model.activity = .speaking }
@@ -1156,6 +1313,7 @@ final class NotchController {
         if mods == [.control, .option] && Prefs.shared.holdToTalk {
             guard holdTimer == nil, !holding else { return }
             Sounds.warm()
+            voice.warm()
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.holdTimer = nil
@@ -1170,14 +1328,15 @@ final class NotchController {
                 self.voice.held = true
             }
             holdTimer = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+            // Long enough that ⌃⌥ plus a key (a shortcut) never starts listening; short enough to feel instant.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
         } else {
             holdTimer?.cancel(); holdTimer = nil
             guard holding else { return }
             holding = false
             model.holdingKeys = false
             // Let the recogniser catch the last word you said before the keys came up.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 guard let self, self.voice.listening else { return }
                 self.voice.finish()
             }
@@ -1253,13 +1412,16 @@ final class NotchController {
     /// Auto-talk: once Shua has answered out loud (or asked you something), it listens again by itself, so you can
     /// just keep talking. Five quiet seconds end the conversation.
     private func keepTalking() {
-        if Scorecard.shared.running { return } // the scorecard asks by itself: never open the mic
+        if Scorecard.shared.running || noAutoTalk { return } // the scorecard asks by itself: never open the mic
         guard Prefs.shared.autoTalk, spokenTurn, !model.muted, !model.locked, let last = model.turns.last, last.done || last.confirm != nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        // A beat after the last word: the end of Shua's own sentence is still in the room (and in the mic).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
             guard let self, !self.voice.listening, !self.voice.speaking, !self.holding, self.model.activity == .idle || self.model.turns.last?.confirm != nil,
                   let last = self.model.turns.last, last.done || last.confirm != nil else { return }
             self.collapseTimer?.cancel()
             self.model.heard = ""
+            self.ears.set(.off)
+            self.autoListening = true
             self.model.activity = .listening
             self.voice.listen(patience: 5)
             if !self.voice.listening { self.model.activity = .idle } else { self.prefetchScreen() }
@@ -1274,6 +1436,8 @@ final class NotchController {
         collapseTimer?.cancel()
         hoverTimer?.cancel()
         model.heard = ""
+        ears.set(.off) // one listener on the mic at a time
+        autoListening = false; echoRetries = 0
         startListenIsland()
         model.activity = .listening
         voice.listen()
@@ -1373,7 +1537,10 @@ final class NotchController {
         voice.stopSpeaking()
         spokenTurn = spoken
         let locked = model.locked
-        if model.mode != .open && !locked && showPanel { openPanel(spoken ? .spokenAsk : .youOpenedIt) }
+        if model.mode != .open && !locked && showPanel {
+            if WorkAware.opensChat(spoken: spoken, minimal: Prefs.shared.minimalVoice, muted: model.muted) { openPanel(spoken ? .spokenAsk : .youOpenedIt) }
+            else { stayMinimal() }
+        }
         let selection = locked ? "" : (Selection.read()?.text ?? "")
         let files = locked ? [] : model.attachments.map(\.path)
         if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = []; model.grab = nil } }

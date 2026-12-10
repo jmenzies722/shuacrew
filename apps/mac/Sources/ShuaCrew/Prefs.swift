@@ -102,6 +102,8 @@ final class Prefs: ObservableObject {
     /// Confetti from the notch when a timer or background task finishes, and Shua nodding to the music.
     @Published var celebrate: Bool { didSet { save("celebrate", celebrate) } }
     @Published var outOfWay: Bool { didSet { save("outOfWay", outOfWay) } }
+    /// Spoken asks stay in the notch (the wave only); the chat comes down when you look for it.
+    @Published var minimalVoice: Bool { didSet { save("minimalVoice", minimalVoice) } }
     @Published var notchLook: NotchLook { didSet { save("notchLook", notchLook.rawValue) } }
     @Published var notchSize: NotchSize { didSet { save("notchSize", notchSize.rawValue) } }
     @Published var notchShadow: Bool { didSet { save("notchShadow", notchShadow) } }
@@ -109,6 +111,10 @@ final class Prefs: ObservableObject {
     // Talking
     /// After Shua answers out loud, it listens again on its own, so a conversation flows without the hotkey.
     @Published var autoTalk: Bool { didSet { save("autoTalk", autoTalk) } }
+    /// "Hey Shua": the mic listens for the name (on this Mac only).
+    @Published var heyShua: Bool { didSet { save("heyShua", heyShua) } }
+    /// Talk over Shua to interrupt it.
+    @Published var bargeIn: Bool { didSet { save("bargeIn", bargeIn) } }
     /// Allowing something Shua asked about (send, delete, push…) needs Touch ID, or the Mac's password.
     @Published var touchToApprove: Bool { didSet { save("touchToApprove", touchToApprove) } }
     /// Shua saves lasting facts about you as it learns them (~/.shuacrew/memory.md).
@@ -159,6 +165,7 @@ final class Prefs: ObservableObject {
         duckMusic = bool("duckMusic", true)
         hoverToPeek = bool("hoverToPeek", true)
         outOfWay = bool("outOfWay", true)
+        minimalVoice = bool("minimalVoice", true)
         moods = bool("moods", true)
         secondOpinion = bool("secondOpinion", true)
         personality = UserDefaults.standard.string(forKey: "shua.personality") ?? "balanced"
@@ -176,6 +183,8 @@ final class Prefs: ObservableObject {
         notchShadow = bool("notchShadow", true)
         notchOutline = bool("notchOutline", true)
         autoTalk = bool("autoTalk", true)
+        heyShua = bool("heyShua", false)
+        bargeIn = bool("bargeIn", true)
         touchToApprove = bool("touchToApprove", true)
         autoLearn = bool("autoLearn", true)
         meetingAlerts = bool("meetingAlerts", true)

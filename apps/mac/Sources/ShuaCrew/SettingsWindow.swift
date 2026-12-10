@@ -370,6 +370,10 @@ struct SettingsView: View {
                             }.labelsHidden().frame(width: 120)
                         }
                     }
+                    Row("\u{201C}Hey Shua\u{201D}", symbol: "ear.fill", color: .purple) { Toggle("", isOn: $prefs.heyShua).labelsHidden().toggleStyle(GlassSwitch()) }
+                        .help("Say \u{201C}Hey Shua\u{201D}, then your question. The mic stays on to listen for the name, so macOS shows its orange dot. Speech is recognised on this Mac only; nothing is recorded or sent anywhere. Off while the Mac is locked.")
+                    Row("Talk over Shua to interrupt", symbol: "waveform.badge.mic", color: .pink) { Toggle("", isOn: $prefs.bargeIn).labelsHidden().toggleStyle(GlassSwitch()) }
+                        .help("While Shua is answering out loud, just start talking: it stops and listens. It tells your voice from its own by the words, on this Mac only.")
                     Row("Auto-talk: keep listening after answers", symbol: "bubble.left.and.text.bubble.right.fill", color: .blue) { Toggle("", isOn: $prefs.autoTalk).labelsHidden().toggleStyle(GlassSwitch()) }
                     Note("After Shua answers out loud it listens again by itself, so you can just keep talking. Say “yes” or “no” when it asks before doing something. Five quiet seconds end the conversation.")
                     Row("Ghost hands: show where Shua clicks", symbol: "cursorarrow.motionlines", color: .purple) {
@@ -554,6 +558,8 @@ struct SettingsView: View {
             Card {
                 Row("Stay out of the way while I work", symbol: "rectangle.compress.vertical", color: .green) { Toggle("", isOn: $prefs.outOfWay).labelsHidden().toggleStyle(GlassSwitch()) }
                     .help("Shua's own answers and nudges never take the keyboard, the notch doesn't peek while you type or drag, and an answer tucks into the notch when you carry on typing.")
+                Row("Keep it minimal when I talk", symbol: "waveform", color: .blue) { Toggle("", isOn: $prefs.minimalVoice).labelsHidden().toggleStyle(GlassSwitch()) }
+                    .help("When you ask out loud, the notch shows only the wave while Shua listens, thinks and answers. The chat comes down when you rest the pointer on the notch, click it or press ⌥Space. Anything that needs your yes still opens.")
                 Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Peek delay", symbol: "timer", color: .gray) {
                     GlassSlider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)
