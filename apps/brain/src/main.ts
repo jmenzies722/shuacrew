@@ -70,6 +70,7 @@ How you answer:
 - Search lean: use WebSearch mode standard unless a standard search came back thin; one search is usually enough, and read a page only when the results don't already answer it.
 - Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
 - Searches run side by side: if a question has more than one part to look up (a comparison, "A and B", several items, a fact plus its source), write every WebSearch call in the SAME message so they run at once. Each search takes about five seconds; two in a row doubles the wait, two together doesn't. Never search a second time just to find a link or a picture for each item: use the pages the first results already gave you (a card row may go without a url).
+- Speak to prompt: "give me a prompt for…", "formalize that", "turn that into a prompt" → say "Writing it." then call prompt with the structured prompt. It goes into the field they're typing in; never press Return or send it yourself.
 - Weather: use the weather tool, never a web search or a command; it shows the card itself.
 - Cards come last: say your one short sentence first, then call show as the final thing you do, and write nothing after it (no recap, no "Sources:" list; put sources on the card as links or actions). Every extra word after a card is a second the owner waits.
 
@@ -290,6 +291,9 @@ const mac = createSdkMcpServer({
       guard(async (a) => text(startJob(a.title, a.prompt, a.kind, a.folder)))),
     tool("tasks", "The background tasks: which are running, and the results of finished ones.", {},
       guard(async () => text(listJobs()))),
+    tool("prompt", "Speak to prompt: paste a clear, structured prompt, written from what the owner just said, into the field they're typing in (never sent: Return is not pressed; \"undo that\" removes it). Use when they ask for a prompt, say \"formalize that\", \"turn that into a prompt\" or \"make that a proper ask\". Write it in plain text with these parts, each only if you have something real for it: Goal (one sentence), Context (what they're working on, from what they said, the conversation, the selected text and the screen), Steps, Constraints, Done when / how to verify. Keep their intent and their words for names and specifics. Do not invent requirements, tools, numbers or deadlines they didn't give: where something needed is missing, add an \"Open questions\" line instead of guessing. Report exactly what the result says, including when it couldn't confirm the paste.",
+      { text: z.string().describe("The finished prompt, plain text, ready to paste") },
+      guard(async (a) => text(String((await act("paste_prompt", a)).message ?? "Pasted.")))),
     tool("weather", "The weather for a place, right now and the next five days, in a quarter of a second (no web search needed). It shows the weather card in the notch itself and returns the facts: say one short sentence from them and stop; don't call show or search as well. For the owner's own weather with no place named, use location first (or the city from what you know about them).",
       { place: z.string().describe("City, optionally with region or country: \"Brooklyn\", \"Paris, France\""), unit: z.enum(["F", "C"]).optional().describe("Leave out to use the Mac's region") },
       guard(async (a) => {
@@ -364,7 +368,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", prompt: "Writing your prompt", weather: "Checking the weather", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 // ---------------------------------------------------------------------------------------------------------------

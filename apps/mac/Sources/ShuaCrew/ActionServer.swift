@@ -178,6 +178,8 @@ final class ActionServer {
             let r = await GhostHands.shared.act(at: Self.caret(), "Typing") { SparkHands.act(["type": "type", "text": a["text"] ?? ""], screen: screen) }
             if r.ok, let app, let bundle = app.bundleIdentifier { UndoLog.shared.record(.typed(bundle: bundle, name: app.localizedName ?? "the app"), "typed in \(app.localizedName ?? "the app")") }
             return ["ok": r.ok, "message": r.message]
+        case "paste_prompt":
+            return await PromptPaste.paste(a["text"] as? String ?? "")
         case "key":
             await focus()
             let keys = a["keys"] as? String ?? ""
