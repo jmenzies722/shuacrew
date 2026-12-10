@@ -86,6 +86,17 @@ final class FrameMeter: NSObject {
         }
         await pause(1200)
         row("Card springs in", meter.stop())
+        // SHUACREW_FRAMES_CARDS=<n>: the card leaves and returns n more times, long enough to profile with `sample`.
+        if let n = Int(ProcessInfo.processInfo.environment["SHUACREW_FRAMES_CARDS"] ?? ""), n > 0, let card = m.turns.last?.cards.last {
+            meter.start()
+            for _ in 0..<n {
+                withAnimation(Theme.spring) { set { $0.cards.removeAll() } }
+                await pause(700)
+                withAnimation(Theme.spring) { set { $0.cards.append(card) } }
+                await pause(900)
+            }
+            row("Card out and in ×\(n)", meter.stop())
+        }
         meter.start()
         set { $0.done = true }
         await pause(1500)

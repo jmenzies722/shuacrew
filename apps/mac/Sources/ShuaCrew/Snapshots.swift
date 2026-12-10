@@ -282,6 +282,10 @@ enum Snapshots {
         m.offer = nil; m.wakeGlance = false
         withAnimation(Theme.spring) { m.mode = .rest }
         await pause(400)
+        // Out of the way: Shua's own answer leaves the keyboard alone, and tucks into the notch when you type on.
+        m.playing = nil
+        Log.line(await notch.rehearseOutOfWay { name in await shot(notch, "\(base)-\(name).png") })
+        await pause(500)
         withAnimation(Theme.spring) { m.turns = savedTurns; m.mode = .rest }
         m.playing = real
         await pause(600)

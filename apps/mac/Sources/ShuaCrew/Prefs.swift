@@ -86,6 +86,8 @@ final class Prefs: ObservableObject {
     @Published var musicEars: Bool { didSet { save("musicEars", musicEars) } }
     @Published var holdToTalk: Bool { didSet { save("holdToTalk", holdToTalk) } }
     @Published var autoCollapse: Bool { didSet { save("autoCollapse", autoCollapse) } }
+    /// Shua never takes the keyboard for its own openings, never peeks while you type or drag, and tucks away when you carry on working.
+    @Published var outOfWay: Bool { didSet { save("outOfWay", outOfWay) } }
     @Published var notchLook: NotchLook { didSet { save("notchLook", notchLook.rawValue) } }
     @Published var notchSize: NotchSize { didSet { save("notchSize", notchSize.rawValue) } }
     @Published var notchShadow: Bool { didSet { save("notchShadow", notchShadow) } }
@@ -140,6 +142,7 @@ final class Prefs: ObservableObject {
         glowFromArtwork = bool("glowFromArtwork", true)
         duckMusic = bool("duckMusic", true)
         hoverToPeek = bool("hoverToPeek", true)
+        outOfWay = bool("outOfWay", true)
         hoverDelay = d.object(forKey: "shua.hoverDelay") as? Double ?? 0.2
         haptics = bool("haptics", true)
         musicEars = bool("musicEars", true)

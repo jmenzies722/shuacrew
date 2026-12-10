@@ -223,6 +223,7 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.showClips)
         .animation(Theme.spring, value: m.activities.map(\.id))
         .animation(Theme.snappy, value: m.swiped)
+        .animation(Theme.spring, value: m.tucked)
         .animation(.spring(response: 0.32, dampingFraction: 0.62), value: m.hover)
         .animation(.easeInOut(duration: 0.4), value: m.activity == .idle)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -275,6 +276,10 @@ struct NotchView: View {
                     if let since = m.listenStarted { ListenClock(since: since) }
                     Circle().fill(Color.red).frame(width: 7, height: 7).shadow(color: .red.opacity(0.8), radius: 4)
                         .opacity(m.activity == .listening ? 1 : 0.3)
+                } else if m.tucked && m.mode == .rest && m.activity == .idle {
+                    // An answer is waiting where you left it.
+                    Circle().fill(Theme.glow).frame(width: 7, height: 7).shadow(color: Theme.accent.opacity(0.9), radius: 4)
+                        .transition(.scale.combined(with: .opacity)).help("Shua's answer is waiting: rest the pointer here")
                 } else if m.dropHover {
                     Image(systemName: "plus").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.accent)
                 } else if let timer = m.timer, m.activity == .idle {

@@ -455,6 +455,8 @@ struct SettingsView: View {
                 Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(GlassSwitch()) }
             }
             Card {
+                Row("Stay out of the way while I work", symbol: "rectangle.compress.vertical", color: .green) { Toggle("", isOn: $prefs.outOfWay).labelsHidden().toggleStyle(GlassSwitch()) }
+                    .help("Shua's own answers and nudges never take the keyboard, the notch doesn't peek while you type or drag, and an answer tucks into the notch when you carry on typing.")
                 Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Peek delay", symbol: "timer", color: .gray) {
                     GlassSlider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)

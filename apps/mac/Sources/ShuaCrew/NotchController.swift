@@ -114,7 +114,7 @@ final class NotchController {
                 Sounds.play(.arrive)
                 return "Shown as the morning sheet under the notch."
             }
-            if self.model.mode == .rest && !self.model.locked { self.openPanel() }
+            if self.model.mode == .rest && !self.model.locked && !self.model.tucked { self.openPanel(.card) }
             return "Shown."
         }
         actions.onTimer = { [weak self] seconds, label in self?.startTimer(seconds, label) ?? "" }
@@ -357,12 +357,17 @@ final class NotchController {
         case .rest where inside && Prefs.shared.hoverToPeek:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.model.mode == .rest, self.shapeRect(margin: 6).contains(NSEvent.mouseLocation) else { return }
+                guard let self, self.model.mode == .rest, self.shapeRect(margin: 6).contains(NSEvent.mouseLocation),
+                      WorkAware.mayPeek(buttonDown: NSEvent.pressedMouseButtons != 0, sinceKey: Date().timeIntervalSince(self.lastKey), enabled: Prefs.shared.outOfWay) else { return }
+                // An answer you typed over is waiting in there: the same gesture brings it back, keyboard untouched.
+                if self.model.tucked { self.openPanel(.card); return }
                 self.set(.peek)
                 if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
             }
             hoverTimer = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + Prefs.shared.hoverDelay, execute: work)
+            // Out of the way: the pointer has to rest there for a moment, however short the peek delay is set, so
+            // passing over the notch on the way to a tab or a menu never opens it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + WorkAware.peekDelay(Prefs.shared.hoverDelay, enabled: Prefs.shared.outOfWay), execute: work)
         case .peek where !inside && model.lookLesson == nil && !model.wakeGlance && model.brief == nil:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -393,11 +398,81 @@ final class NotchController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.pointerMoved() }
     }
 
-    func openPanel() {
+    /// Only an opening you made yourself (a click, ⌥Space, the menu) takes the keyboard. When Shua opens it (a spoken
+    /// answer, a nudge, a question for you), the app you're typing in keeps the keys and the pointer.
+    func openPanel(_ why: WorkAware.Opening = .youOpenedIt) {
         collapseTimer?.cancel()
+        typing.reset()
+        if model.tucked { model.tucked = false }
         set(.open)
+        guard WorkAware.takesKeyboard(why, enabled: Prefs.shared.outOfWay) else { return }
         panel.ignoresMouseEvents = false
         if !aside { panel.makeKey() }
+    }
+
+    // MARK: out of the way of your work
+
+    private var typing = WorkAware.Typing()
+    private var lastKey = Date.distantPast
+    private var tuckedWork: DispatchWorkItem?
+
+    /// A key went down in another app (our own windows never report here).
+    private func workedElsewhere() {
+        lastKey = Date()
+        hoverTimer?.cancel() // typing: the pointer resting on the notch isn't a wish to peek
+        guard !frozen, !aside else { return }
+        var s = WorkAware.Showing()
+        s.open = model.mode == .open
+        s.glance = model.mode == .peek && model.wakeGlance && model.brief == nil
+        guard s.open || s.glance else { typing.reset(); return }
+        s.hasKeyboard = panel.isKeyWindow
+        s.pointerInside = shapeRect(margin: 4).contains(NSEvent.mouseLocation)
+        s.confirmWaiting = model.turns.last?.confirm != nil
+        s.clips = model.showClips
+        s.files = !model.attachments.isEmpty
+        guard WorkAware.shouldTuck(s, enabled: Prefs.shared.outOfWay), typing.key(at: Date().timeIntervalSinceReferenceDate) else { return }
+        tuck()
+    }
+
+    /// Snapshot runs only: Shua opens an answer by itself, then three keys "land" in another app. Nothing is typed
+    /// anywhere; this walks the same path the key monitor does and reports what the real panel did.
+    func rehearseOutOfWay(shot: (String) async -> Void) async -> String {
+        var turn = NotchModel.Turn(asked: "What's the capital of Australia?", spoken: true)
+        turn.reply = "Canberra. It was chosen in 1908 as a compromise between Sydney and Melbourne."; turn.done = true
+        model.turns = [turn]
+        openPanel(.spokenAsk)
+        try? await Task.sleep(for: .milliseconds(900))
+        let keptKeyboard = !panel.isKeyWindow, clicksPass = panel.ignoresMouseEvents || shapeRect(margin: 4).contains(NSEvent.mouseLocation)
+        await shot("away-1-answer")
+        let pointerOnNotch = shapeRect(margin: 4).contains(NSEvent.mouseLocation)
+        frozen = false
+        for _ in 0..<3 { workedElsewhere() }
+        frozen = true
+        try? await Task.sleep(for: .milliseconds(900))
+        let tuckedAway = model.mode == .rest && model.tucked
+        await shot("away-2-tucked")
+        openPanel(.card)
+        try? await Task.sleep(for: .milliseconds(900))
+        let back = model.mode == .open && !model.tucked && !panel.isKeyWindow && model.turns.last?.reply.isEmpty == false
+        await shot("away-3-back")
+        model.turns = []; set(.rest)
+        return "out of the way rehearsal: keyboard left alone \(keptKeyboard), clicks pass outside \(clicksPass), tucked after 3 keys \(tuckedAway), answer came back \(back), pointer was on the notch \(pointerOnNotch)"
+    }
+
+    /// Back into the notch without touching the answer, the voice or the app in front. A dot in the ear says an
+    /// answer is waiting; resting the pointer on the notch (or ⌥Space) brings it back.
+    private func tuck() {
+        typing.reset()
+        collapseTimer?.cancel()
+        let answer = model.mode == .open && model.turns.last.map { !$0.reply.isEmpty || !$0.cards.isEmpty || !$0.done } == true
+        Log.line("out of the way: tucked while you type (answer waiting: \(answer))")
+        set(.rest)
+        tuckedWork?.cancel()
+        guard answer else { return }
+        withAnimation(Theme.spring) { model.tucked = true }
+        let work = DispatchWorkItem { [weak self] in withAnimation(Theme.spring) { self?.model.tucked = false } }
+        tuckedWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: work)
     }
 
     // MARK: out of the way of Shua's hands
@@ -803,7 +878,10 @@ final class NotchController {
     /// they're down means you're using a shortcut (⌃⌥Space, ⌃⌥H, ⌃⌥←…), so it never starts, or it's dropped.
     private func watchHoldToTalk() {
         let flags: (NSEvent) -> Void = { [weak self] e in self?.modifiersChanged(e.modifierFlags); self?.dictateKey(e) }
-        let key: (NSEvent) -> Void = { [weak self] _ in self?.keyDuringHold() }
+        let key: (NSEvent) -> Void = { [weak self] e in
+            self?.keyDuringHold()
+            if e.type == .keyDown, !e.isARepeat { self?.workedElsewhere() }
+        }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: flags) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { e in flags(e); return e }) { monitors.append(l) }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown], handler: key) { monitors.append(g) }
@@ -900,7 +978,7 @@ final class NotchController {
             if model.mode == .rest { set(.peek); scheduleCollapse() }
             return
         }
-        if model.mode == .rest { openPanel() }
+        if model.mode == .rest { openPanel(.nudge) }
         Sounds.play(.arrive)
         guard !busy, Prefs.shared.speakNudges, !model.muted else { scheduleCollapse(); return }
         spokenTurn = true
@@ -1031,7 +1109,7 @@ final class NotchController {
         voice.stopSpeaking()
         spokenTurn = spoken
         let locked = model.locked
-        if model.mode != .open && !locked && showPanel { openPanel() }
+        if model.mode != .open && !locked && showPanel { openPanel(spoken ? .spokenAsk : .youOpenedIt) }
         let selection = locked ? "" : (Selection.read()?.text ?? "")
         let files = locked ? [] : model.attachments.map(\.path)
         if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = []; model.grab = nil } }
@@ -1142,7 +1220,7 @@ final class NotchController {
             model.turns[i].confirm = .init(id: id, reason: reason, detail: detail)
             model.activity = .thinking("Waiting for your OK")
             comeBack()
-            if model.mode != .open { openPanel() }
+            if model.mode != .open { openPanel(.confirm) }
             if speak { voice.speak(streaming: "Before I \(reason), can I go ahead?\n") }
         case .done(let ms, _):
             comeBack()

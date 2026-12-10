@@ -136,3 +136,11 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   CPU blend per run), the fade is 5 steps, markdown is parsed at most 20×/s, and `NotchController.feed` gathers
   deltas into ~25 model updates a second. The Settings window drags from its top strip only
   (`isMovableByWindowBackground` made AppKit rebuild every control's outline on each animated frame).
+
+- Out of the way (2026-12-10, `ShuaCrewCore/WorkAware`, `shua.outOfWay`, on by default): only an opening you made
+  (click, ⌥Space, menu) takes the keyboard; Shua's own openings (spoken answer, nudge, confirm, card) use
+  `openPanel(.spokenAsk/.nudge/…)` and leave keys and clicks with your app. Three keys in another app within 2 s tuck an
+  open answer (or the wake glance) into the notch (`model.tucked`: a dot in the ear; resting the pointer there brings it
+  back); never while a confirm, the clipboard list or dropped files are up. No peek while a mouse button is down or
+  within 1 s of a keystroke, and the peek delay is at least 0.28 s. `SHUACREW_FRAMES_CARDS=<n>` repeats the card
+  spring-in for profiling.

@@ -87,6 +87,8 @@ final class NotchModel: ObservableObject {
     @Published var swiped: String?
 
     @Published var mode: Mode = .rest
+    /// You carried on typing while an answer was up, so it tucked into the notch: a dot in the ear says it's waiting.
+    @Published var tucked = false
     @Published var activity: Activity = .idle
     @Published var turns: [Turn] = []
     @Published var input = ""
@@ -191,7 +193,7 @@ final class NotchModel: ObservableObject {
         return max(120, min(room, turns.last?.cards.isEmpty == false ? 480 : 260))
     }
 
-    var live: Bool { !activities.isEmpty || swiped != nil || activity != .idle || playing?.playing == true || timer != nil || dropHover }
+    var live: Bool { tucked || !activities.isEmpty || swiped != nil || activity != .idle || playing?.playing == true || timer != nil || dropHover }
 
     /// The shape's size now. The middle `notch.width` is the camera housing: nothing is drawn there but black.
     var size: CGSize {
