@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import ShuaCrewCore
 import SwiftUI
 
@@ -230,7 +231,11 @@ struct HomePane: View {
                             Text(next.when, format: .relative(presentation: .named)).font(Theme.font(12)).foregroundStyle(.white.opacity(0.6))
                         } else {
                             Text("Nothing else today").font(Theme.font(15, .semibold))
-                            Text("Allow Calendars in Permissions to see events.").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.45))
+                            if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+                            Button("Turn on Calendars") { SettingsNav.shared.page = .permissions }
+                                .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
+                                .help("Shua reads your Mac's calendars for Up next, the day sheet, meeting mode and the rain heads-up")
+                            }
                         }
                         if let t = notch.timer {
                             HStack(spacing: 8) { TimerRing(timer: t, size: 16); Text(t.label).font(Theme.font(12.5, .medium)); TimerText(timer: t, size: 12.5) }

@@ -35,6 +35,10 @@ enum Desk {
         return .init(x: v.minX, y: primary.frame.height - v.maxY, w: v.width, h: v.height)
     }
 
+    /// Apps with a full-screen window, seen on the last look: they have their own Space and can't be arranged.
+    private(set) static var fullScreen: [String] = []
+    private static var fullNote: String { fullScreen.isEmpty ? "" : " In full screen (can't be arranged until it leaves full screen): \(fullScreen.joined(separator: ", "))." }
+
     /// Ordinary, visible windows on the main screen, front app first. `own`: only this app's (for the rehearsal).
     static func windows(own: Bool = false) -> [Live] {
         let me = ProcessInfo.processInfo.processIdentifier
@@ -46,6 +50,7 @@ enum Desk {
         }
         let stage = self.stage
         var out: [Live] = []
+        fullScreen = []
         for pid in order where own ? pid == me : pid != me {
             guard let app = NSRunningApplication(processIdentifier: pid), own || app.activationPolicy == .regular, !app.isHidden else { continue }
             let ax = AXUIElementCreateApplication(pid)
@@ -53,7 +58,7 @@ enum Desk {
             let list: [AXUIElement] = value(ax, kAXWindowsAttribute) ?? []
             for w in list {
                 if let min: Bool = value(w, kAXMinimizedAttribute), min { continue }
-                if let full: Bool = value(w, "AXFullScreen"), full { continue }
+                if let full: Bool = value(w, "AXFullScreen"), full { if !fullScreen.contains(app.localizedName ?? "") { fullScreen.append(app.localizedName ?? "An app") }; continue }
                 let sub: String = value(w, kAXSubroleAttribute) ?? ""
                 guard sub == (kAXStandardWindowSubrole as String) || own, let f = frame(of: w), f.w > 120, f.h > 80 else { continue }
                 // On the main screen: its middle is there.
@@ -79,7 +84,7 @@ enum Desk {
 
     /// Moves the windows, then reads each one back: only what really landed counts.
     private static func apply(_ moves: [(live: Live, to: DeskLayout.Rect)], what: String) -> (ok: Bool, message: String) {
-        guard !moves.isEmpty else { return (false, "There are no windows to arrange on this screen.") }
+        guard !moves.isEmpty else { return (false, "There are no windows to arrange on this screen." + fullNote) }
         let names = moves.map { $0.live.win.app }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
         if dry { return (true, "Dry run: would arrange \(moves.count) window\(moves.count == 1 ? "" : "s") (\(names)): " + moves.map { "\($0.live.win.app) → \(Int($0.to.x)),\(Int($0.to.y)) \(Int($0.to.w))×\(Int($0.to.h))" }.joined(separator: "; ")) }
         before = moves.map { ($0.live.element, $0.live.win.frame) }
@@ -135,7 +140,7 @@ enum Desk {
         case "list":
             let wins = windows(), saved = layouts().keys.sorted()
             return (true, "Open here: " + (wins.isEmpty ? "no windows" : wins.map { "\($0.win.app)\($0.win.title.isEmpty ? "" : " (\($0.win.title.prefix(40)))")" }.joined(separator: "; "))
-                + ". Saved layouts: " + (saved.isEmpty ? "none" : saved.joined(separator: ", ")) + ".")
+                + ". Saved layouts: " + (saved.isEmpty ? "none" : saved.joined(separator: ", ")) + "." + fullNote)
         case "tidy", "focus", "split", "grid":
             let wins = windows()
             let style = DeskLayout.Style(rawValue: op) ?? DeskLayout.style(for: wins.count)

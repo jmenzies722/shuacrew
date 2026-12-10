@@ -35,18 +35,30 @@ enum Bench {
         var rows: [String] = []
         var traces: [SpeedLog.Trace] = []
         func s(_ ms: Int?) -> String { ms.map { String(format: "%.1f", Double($0) / 1000) } ?? "–" }
-        for (label, text) in asks {
+        // SHUACREW_BENCH_ASKS=<file>: your own asks, one "label|question" a line; "!guest on" / "!guest off" switch guest mode.
+        var list = asks
+        if let file = ProcessInfo.processInfo.environment["SHUACREW_BENCH_ASKS"], let raw = try? String(contentsOfFile: file, encoding: .utf8) {
+            list = raw.split(separator: "\n").map { line in
+                let p = line.split(separator: "|", maxSplits: 1).map(String.init)
+                return p.count == 2 ? (p[0], p[1]) : (String(line), String(line))
+            }
+        }
+        var answers = ""
+        for (label, text) in list {
+            if text.hasPrefix("!guest") { notch.setGuest(text.hasSuffix("on")); try? await Task.sleep(for: .seconds(4)); continue }
             guard let t = await ask(text) else { rows.append("| \(label) | timed out |||||||"); continue }
             traces.append(t)
             let tools = t.tools.isEmpty ? "–" : t.tools.map { "\($0.name) \(s($0.ms))" }.joined(separator: ", ")
             let cards = m.turns.last?.cards.count ?? 0
             rows.append("| \(label) | \(s(t.sentMs)) | \(s(t.firstEventMs)) | \(s(t.firstWordMs)) | \(tools) | \(s(t.cardMs)) | \(s(t.totalMs)) | \(t.failed ? "FAILED" : cards > 0 ? "card" : "ok") |")
+            answers += "## \(label)\nQ: \(text)\nA: \(m.turns.last?.reply ?? "")\nCards: \((m.turns.last?.cards ?? []).map { "\($0.kind) \($0.title ?? "")" }.joined(separator: ", "))\nSteps: \((m.turns.last?.steps ?? []).joined(separator: " → "))\n\n"
             Log.line("bench: \(label) done in \(t.totalMs ?? -1) ms")
         }
         let totals = traces.compactMap(\.totalMs).sorted(), words = traces.compactMap(\.firstWordMs).sorted()
         var out = "| ask | sent | first event | first word | tools (s) | card | total | result |\n|---|---|---|---|---|---|---|---|\n" + rows.joined(separator: "\n") + "\n\n"
         out += "median first word \(s(words.isEmpty ? nil : words[words.count / 2])) s · median total \(s(totals.isEmpty ? nil : totals[totals.count / 2])) s · sum \(s(totals.reduce(0, +))) s · \(traces.count)/\(asks.count) answered\n"
         try? out.write(toFile: path, atomically: true, encoding: .utf8)
+        try? answers.write(toFile: path + ".answers.md", atomically: true, encoding: .utf8)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
         try? enc.encode(traces).write(to: URL(fileURLWithPath: path + ".json"))
         Log.line("bench written to \(path)")

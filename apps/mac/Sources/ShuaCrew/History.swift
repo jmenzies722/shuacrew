@@ -32,7 +32,8 @@ final class ChatHistory: ObservableObject {
     }
 
     func add(_ turn: NotchModel.Turn) {
-        guard !turn.asked.isEmpty else { return }
+        // A test run (snapshots, the benchmark) asks real questions, but they aren't yours: they stay out of Chats.
+        guard !turn.asked.isEmpty, ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil else { return }
         items.append(Item(asked: turn.asked, reply: turn.reply, date: Date(), steps: turn.steps, spoken: turn.spoken, looked: turn.looked,
                           onLock: turn.onLock, failed: turn.failed, ms: turn.ms, cards: turn.cards.isEmpty ? nil : turn.cards))
         if items.count > Self.keep { items.removeFirst(items.count - Self.keep) }

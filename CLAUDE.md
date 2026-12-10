@@ -213,3 +213,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `DayPlan.card` (also a second pull-down on the empty open notch). Clipboard rows have "Paste as" (plain, summary,
   English). Grab chips add "File a ticket". YouTube in Chrome/Safari shows in the player (`SparkHands.browserPlaying`,
   needs Allow JavaScript from Apple Events; polled only while nothing else plays).
+- Real-brain checkup (2026-12-10): `SHUACREW_BENCH_ASKS=<file>` gives the benchmark your own asks ("label|question" a
+  line; "!guest on"/"!guest off" switch guest mode); answers land in `<bench file>.answers.md`. Instant commands leave
+  no speed trace, so don't put them in that file (each waits 3 min). Test runs (`SHUACREW_NOTCH_SNAPSHOT` set) no
+  longer write to Chats. Tool step labels are sent before the tool's input is known, so they name the thing ("Your
+  skills"), not the action. Don't attach `sample` while measuring frames: it pauses the app and inflates drops.

@@ -23,7 +23,8 @@ final class MacProfile: ObservableObject {
     @Published private(set) var steps: [Step] = MacProfile.plan
     @Published private(set) var running = false
     @Published private(set) var learned: Date? = (try? MacProfile.file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-    @Published private(set) var facts = 0
+    /// Counted from the saved profile at launch, so Home shows what Shua really knows before the next learn.
+    @Published private(set) var facts = ((try? String(contentsOf: MacProfile.file, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix("- ") }.count
     /// Told when a fresh profile is written (the brain starts a new conversation so it's used straight away).
     var onLearned: () -> Void = {}
 
