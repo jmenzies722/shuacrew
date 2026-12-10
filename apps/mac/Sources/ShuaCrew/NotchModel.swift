@@ -44,6 +44,8 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    struct LookLesson: Equatable { var title: String; var detail: String; var symbol: String; var progress: Double = 0; var done = false }
+
     @Published var mode: Mode = .rest
     @Published var activity: Activity = .idle
     @Published var turns: [Turn] = []
@@ -84,6 +86,11 @@ final class NotchModel: ObservableObject {
     @Published var dropHover = false
     /// The camera is on (Shua is looking through it): the notch shows a green dot.
     @Published var cameraOn = false
+    /// Look to talk: how far a glance at the notch has charged (0…1); the notch glows with it.
+    @Published var gaze: Double = 0
+    /// Teaching Shua your look: the step's words and its 0…1 progress, shown in the notch.
+    @Published var lookLesson: LookLesson?
+    var calibrateLook: () -> Void = {}
     var newChat: () -> Void = {}
     var close: () -> Void = {}
     var open: () -> Void = {}
@@ -102,7 +109,8 @@ final class NotchModel: ObservableObject {
     var size: CGSize {
         switch mode {
         case .rest:
-            return live ? CGSize(width: notch.width + Self.ear * 2, height: notch.height) : notch
+            // A glance charging opens the ears part way, so looking visibly "wakes" the notch before it listens.
+            return live ? CGSize(width: notch.width + Self.ear * 2, height: notch.height) : CGSize(width: notch.width + Self.ear * 1.2 * gaze, height: notch.height)
         case .peek:
             return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + (playing == nil ? 112 : 170))
         case .open:
@@ -112,7 +120,7 @@ final class NotchModel: ObservableObject {
             if !attachments.isEmpty { body += 34 }
             // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
             body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
-            return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide), height: notch.height + body)
+            return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
         }
     }
 

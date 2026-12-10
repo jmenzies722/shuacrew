@@ -24,7 +24,7 @@ final class Whisper {
     }
 
     /// A fixed port: a server left by the last launch is reused instead of loading the model twice.
-    nonisolated static let port = 47821
+    nonisolated static let port = 47831
     private static let model = URL(fileURLWithPath: NSHomeDirectory() + "/.shuacrew/models/ggml-large-v3-turbo-q5_0.bin")
     private static let binaries = ["/opt/homebrew/bin/whisper-server", "/usr/local/bin/whisper-server"]
 

@@ -65,6 +65,9 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
   const connector = connectorVerdict(tool);
   if (connector) return connector;
   const name = tool.replace(/^mcp__mac__/, "");
+  // Reaching people: always the owner's yes, with who and what on the card.
+  if (name === "message") return { kind: "confirm", reason: `text ${String(input.to ?? "someone")}` };
+  if (name === "call") return { kind: "confirm", reason: `call ${String(input.to ?? "someone")}` };
   if (name === "Bash" || name === "shell") {
     const command = String(input.command ?? "");
     // open -a, -na, -n -a, -b <bundle id>, in any segment of the command.

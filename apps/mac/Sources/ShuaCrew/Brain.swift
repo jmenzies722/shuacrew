@@ -59,6 +59,8 @@ final class Brain {
         env["SHUA_ACT_TOKEN"] = actToken
         env["SHUA_APP_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + NSHomeDirectory() + "/.local/bin"
+        env["SHUA_TEXTS"] = (UserDefaults.standard.object(forKey: "shua.texts") as? Bool ?? true) ? "1" : "0"
+        env["SHUA_AUTO_LEARN"] = (UserDefaults.standard.object(forKey: "shua.autoLearn") as? Bool ?? true) ? "1" : "0"
         if let model = UserDefaults.standard.string(forKey: "shua.model"), !model.isEmpty { env["SHUA_MODEL"] = model }
         if let backup = Accounts.backup, Accounts.useBackup { env["SHUA_CLAUDE_BACKUP_DIR"] = backup.dir }
         p.environment = env

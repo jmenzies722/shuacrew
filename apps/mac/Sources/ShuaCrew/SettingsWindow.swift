@@ -34,6 +34,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     /// For snapshots: a fresh window on one page, shown without taking focus from whatever you're doing.
+    /// Snapshots only: open the page scrolled to its end, to see what's below the fold.
+    var snapshotBottom = false
+
     func snapshotWindow(_ page: SettingsPage) -> Int {
         window?.orderOut(nil); window = nil
         startPage = page
@@ -102,6 +105,7 @@ struct SettingsView: View {
     @ObservedObject var lock: LockModel
     @ObservedObject var nav: SettingsNav
     @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var memory = MemoryStore.shared
     private var page: SettingsPage { nav.page }
 
     var body: some View {
@@ -124,6 +128,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.never)
+                .defaultScrollAnchor(SettingsWindow.shared.snapshotBottom ? .bottom : .top)
             }
         }
         .frame(width: 820, height: 600)
@@ -205,6 +210,7 @@ struct SettingsView: View {
                     })).labelsHidden().toggleStyle(.switch)
                 }
                 Row("Hold ⌃ Control + ⌥ Option to talk", symbol: "mic.fill", color: .blue) { Toggle("", isOn: $prefs.holdToTalk).labelsHidden().toggleStyle(.switch) }
+                Row("Hold right ⌥ Option to dictate anywhere", symbol: "text.cursor", color: .green) { Toggle("", isOn: $prefs.dictate).labelsHidden().toggleStyle(.switch) }
                 Row("⌥ Space opens Shua", symbol: "keyboard", color: .gray) { Text("Always on").font(Theme.font(12)).foregroundStyle(.white.opacity(0.5)) }
             }
             Section("Accent") {
@@ -251,6 +257,19 @@ struct SettingsView: View {
                     Row("Whisper dictation", symbol: "text.bubble.fill", color: .green) {
                         Toggle("", isOn: Binding(get: { Whisper.enabled }, set: { Whisper.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
                     }
+                    Row("Auto-talk: keep listening after answers", symbol: "bubble.left.and.text.bubble.right.fill", color: .blue) { Toggle("", isOn: $prefs.autoTalk).labelsHidden().toggleStyle(.switch) }
+                    Note("After Shua answers out loud it listens again by itself, so you can just keep talking. Say “yes” or “no” when it asks before doing something. Five quiet seconds end the conversation.")
+                    Row("Look to talk", symbol: "eye.fill", color: .indigo) {
+                        if LookToTalk.calibration != nil {
+                            Button("Teach my look again") { notch.calibrateLook() }.buttonStyle(PillStyle(primary: false))
+                        }
+                        Toggle("", isOn: Binding(get: { LookToTalk.enabled }, set: { on in
+                            UserDefaults.standard.set(on, forKey: LookToTalk.key)
+                            if on && LookToTalk.calibration == nil { notch.calibrateLook() }
+                            notch.objectWillChange.send()
+                        })).labelsHidden().toggleStyle(.switch)
+                    }
+                    Note("Glance at the notch and it starts to glow; keep looking for a moment and Shua listens. Look away before you speak and it goes back to sleep. The first time, Shua learns your look in about five seconds. Frames are read on this Mac and dropped, never saved or sent. The green camera light stays on while it watches; it switches off when the Mac is locked or asleep, and during calls.")
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                     ForEach(NeuralVoice.voices, id: \.id) { v in
@@ -258,6 +277,59 @@ struct SettingsView: View {
                             NeuralVoice.speaker = v.id; Voice.natural = true; notch.objectWillChange.send(); voice?.sample()
                         }
                     }
+                }
+            }
+            Section("Speaks first") {
+                Card {
+                    Row("Heads-up before meetings", symbol: "calendar.badge.clock", color: .red) {
+                        if prefs.meetingAlerts {
+                            Picker("", selection: $prefs.meetingLead) { ForEach([1, 2, 5, 10, 15], id: \.self) { Text("\($0) min").tag($0) } }.labelsHidden().frame(width: 90)
+                        }
+                        Toggle("", isOn: $prefs.meetingAlerts).labelsHidden().toggleStyle(.switch)
+                    }
+                    Row("Morning brief when you first unlock", symbol: "sun.max.fill", color: .orange) { Toggle("", isOn: $prefs.morningBrief).labelsHidden().toggleStyle(.switch) }
+                    Row("Say nudges out loud", symbol: "speaker.wave.2.fill", color: .blue) { Toggle("", isOn: $prefs.speakNudges).labelsHidden().toggleStyle(.switch) }
+                    Note("Reminders (“remind me at 4 to call the bank”), meetings, finished background tasks and your morning brief appear in the notch on their own, with a chime. Shua never talks over you or a locked Mac.")
+                }
+            }
+            Section("Memory") {
+                Card {
+                    Row("Learn about me as we talk", symbol: "brain.fill", color: .pink) { Toggle("", isOn: $prefs.autoLearn).labelsHidden().toggleStyle(.switch) }
+                    Note("Shua keeps lasting things you mention (people, preferences, projects, routines) and uses them in every conversation. Say “remember…” or “forget…” any time. Kept only on this Mac.")
+                    MemoryList(store: memory)
+                }
+            }
+            Section("Connections") {
+                Card {
+                    Row("Your Claude apps", symbol: "square.grid.2x2.fill", color: .orange) {
+                        Button("Add apps") { NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/connectors")!) }.buttonStyle(PillStyle(primary: false))
+                    }
+                    Note("Gmail, Google Calendar, Drive, Notion, Linear, Vercel, Supabase and the other apps connected to your Claude account. Shua reads them on its own; sending, changing or deleting waits for your OK. Slack, Zapier, Calendly and Stripe start working once you sign in to them under Add apps.")
+                    Row("Text Shua from iPhone, Watch and glasses", symbol: "message.fill", color: .green) {
+                        if prefs.texts && !TextsAccess.granted {
+                            Button("Allow") { TextsAccess.open() }.buttonStyle(PillStyle(primary: false))
+                        }
+                        Toggle("", isOn: $prefs.texts).labelsHidden().toggleStyle(.switch)
+                    }
+                    Note(TextsAccess.granted || !prefs.texts
+                         ? "Text yourself in Messages (your own number) from anywhere and Shua answers in that thread, marked ◆. Works on the Watch and with glasses that read your messages aloud. Anything that sends, deletes or pays waits until you're back at the Mac."
+                         : "Needs Full Disk Access so Shua can read your own Messages thread: click Allow, then turn on ShuaCrew in the list.")
+                    Row("NetShua browser", symbol: "safari.fill", color: .cyan) {
+                        if NetShuaLink.ready {
+                            Text("Connected").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+                        } else {
+                            Button("Open NetShua") { NetShuaLink.open() }.buttonStyle(PillStyle(primary: false))
+                        }
+                    }
+                    Note(NetShuaLink.ready
+                         ? "Shua does web tasks in NetShua, signed in as you, while you watch: booking, ordering, filling in, checking accounts, testing your sites. NetShua asks you before it buys, sends or deletes."
+                         : "Turn on Coding agents in NetShua once, and Shua can work on the web as you: booking, ordering, filling in, checking accounts, testing your sites.")
+                }
+            }
+            Section("Safety") {
+                Card {
+                    Row(Approval.hasTouchID ? "Approve with Touch ID" : "Approve with your password", symbol: "touchid", color: .red) { Toggle("", isOn: $prefs.touchToApprove).labelsHidden().toggleStyle(.switch) }
+                    Note("When Shua asks before sending, deleting, pushing or paying, allowing it needs your fingerprint, so nobody else at your Mac can say yes for you.")
                 }
             }
             Section("Claude accounts") {
@@ -304,6 +376,20 @@ struct SettingsView: View {
 
     private var notchPage: some View {
         VStack(alignment: .leading, spacing: 18) {
+            Section("Look") {
+                HStack(spacing: 10) {
+                    ForEach(Prefs.NotchLook.allCases) { look in
+                        NotchLookChoice(look: look, selected: prefs.notchLook == look) { prefs.notchLook = look }
+                    }
+                }
+            }
+            Card {
+                Row("Size when open", symbol: "arrow.left.and.right", color: .indigo) {
+                    Picker("", selection: $prefs.notchSize) { ForEach(Prefs.NotchSize.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).frame(width: 180).labelsHidden()
+                }
+                Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(.switch) }
+                Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(.switch) }
+            }
             Card {
                 Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(.switch) }
                 Row("Peek delay", symbol: "timer", color: .gray) {
@@ -664,5 +750,81 @@ struct FloatingSidebar: ViewModifier {
         } else {
             content.background(Color.black.opacity(0.18))
         }
+    }
+}
+
+/// A notch look, drawn as it is: a tiny notch hanging from the top of a wallpaper.
+struct NotchLookChoice: View {
+    var look: Prefs.NotchLook
+    var selected: Bool
+    var action: () -> Void
+    var body: some View {
+        Button(action: { withAnimation(Theme.snappy) { action() } }) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .top) {
+                    LinearGradient(colors: [Color(red: 0.36, green: 0.42, blue: 0.62), Color(red: 0.12, green: 0.14, blue: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Glass(frosted: true, solidTop: 0.22, look: look)
+                        .clipShape(NotchShape(top: 6, bottom: 14))
+                        .frame(width: 118, height: 52)
+                        .overlay(alignment: .top) {
+                            HStack(spacing: 4) {
+                                Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                                Capsule().fill(.white.opacity(0.5)).frame(width: 30, height: 4)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12).padding(.top, 6)
+                        }
+                        .overlay(alignment: .bottom) {
+                            Capsule().fill(.white.opacity(0.10)).frame(height: 12).padding(.horizontal, 10).padding(.bottom, 8)
+                        }
+                }
+                .frame(height: 78).frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(look.name).font(Theme.font(13, .semibold)).foregroundStyle(.white)
+                    Text(look.note).font(Theme.font(11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                }
+                .padding(.horizontal, 2)
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(selected ? 0.10 : 0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2))
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// What Shua remembers about you, with a way to take any of it back.
+struct MemoryList: View {
+    @ObservedObject var store: MemoryStore
+    var body: some View {
+        if store.facts.isEmpty {
+            Note("Nothing yet. It fills in as you talk.")
+        } else {
+            ForEach(store.facts, id: \.self) { fact in
+                HStack(spacing: 10) {
+                    Text(fact).font(Theme.font(12.5)).foregroundStyle(.white.opacity(0.85)).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { store.forget(fact) } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.35))
+                    }
+                    .buttonStyle(.plain).help("Forget this")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5).padding(.leading, 14) }
+            }
+            HStack {
+                Spacer()
+                Button("Forget everything") { store.forgetAll() }.buttonStyle(PillStyle(primary: false))
+            }
+            .padding(10)
+        }
+    }
+}
+
+/// Reading the owner's own Messages thread needs Full Disk Access.
+enum TextsAccess {
+    static var granted: Bool { FileHandle(forReadingAtPath: NSHomeDirectory() + "/Library/Messages/chat.db") != nil }
+    static func open() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
     }
 }

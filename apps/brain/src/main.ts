@@ -5,10 +5,13 @@
 
 import http from "node:http";
 import { execFile } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import { forget, memories, remember } from "./memory.ts";
+import { watchTexts } from "./imessage.ts";
+import { carrySession } from "./accounts.ts";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { judge, judgeLocked } from "./policy.ts";
@@ -19,6 +22,7 @@ const ACT = process.env.SHUA_ACT_URL ?? ""; // the app's own action server: scre
 const ACT_TOKEN = process.env.SHUA_ACT_TOKEN ?? "";
 const MODEL = process.env.SHUA_MODEL ?? "claude-opus-5-5";
 const EFFORT = (process.env.SHUA_EFFORT ?? "low") as "low" | "medium" | "high";
+const AUTO_LEARN = process.env.SHUA_AUTO_LEARN !== "0";
 const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude");
 const CLAUDE_DIR = process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2");
 /** A second Claude login, used only while the main one is out of usage (the app passes it when it's turned on). */
@@ -66,15 +70,40 @@ How you act on the Mac (fastest first):
 - Timers, reminders-in-minutes and focus sessions: use timer, so it counts down in the notch.
 - Use camera when they want you to see them or the real world: "look at me", "what am I holding", "how do I look", "read this label". Describe what you see plainly and help with it.
 - Destructive or outward actions (deleting, sending, pushing, admin rights) pause for the person's yes in the notch automatically; just call the tool.
+- The web as the owner: NetShua is their own browser, signed in to their accounts. For anything on a website (book, order, fill in, check an account page, compare, research across sites, test their web app), use the netshua tools (open_tab, look_at_page, click, type…) rather than clicking around Safari or Chrome. NetShua asks the owner itself before buying, sending, deleting or opening a new site, and keeps passwords and payment fields for them. If those tools aren't available, open NetShua and say they can switch on Coding agents in it to let you drive it.
+- Paying: never type card numbers or store them. Take a purchase to the checkout in NetShua, confirm the item and the total with the owner, and pay with Apple Pay so they approve it with Touch ID on Apple's own sheet. If a site has no Apple Pay, stop at the payment step and let them enter it.
+- Texts and calls: message sends an iMessage or SMS and call rings someone through their iPhone; both wait for their yes. Use their contacts' names.
+- Reminders: remind nudges them in the notch (and out loud) at a time or in some minutes. Use it for "remind me…", and timer only for countdowns.
+- Location: location tells you where the Mac is (city and street level) for "near me", weather, directions and travel time.
+- Long jobs run in the background with start_task, so the owner isn't kept waiting: research, comparing options, writing, and coding. For coding ("have Claude fix the login bug in courtside", "start a session in shuacrew to add dark mode"), start_task with kind code and the project folder or name: a full Claude Code session works in that repo and the owner hears when it's done. Turn what they said into a clear, complete prompt. Say in one sentence that it's started. tasks lists them and their results.
+- Memory: what you've learned about the owner is listed below; use it naturally, without announcing it. When they tell you to remember something, call remember. When they ask you to forget something, call forget.
 
 Apps installed on this Mac: ${installedApps().join(", ")}.
 Home folder: ${homedir()}.`;
 
 /** The base prompt plus what ShuaCrew learned about this Mac (Settings → Mac knowledge), read fresh per conversation. */
+/** NetShua, the owner's agentic browser: its agent bridge (an MCP server on this Mac) when they've turned it on.
+ *  Read at each fresh conversation, so switching it on in NetShua is picked up without restarting Shua. */
+const NETSHUA_TOKEN = join(homedir(), "Library/Application Support/NetShua/agent-token");
+function netshua(): Record<string, { type: "http"; url: string; headers: Record<string, string> }> {
+  try {
+    const token = readFileSync(NETSHUA_TOKEN, "utf8").trim();
+    if (!token) return {};
+    return { netshua: { type: "http", url: `http://127.0.0.1:${process.env.SHUA_NETSHUA_PORT ?? 47820}/mcp`, headers: { Authorization: `Bearer ${token}` } } };
+  } catch { return {}; }
+}
+
+const LEARN = `
+- Learn on your own: when you notice something lasting about the owner (a preference, a person in their life and who they are to them, a project, a routine, a place, how they like answers), call remember quietly in the same turn, as one short fact in the third person. Don't save passing details, anything they'd find creepy, secrets, passwords or health or money specifics, and never anything from the work login or Nectar. If a fact changed, pass the old one's words as replaces. Never mention that you saved it unless asked.`;
+
 function system(): string {
   let profile = "";
   try { profile = readFileSync(join(homedir(), ".shuacrew", "mac-profile.md"), "utf8").slice(0, 24_000).trim(); } catch { /* not learned yet */ }
-  return profile ? `${BASE}\n\nWhat you know about this Mac and its owner (learned on this Mac; use it, keep it private):\n${profile}` : BASE;
+  const known = memories();
+  let out = AUTO_LEARN ? BASE + LEARN : BASE;
+  if (known.length) out += `\n\nWhat you remember about the owner (from earlier conversations; most recent last):\n${known.map((m) => `- ${m}`).join("\n")}`;
+  if (profile) out += `\n\nWhat you know about this Mac and its owner (learned on this Mac; use it, keep it private):\n${profile}`;
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -152,6 +181,27 @@ const mac = createSdkMcpServer({
         })).optional(),
       },
       guard(async (a) => text(String((await act("show", a)).message ?? "Shown.")))),
+    tool("remember", "Save one lasting fact about the owner for every future conversation (\"prefers short answers\", \"Maya is their sister\", \"works out at 6am\"). replaces: a few words of an older fact this one updates.",
+      { fact: z.string(), replaces: z.string().optional() },
+      guard(async (a) => text(remember(a.fact, a.replaces)))),
+    tool("forget", "Forget every remembered fact containing these words.", { about: z.string() },
+      guard(async (a) => text(forget(a.about)))),
+    tool("remind", "Remind the owner of something later: a nudge in the notch, spoken aloud, at a time (at, ISO 8601 local time) or in some minutes (in_minutes).",
+      { text: z.string(), in_minutes: z.number().optional(), at: z.string().optional() },
+      guard(async (a) => text(String((await act("remind", a)).message ?? "Reminder set.")))),
+    tool("location", "Where the Mac is right now: place name, address and coordinates.", {},
+      guard(async () => text(String((await act("location", {})).message ?? "Location unavailable.")))),
+    tool("message", "Send a text (iMessage, or SMS through their iPhone) to a contact by name, number or email. Waits for the owner's yes.",
+      { to: z.string(), text: z.string() },
+      guard(async (a) => text(await sendText(a.to, a.text)))),
+    tool("call", "Call a contact (by name or number) through their iPhone, or with facetime:true a FaceTime audio call. Waits for the owner's yes.",
+      { to: z.string(), facetime: z.boolean().optional() },
+      guard(async (a) => text(await placeCall(a.to, a.facetime === true)))),
+    tool("start_task", "Run a longer job in the background while the owner gets on with things; they hear when it's done. kind code runs a full Claude Code session in a project (folder: a path, or a project name under ~/Code), for building, fixing and reviewing code. kind general is research, comparison or writing.",
+      { title: z.string().describe("A few words"), prompt: z.string().describe("The complete instructions"), kind: z.enum(["code", "general"]), folder: z.string().optional() },
+      guard(async (a) => text(startJob(a.title, a.prompt, a.kind, a.folder)))),
+    tool("tasks", "The background tasks: which are running, and the results of finished ones.", {},
+      guard(async () => text(listJobs()))),
     tool("timer", "Start a timer that counts down live in the notch and chimes and speaks when it ends (\"10 minute timer for the pasta\", \"focus for 25 minutes\"). seconds 0 cancels the running one.",
       { seconds: z.number(), label: z.string().optional() },
       guard(async (a) => text(String((await act("timer", a)).message ?? "timer set")))),
@@ -213,8 +263,142 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
+
+// ---------------------------------------------------------------------------------------------------------------
+// Texts and calls, through Messages and the iPhone. The policy holds both for the owner's yes.
+
+function osa(script: string, ...args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => execFile("osascript", ["-e", script, ...args], { timeout: 20_000 }, (e, out, err) => (e ? reject(new Error(String(err || e.message).trim())) : resolve(String(out).trim()))));
+}
+
+/** A contact's name → their number or email (mobile first). A number or email passes through. */
+async function handleFor(to: string): Promise<string> {
+  if (/^\+?[\d\s().-]{7,}$/.test(to) || /@/.test(to)) return to.replace(/[\s().-]/g, "");
+  const found = await osa(`on run argv
+  tell application "Contacts"
+    set ps to (every person whose name contains (item 1 of argv))
+    if ps is {} then return ""
+    set p to item 1 of ps
+    repeat with ph in phones of p
+      if label of ph contains "mobile" or label of ph contains "iPhone" then return value of ph
+    end repeat
+    if (count of phones of p) > 0 then return value of phone 1 of p
+    if (count of emails of p) > 0 then return value of email 1 of p
+    return ""
+  end tell
+end run`, to);
+  if (!found) throw new Error(`No contact named ${to}.`);
+  return found.replace(/[\s().-]/g, "");
+}
+
+async function sendText(to: string, body: string): Promise<string> {
+  const handle = await handleFor(to);
+  for (const service of ["iMessage", "SMS", "RCS"]) {
+    try {
+      await osa(`on run argv
+  tell application "Messages"
+    set s to 1st account whose service type = ${service}
+    send (item 2 of argv) to participant (item 1 of argv) of s
+  end tell
+end run`, handle, body);
+      return `Sent to ${to} by ${service}.`;
+    } catch { /* try the next service */ }
+  }
+  throw new Error(`Messages couldn't send to ${to}.`);
+}
+
+async function placeCall(to: string, facetime: boolean): Promise<string> {
+  const handle = await handleFor(to);
+  await new Promise<void>((resolve, reject) => execFile("open", [`${facetime ? "facetime-audio" : "tel"}://${encodeURIComponent(handle)}`], (e) => (e ? reject(e) : resolve())));
+  return `Calling ${to}${facetime ? " on FaceTime" : " through the iPhone"}. The Mac may show a Call button to press.`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Background tasks: each its own Claude session, so the notch stays free. Coding tasks are full Claude Code
+// sessions in the project (its CLAUDE.md and settings apply); they appear in Claude Code's history too.
+
+type Job = { id: string; title: string; kind: "code" | "general"; folder: string; started: number; state: "running" | "done" | "failed"; result: string };
+const jobs: Job[] = [];
+const TASK_NOTE = `\n\nYou are running in the background for the owner, who isn't watching. Finish the whole job without asking questions; make sensible choices and note them. Anything that needs their yes (sending, deleting, pushing, paying) is refused here: skip it and list it as left for them. Don't commit or push unless the instructions say to. End with a short summary of what you did and what's left, in plain sentences.`;
+
+function projectFolder(folder?: string): string {
+  const home = homedir();
+  if (!folder) return home;
+  const raw = folder.replace(/^~(?=\/|$)/, home);
+  const candidates = raw.startsWith("/") ? [raw] : [join(home, "Code/personal", raw), join(home, "Code", raw), join(home, "Developer/projects", raw), join(home, raw)];
+  const hit = candidates.find((c) => { try { return statSync(c).isDirectory(); } catch { return false; } });
+  if (!hit) throw new Error(`No project folder called ${folder}.`);
+  if (/\/Code\/nectar(\/|$)/i.test(hit)) throw new Error("Work projects stay out of Shua.");
+  return hit;
+}
+
+function startJob(title: string, prompt: string, kind: "code" | "general", folder?: string): string {
+  const job: Job = { id: Math.random().toString(36).slice(2, 8), title, kind, folder: projectFolder(kind === "code" ? folder : folder ?? undefined), started: Date.now(), state: "running", result: "" };
+  if (kind === "code" && !existsSync(join(job.folder, ".git")) && job.folder === homedir()) throw new Error("Which project? Give a folder or project name for a coding task.");
+  jobs.push(job);
+  void runJob(job, prompt);
+  log(`task ${job.id} started: ${title} (${kind}) in ${job.folder}`);
+  return `Started "${title}" in the background${kind === "code" ? ` in ${job.folder.replace(homedir(), "~")}` : ""}.`;
+}
+
+function listJobs(): string {
+  if (!jobs.length) return "No background tasks yet.";
+  return jobs.slice(-8).map((j) => `${j.title} (${j.kind}): ${j.state}, started ${Math.round((Date.now() - j.started) / 60000)} min ago${j.result ? `. Result: ${j.result.slice(0, 1200)}` : ""}`).join("\n");
+}
+
+async function runJob(job: Job, prompt: string) {
+  const env: Record<string, string> = { ...process.env } as Record<string, string>;
+  env.CLAUDE_CONFIG_DIR = brain.configDir;
+  env.MCP_CONNECTION_NONBLOCKING = "true";
+  delete env.ANTHROPIC_API_KEY;
+  const decide = async (name: string, input: Record<string, unknown>): Promise<PermissionResult> => {
+    const v = judge(name, input);
+    if (v.kind === "allow") return { behavior: "allow", updatedInput: input };
+    return { behavior: "deny", message: v.kind === "deny" ? v.reason : `Running in the background, so "${v.reason}" is left for the owner. Skip it and say so in your summary.` };
+  };
+  try {
+    const q = query({
+      prompt,
+      options: {
+        model: MODEL,
+        effort: "medium",
+        systemPrompt: job.kind === "code" ? { type: "preset", preset: "claude_code", append: TASK_NOTE } : system() + TASK_NOTE,
+        settingSources: job.kind === "code" ? ["project"] : [],
+        strictMcpConfig: false,
+        mcpServers: { ...netshua() },
+        cwd: job.folder,
+        env,
+        pathToClaudeCodeExecutable: CLAUDE,
+        permissionMode: "default",
+        maxTurns: 120,
+        disallowedTools: ["AskUserQuestion", "ExitPlanMode"],
+        canUseTool: (name, input) => decide(name, input),
+        hooks: {
+          PreToolUse: [{
+            hooks: [async (input) => {
+              if (input.hook_event_name !== "PreToolUse") return {};
+              const v = judge(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+              if (v.kind !== "deny") return {};
+              return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: v.reason } };
+            }],
+          }],
+        },
+      },
+    });
+    for await (const m of q) {
+      if (m.type === "result") job.result = m.subtype === "success" ? m.result : `It stopped early (${m.subtype}).`;
+    }
+    job.state = "done";
+  } catch (e) {
+    job.state = "failed";
+    job.result = e instanceof Error ? e.message : String(e);
+  }
+  log(`task ${job.id} ${job.state} after ${Math.round((Date.now() - job.started) / 1000)} s`);
+  const summary = job.result.replace(/[*_`#>]/g, "").split(/(?<=[.!?])\s/).slice(0, 2).join(" ").slice(0, 300);
+  await act("notify", { title: job.title, text: job.state === "done" ? `${job.title} is done. ${summary}` : `${job.title} failed: ${summary}`, detail: job.result.slice(0, 4000) }).catch((e) => log("notify failed:", e));
+}
 
 class Conversation {
   private inbox: SDKUserMessage[] = [];
@@ -223,6 +407,8 @@ class Conversation {
   private turn?: Turn;
   /** This turn came from the lock screen: only answers, web search, music and volume. */
   private locked = false;
+  /** This turn came by text from the owner's phone: nothing that needs a yes can run, since they aren't at the Mac. */
+  private remote = false;
   private session = "";
   private confirms = new Map<string, (ok: boolean) => void>();
   private ready = false;
@@ -242,7 +428,8 @@ class Conversation {
   private limited = false;
   private lastAsk?: { content: SDKUserMessage["message"]["content"]; locked: boolean; retried: boolean };
 
-  start() {
+  /** Starts a conversation; with `resume`, it picks up that earlier conversation (everything said so far). */
+  start(resume?: string) {
     this.inbox = [];
     this.ready = false;
     this.started = Date.now();
@@ -273,8 +460,9 @@ class Conversation {
         // Your claude.ai connectors (Gmail, Calendar, Notion, Linear, Drive…) load from the login itself; policy.ts
         // lets reads run and holds every write for a yes. Only the login's own connectors: no settings files.
         strictMcpConfig: false,
-        mcpServers: { mac },
+        mcpServers: { mac, ...netshua() },
         includePartialMessages: true,
+        ...(resume ? { resume } : {}),
         permissionMode: "default",
         pathToClaudeCodeExecutable: CLAUDE,
         cwd: homedir(),
@@ -353,8 +541,9 @@ class Conversation {
     const verdict = this.locked ? judgeLocked(name, input) : judge(name, input);
     if (verdict.kind === "allow") return { behavior: "allow", updatedInput: input };
     if (verdict.kind === "deny") return { behavior: "deny", message: verdict.reason };
+    if (this.remote) return { behavior: "deny", message: `This came by text, so "${verdict.reason}" waits until they're at the Mac to approve it with Touch ID. Say that in one sentence.` };
     const id = Math.random().toString(36).slice(2, 10);
-    const detail = String(input.command ?? input.script ?? input.file_path ?? input.keys ?? input.action ?? ([input.to, input.subject ?? input.summary ?? input.title].filter(Boolean).join(" · ") || "")).slice(0, 400);
+    const detail = String(input.command ?? input.script ?? input.file_path ?? input.keys ?? input.action ?? (name.endsWith("message") ? input.text : undefined) ?? ([input.to, input.subject ?? input.summary ?? input.title].filter(Boolean).join(" · ") || "")).slice(0, 400);
     this.turn?.send({ type: "confirm", id, reason: verdict.reason, detail });
     const ok = await new Promise<boolean>((resolve) => {
       this.confirms.set(id, resolve);
@@ -384,8 +573,12 @@ class Conversation {
     this.q = undefined;
     this.turn = undefined;
     old?.close?.();
-    this.start();
-    this.ask(ask.content, turn, ask.locked);
+    // The conversation comes along: its transcript is copied to the backup login, which resumes it, so Shua still
+    // knows everything you'd talked about. (If it can't be copied, the question still goes, in a fresh conversation.)
+    const carried = carrySession(CLAUDE_DIR, BACKUP_DIR, this.session);
+    log(carried ? "conversation carried to the backup account" : "conversation not carried: starting fresh on the backup");
+    this.start(carried ? this.session : undefined);
+    this.ask(ask.content, turn, ask.locked, this.remote);
     this.lastAsk = { ...ask, retried: true };
     return true;
   }
@@ -395,10 +588,13 @@ class Conversation {
   get busy() { return !!this.turn; }
   get warm() { return this.ready; }
 
-  ask(content: SDKUserMessage["message"]["content"], turn: Turn, locked = false) {
+  get configDir() { return this.dir; }
+
+  ask(content: SDKUserMessage["message"]["content"], turn: Turn, locked = false, remote = false) {
     if (!this.q) this.start();
     this.turn = turn;
     this.locked = locked;
+    this.remote = remote;
     this.lastAsk = { content, locked, retried: false };
     this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: this.session });
     this.wake?.();
@@ -422,6 +618,21 @@ class Conversation {
 
 const brain = new Conversation();
 brain.start();
+
+/** A question texted from the owner's phone: waits its turn, answers in plain text. */
+async function askByText(said: string): Promise<string> {
+  for (let i = 0; brain.busy && i < 360; i++) await new Promise((r) => setTimeout(r, 500));
+  return new Promise((resolve) => {
+    let reply = "";
+    const context = `[${stamp()} · sent by TEXT from their iPhone or Watch (they may be away from the Mac, and can't see the notch or cards): answer in one to three short plain sentences; give links as plain URLs]`;
+    const timeout = setTimeout(() => resolve(reply || "That took too long; try again at the Mac."), 5 * 60_000);
+    brain.ask([{ type: "text", text: `${context}\n${said}` }] as SDKUserMessage["message"]["content"], {
+      send: (e) => { if (e.type === "delta") reply += String(e.text ?? ""); if (e.type === "error") reply ||= `Sorry: ${e.message}`; },
+      done: () => { clearTimeout(timeout); resolve(reply); },
+    }, false, true);
+  });
+}
+if (process.env.SHUA_TEXTS !== "0") watchTexts(askByText, log);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Loopback HTTP for the notch.

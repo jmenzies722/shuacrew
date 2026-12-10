@@ -63,8 +63,12 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    func listen() {
+    /// How long silence may last before you've said anything: shorter when Shua listens again on its own.
+    private var patience: TimeInterval = 8
+
+    func listen(patience: TimeInterval = 8) {
         guard !listening else { return }
+        self.patience = patience
         stopSpeaking()
         guard let recognizer, recognizer.isAvailable else { onFinished?(""); return }
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -110,7 +114,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
                 guard let self, self.listening else { return }
                 let quiet = Date().timeIntervalSince(self.lastChange)
                 if self.held { if quiet > 60 { self.finish() }; return }
-                if (!self.words.isEmpty && quiet > 1.1) || (self.words.isEmpty && quiet > 8) { self.finish() }
+                if (!self.words.isEmpty && quiet > 1.1) || (self.words.isEmpty && quiet > self.patience) { self.finish() }
             }
         }
     }

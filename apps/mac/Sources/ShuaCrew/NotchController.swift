@@ -1,4 +1,5 @@
 import AppKit
+import ShuaCrewCore
 import Combine
 import Carbon.HIToolbox
 import ServiceManagement
@@ -29,6 +30,16 @@ final class NotchController {
     private var muteWatch: AnyCancellable?
     private let meter = MusicMeter()
     private var meterWatch: AnyCancellable?
+    private let proactive = Proactive()
+    private let look = LookToTalk()
+    private var lookTimer: Timer?
+    /// The listening now was started by a glance (looking away before you speak cancels it).
+    private var lookTurn = false
+    private var lessonRunning = false
+    private var lockWatch: AnyCancellable?
+    /// Right ⌥ is held: what you say is typed where you're typing, not asked.
+    private var dictating = false
+    private var dictateTimer: DispatchWorkItem?
     private var restoreWork: DispatchWorkItem?
     private var screen: NSScreen = NSScreen.main ?? NSScreen.screens[0]
     private static let canvas = CGSize(width: 760, height: 560)
@@ -66,6 +77,17 @@ final class NotchController {
         }
         actions.onTimer = { [weak self] seconds, label in self?.startTimer(seconds, label) ?? "" }
         actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
+        actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail) }
+        actions.onRemind = { [weak self] text, at in self?.proactive.add(text, at: at) ?? "" }
+        proactive.nudge = { [weak self] text, detail in self?.nudge(text, detail: detail) }
+        proactive.brief = { [weak self] in
+            guard let self, !self.model.locked else { return }
+            self.ask("Give me my morning brief: the weather where I am, my meetings today, anything important or urgent in my email since yesterday, and any reminders or background tasks. Four short spoken sentences at most, plus a schedule card.", spoken: Prefs.shared.speakNudges && !self.model.muted)
+        }
+        proactive.start()
+        lockWatch = model.$locked.removeDuplicates().dropFirst().sink { [weak self] locked in
+            if !locked { Task { @MainActor in self?.proactive.unlocked() } }
+        }
         SettingsWindow.shared.notch = model
         SettingsWindow.shared.voice = voice
         Prefs.shared.onBrainChange = { [weak brain] in brain?.restart() }
@@ -118,6 +140,7 @@ final class NotchController {
         }
         bindKeys()
         watchMusic()
+        setUpLook()
         if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil {
             voice.authorize { ok in if !ok { Log.line("speech or microphone not allowed yet") } }
         }
@@ -220,7 +243,7 @@ final class NotchController {
             }
             hoverTimer = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Prefs.shared.hoverDelay, execute: work)
-        case .peek where !inside:
+        case .peek where !inside && model.lookLesson == nil:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.model.mode == .peek, !self.shapeRect(margin: 2).contains(NSEvent.mouseLocation) else { return }
@@ -265,6 +288,120 @@ final class NotchController {
 
     func toggle() { model.mode == .open ? close() : openPanel() }
 
+    // MARK: look to talk
+
+    private func setUpLook() {
+        look.onCharge = { [weak self] charge in
+            guard let self else { return }
+            let shown = self.model.mode == .rest && self.model.activity == .idle ? charge : 0
+            if abs(shown - self.model.gaze) > 0.01 || shown == 0 { self.model.gaze = shown }
+        }
+        look.onLook = { [weak self] in self?.lookedAt() }
+        model.calibrateLook = { [weak self] in self?.teachLook() }
+        guard ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil else { return }
+        lookTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.updateLook() } }
+        updateLook()
+    }
+
+    /// Camera on only when it can be useful: turned on and taught, Mac awake and unlocked, no call going on. While Shua
+    /// is busy or the notch is open it keeps watching (so a look-away can cancel) but won't fire.
+    private func updateLook() {
+        if lessonRunning { return }
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        let inCall = LookToTalk.callApps.contains(front) || LookToTalk.micInUseElsewhere(ourselves: voice.listening || dictating)
+        let wanted = LookToTalk.enabled && LookToTalk.calibration != nil && !model.locked && CGDisplayIsAsleep(CGMainDisplayID()) == 0 && !inCall
+        if wanted && !look.running { Task { if let problem = await look.start() { Log.line("look to talk: \(problem)") } } }
+        if !wanted && look.running { look.stop() }
+        look.paused = model.mode != .rest || model.activity != .idle || voice.listening || voice.speaking || model.muted
+    }
+
+    /// A glance at the notch: listen, with a tiny tap so you know it caught you.
+    private func lookedAt() {
+        guard model.mode == .rest, model.activity == .idle, !voice.listening, !voice.speaking, !model.locked, !holding, !dictating else { return }
+        if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+        NSSound(named: "Tink")?.play()
+        lookTurn = true
+        model.gaze = 0
+        talk()
+        Log.line("look to talk: listening")
+        watchLookAway(since: Date(), away: nil)
+    }
+
+    /// Until you start speaking, looking away for a second puts it back to sleep, as if nothing happened.
+    private func watchLookAway(since start: Date, away: Date?) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.lookTurn else { return }
+            guard self.voice.listening, self.model.activity == .listening else { self.lookTurn = false; return }
+            if !self.model.heard.isEmpty { self.lookTurn = false; return } // you're talking: it's a real turn now
+            let now = Date()
+            let awayFor = self.look.looking ? nil : (away ?? now)
+            if let awayFor, now.timeIntervalSince(awayFor) > 1.0, now.timeIntervalSince(start) > 0.8 {
+                self.lookTurn = false
+                self.voice.cancelListening()
+                self.model.activity = .idle
+                self.set(.rest)
+                Log.line("look to talk: looked away, cancelled")
+                return
+            }
+            self.watchLookAway(since: start, away: awayFor)
+        }
+    }
+
+    /// Teaching Shua your look, right in the notch: look at it, then at your work; a ring fills for each.
+    func teachLook() {
+        guard !lessonRunning else { return }
+        lessonRunning = true
+        Task { @MainActor in
+            defer {
+                self.lessonRunning = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                    guard let self else { return }
+                    withAnimation(Theme.spring) { self.model.lookLesson = nil }
+                    self.set(.rest)
+                    self.updateLook()
+                }
+            }
+            withAnimation(Theme.spring) { self.model.lookLesson = .init(title: "Look at the notch", detail: "Eyes right here, like you're about to talk to Shua.", symbol: "eye") }
+            self.set(.peek)
+            if let problem = await self.look.start() {
+                self.model.lookLesson = .init(title: "Camera needed", detail: problem, symbol: "video.slash", progress: 0)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(1400))
+            let notch = await self.watch(seconds: 1.6)
+            withAnimation(Theme.spring) { self.model.lookLesson = .init(title: "Now look at your work", detail: "The middle of your screen, the way you'd read.", symbol: "arrow.down") }
+            NSSound(named: "Tink")?.play()
+            try? await Task.sleep(for: .milliseconds(1400))
+            let work = await self.watch(seconds: 1.6)
+            if let taught = GazeCalibration(notch: notch, screen: work) {
+                self.look.use(taught)
+                UserDefaults.standard.set(true, forKey: LookToTalk.key)
+                self.model.objectWillChange.send()
+                NSSound(named: "Glass")?.play()
+                withAnimation(Theme.spring) { self.model.lookLesson = .init(title: "Got it", detail: "Glance at the notch, then just talk.", symbol: "checkmark", progress: 1, done: true) }
+                Log.line("look to talk: taught (\(notch.count)+\(work.count) frames)")
+            } else {
+                withAnimation(Theme.spring) { self.model.lookLesson = .init(title: "Let's try that again", detail: notch.count < 4 || work.count < 4 ? "Couldn't see your face. Sit facing the screen, in some light." : "The two looks were too alike. Look right at the notch, then lower.", symbol: "arrow.clockwise") }
+                Log.line("look to talk: couldn't learn (\(notch.count)+\(work.count) frames)")
+            }
+        }
+    }
+
+    /// Collects one look while the ring fills.
+    private func watch(seconds: Double) async -> [GazeSample] {
+        let started = Date()
+        let ticker = Timer.scheduledTimer(withTimeInterval: 1 / 20, repeats: true) { [weak self] t in
+            Task { @MainActor in
+                guard let self, self.model.lookLesson != nil else { t.invalidate(); return }
+                self.model.lookLesson?.progress = min(1, Date().timeIntervalSince(started) / seconds)
+            }
+        }
+        let got = await look.collect(seconds: seconds)
+        ticker.invalidate()
+        model.lookLesson?.progress = 1
+        return got
+    }
+
     // MARK: keys
 
     private func bindKeys() {
@@ -291,9 +428,20 @@ final class NotchController {
         }
         model.answer = { [weak self] id, ok in
             guard let self else { return }
-            self.brain.confirm(id, ok)
-            if let i = self.model.turns.indices.last { self.model.turns[i].confirm = nil }
-            self.model.activity = .thinking(ok ? "Going ahead" : "Cancelling")
+            let decide: (Bool) -> Void = { ok in
+                guard self.model.turns.last?.confirm?.id == id else { return } // already answered
+                self.brain.confirm(id, ok)
+                if let i = self.model.turns.indices.last { self.model.turns[i].confirm = nil }
+                self.model.activity = .thinking(ok ? "Going ahead" : "Cancelling")
+            }
+            // A yes to something that sends, deletes or pushes is yours alone: Touch ID (or the Mac's password) first.
+            guard ok, Prefs.shared.touchToApprove else { decide(ok); return }
+            let reason = self.model.turns.last?.confirm?.reason ?? "go ahead"
+            self.model.activity = .thinking("Confirm with Touch ID")
+            Approval.check("let Shua \(reason)") { passed in
+                if !passed { Log.line("approval: Touch ID declined") }
+                decide(passed)
+            }
         }
         model.media = { [weak self] command in
             guard let self else { return }
@@ -336,14 +484,27 @@ final class NotchController {
         voice.onLevel = { [weak self] level in self?.model.level = level }
         voice.onFinished = { [weak self] words in
             guard let self else { return }
+            if self.dictating {
+                self.dictating = false
+                self.model.heard = ""
+                if self.model.activity == .listening { self.model.activity = .idle }
+                Dictation.insert(words)
+                return
+            }
             self.model.heard = ""
-            if words.isEmpty { if self.model.activity == .listening { self.model.activity = .idle }; return }
+            if words.isEmpty {
+                if self.model.activity == .listening { self.model.activity = .idle }
+                self.scheduleCollapse() // the conversation went quiet: tuck away as usual
+                return
+            }
+            // A spoken yes or no answers the question Shua is waiting on.
+            if let c = self.model.turns.last?.confirm, let yes = SpokenAnswer.yesOrNo(words) { self.model.answer(c.id, yes); return }
             self.ask(words, spoken: true)
         }
         voice.onSpeaking = { [weak self] on in
             guard let self else { return }
             if on { self.model.activity = .speaking }
-            else if self.model.activity == .speaking { self.model.activity = .idle; self.scheduleCollapse() }
+            else if self.model.activity == .speaking { self.model.activity = .idle; self.scheduleCollapse(); self.keepTalking() }
         }
     }
 
@@ -355,7 +516,7 @@ final class NotchController {
     /// Hold Control and Option together (nothing else) for a moment: Shua listens until you let go. A key pressed while
     /// they're down means you're using a shortcut (⌃⌥Space, ⌃⌥H, ⌃⌥←…), so it never starts, or it's dropped.
     private func watchHoldToTalk() {
-        let flags: (NSEvent) -> Void = { [weak self] e in self?.modifiersChanged(e.modifierFlags) }
+        let flags: (NSEvent) -> Void = { [weak self] e in self?.modifiersChanged(e.modifierFlags); self?.dictateKey(e) }
         let key: (NSEvent) -> Void = { [weak self] _ in self?.keyDuringHold() }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: flags) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { e in flags(e); return e }) { monitors.append(l) }
@@ -394,7 +555,75 @@ final class NotchController {
 
     private func keyDuringHold() {
         holdTimer?.cancel(); holdTimer = nil
+        dictateTimer?.cancel(); dictateTimer = nil
     }
+
+    /// Hold the right ⌥ Option key alone: what you say is typed into the field you're in (any app: Claude Code,
+    /// Messages, a browser). Let go and Whisper's words are pasted. ⌥ used with a key (typing é, ⌥-arrow…) never starts.
+    private func dictateKey(_ e: NSEvent) {
+        guard Prefs.shared.dictate, e.keyCode == 61 else { return } // 61: right Option
+        let mods = e.modifierFlags.intersection([.control, .option, .command, .shift])
+        if mods == [.option] {
+            guard dictateTimer == nil, !dictating, !voice.listening else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.dictateTimer = nil
+                guard NSEvent.modifierFlags.intersection([.control, .option, .command, .shift]) == [.option] else { return }
+                if self.model.activity == .speaking { self.voice.stopSpeaking() }
+                self.dictating = true
+                self.model.heard = ""
+                self.model.activity = .listening
+                self.voice.listen(patience: 60)
+                guard self.voice.listening else { self.dictating = false; self.model.activity = .idle; return }
+                self.voice.held = true
+            }
+            dictateTimer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        } else {
+            dictateTimer?.cancel(); dictateTimer = nil
+            guard dictating, voice.listening else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, self.dictating, self.voice.listening else { return }
+                self.voice.finish()
+            }
+        }
+    }
+
+    /// Shua speaks first: a reminder, a meeting heads-up, a finished background task. Shown in the notch (the panel
+    /// opens if it's tucked away) and, unless you're mid-conversation or muted, said out loud.
+    func nudge(_ text: String, detail: String? = nil) {
+        Log.line("nudge: \(text.prefix(80))")
+        let busy = voice.listening || model.activity != .idle
+        withAnimation(Theme.spring) {
+            var turn = NotchModel.Turn(asked: "")
+            turn.reply = detail.map { $0.isEmpty ? text : "\(text)\n\n\($0)" } ?? text
+            turn.done = true
+            if busy, let last = model.turns.popLast() { model.turns.append(turn); model.turns.append(last) } else { model.turns.append(turn) }
+        }
+        if model.locked { return } // the lock card shows its own; nothing speaks over a locked Mac
+        if model.mode == .rest { openPanel() }
+        NSSound(named: "Glass")?.play()
+        guard !busy, Prefs.shared.speakNudges, !model.muted else { scheduleCollapse(); return }
+        spokenTurn = true
+        voice.speak(streaming: text + "\n")
+        voice.flush()
+    }
+
+    /// Auto-talk: once Shua has answered out loud (or asked you something), it listens again by itself, so you can
+    /// just keep talking. Five quiet seconds end the conversation.
+    private func keepTalking() {
+        guard Prefs.shared.autoTalk, spokenTurn, !model.muted, !model.locked, let last = model.turns.last, last.done || last.confirm != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, !self.voice.listening, !self.voice.speaking, !self.holding, self.model.activity == .idle || self.model.turns.last?.confirm != nil,
+                  let last = self.model.turns.last, last.done || last.confirm != nil else { return }
+            self.collapseTimer?.cancel()
+            self.model.heard = ""
+            self.model.activity = .listening
+            self.voice.listen(patience: 5)
+            if !self.voice.listening { self.model.activity = .idle }
+        }
+    }
+
 
     func talk() {
         if holding { return } // the keys are down: letting go ends the turn
@@ -464,7 +693,7 @@ final class NotchController {
             model.turns[i].ms = ms
             ChatHistory.shared.add(model.turns[i])
             if speak { voice.flush() }
-            if !voice.speaking { model.activity = .idle; scheduleCollapse() }
+            if !voice.speaking { model.activity = .idle; scheduleCollapse(); keepTalking() }
         case .error(let message):
             model.turns[i].failed = message
             model.turns[i].done = true

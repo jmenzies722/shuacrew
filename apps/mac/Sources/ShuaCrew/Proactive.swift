@@ -1,0 +1,82 @@
+import AppKit
+import Foundation
+
+/// Shua speaking first: reminders you (or Shua) set, a heads-up before meetings, and a morning brief the first time
+/// you unlock the Mac each morning. Reminders live in ~/.shuacrew/reminders.json (0600) so they survive restarts.
+@MainActor
+final class Proactive {
+    struct Reminder: Codable, Equatable { var id: String; var at: Date; var text: String }
+
+    static let file = NSHomeDirectory() + "/.shuacrew/reminders.json"
+    /// Show (and maybe say) something unprompted: the line to say, and optional longer text for the notch.
+    var nudge: (String, String?) -> Void = { _, _ in }
+    /// Ask Shua for the morning brief.
+    var brief: () -> Void = {}
+    private(set) var reminders: [Reminder] = []
+    private var alerted = Set<String>()
+    private var timer: Timer?
+
+    func start() {
+        load()
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+        tick()
+    }
+
+    func add(_ text: String, at: Date) -> String {
+        let r = Reminder(id: UUID().uuidString, at: at, text: text)
+        reminders.append(r)
+        reminders.sort { $0.at < $1.at }
+        save()
+        return "Reminder set for \(Self.when(at))."
+    }
+
+    static func when(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = Calendar.current.isDateInToday(date) ? "h:mm a" : "EEEE h:mm a"
+        return f.string(from: date)
+    }
+
+    func tick() {
+        let now = Date()
+        let due = reminders.filter { $0.at <= now }
+        if !due.isEmpty {
+            reminders.removeAll { $0.at <= now }
+            save()
+            // A reminder more than a day late (the Mac was off) still shows, but says so.
+            for r in due { nudge(now.timeIntervalSince(r.at) > 3600 ? "Earlier reminder: \(r.text)" : "Reminder: \(r.text)", nil) }
+        }
+        if Prefs.shared.meetingAlerts, let next = NextEvent.read() {
+            let lead = Double(Prefs.shared.meetingLead) * 60
+            let left = next.when.timeIntervalSince(now)
+            let key = "\(next.title)@\(next.when.timeIntervalSince1970)"
+            if left > 0, left <= lead + 10, !alerted.contains(key) {
+                alerted.insert(key)
+                let minutes = max(1, Int((left / 60).rounded()))
+                nudge("\(next.title) starts in \(minutes) minute\(minutes == 1 ? "" : "s").", nil)
+            }
+        }
+    }
+
+    /// The Mac was just unlocked: the first time each morning, Shua briefs you.
+    func unlocked() {
+        guard Prefs.shared.morningBrief else { return }
+        let hour = Calendar.current.component(.hour, from: Date())
+        guard (5..<12).contains(hour) else { return }
+        let today = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        guard UserDefaults.standard.string(forKey: "shua.lastBrief") != today else { return }
+        UserDefaults.standard.set(today, forKey: "shua.lastBrief")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.brief() }
+    }
+
+    private func load() {
+        guard let data = FileManager.default.contents(atPath: Self.file) else { return }
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        reminders = (try? d.decode([Reminder].self, from: data)) ?? []
+    }
+
+    private func save() {
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+        guard let data = try? e.encode(reminders) else { return }
+        FileManager.default.createFile(atPath: Self.file, contents: data, attributes: [.posixPermissions: 0o600])
+    }
+}

@@ -17,6 +17,9 @@ final class ActionServer {
     var onTimer: @MainActor (Double, String?) -> String = { _, _ in "" }
     /// Puts a card Shua drew on the current answer; returns what to tell Shua.
     var onShow: @MainActor (AnswerCard) -> String = { _ in "" }
+    /// Shua speaking first: a background task finished, or something worth a nudge.
+    var onNotify: @MainActor (String, String?) -> Void = { _, _ in }
+    var onRemind: @MainActor (String, Date) -> String = { _, _ in "" }
     /// What the last look saw, so x/y in its screenshot can be turned back into a place on screen.
     private var lastLook: (screen: NSScreen, width: Double, height: Double)?
 
@@ -113,6 +116,22 @@ final class ActionServer {
 
     // MARK: actions
 
+    /// An ISO 8601 time, with or without a zone (no zone means this Mac's).
+    static func date(_ iso: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime], [.withInternetDateTime, .withFractionalSeconds]] {
+            f.formatOptions = options
+            if let d = f.date(from: iso) { return d }
+        }
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm"] {
+            local.dateFormat = format
+            if let d = local.date(from: iso) { return d }
+        }
+        return nil
+    }
+
     func act(_ name: String, _ a: [String: Any]) async -> [String: Any] {
         switch name {
         case "look": return await look()
@@ -127,6 +146,20 @@ final class ActionServer {
             defer { onCamera(false) }
             do { return ["ok": true, "image": try await Camera.snap(), "summary": "A photo from the Mac's camera, just now."] }
             catch { return ["ok": false, "message": "\(error)"] }
+        case "notify":
+            onNotify(a["text"] as? String ?? "", a["detail"] as? String)
+            return ["ok": true, "message": "Shown."]
+        case "remind":
+            let text = (a["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return ["ok": false, "message": "A reminder needs text."] }
+            let at: Date
+            if let m = (a["in_minutes"] as? Double) ?? (a["in_minutes"] as? Int).map(Double.init) { at = Date().addingTimeInterval(max(0, m) * 60) }
+            else if let iso = a["at"] as? String, let d = Self.date(iso) { at = d }
+            else { return ["ok": false, "message": "Say when: at (ISO time) or in_minutes."] }
+            return ["ok": true, "message": onRemind(text, at)]
+        case "location":
+            let r = await Location.shared.describe()
+            return ["ok": r.ok, "message": r.message]
         case "click": return await click(a)
         case "type":
             await focus()

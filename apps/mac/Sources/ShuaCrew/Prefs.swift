@@ -46,6 +46,28 @@ final class Prefs: ObservableObject {
         var top: CGFloat { switch self { case .upper: 0.72; case .middle: 0.62; case .lower: 0.48 } }
     }
 
+    /// How the notch itself looks when it opens.
+    enum NotchLook: String, CaseIterable, Identifiable {
+        case black, glass, tinted
+        var id: String { rawValue }
+        var name: String { rawValue.capitalized }
+        var note: String {
+            switch self {
+            case .black: "Solid, like the notch grew"
+            case .glass: "Dark frosted glass"
+            case .tinted: "Glass lit by your accent"
+            }
+        }
+    }
+
+    enum NotchSize: String, CaseIterable, Identifiable {
+        case standard, roomy
+        var id: String { rawValue }
+        var name: String { rawValue.capitalized }
+        /// Extra width when open, beyond what the header needs.
+        var extra: CGFloat { self == .roomy ? 80 : 0 }
+    }
+
     enum Brain: String, CaseIterable, Identifiable {
         case opus = "claude-opus-5-5", sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5"
         var id: String { rawValue }
@@ -64,6 +86,28 @@ final class Prefs: ObservableObject {
     @Published var musicEars: Bool { didSet { save("musicEars", musicEars) } }
     @Published var holdToTalk: Bool { didSet { save("holdToTalk", holdToTalk) } }
     @Published var autoCollapse: Bool { didSet { save("autoCollapse", autoCollapse) } }
+    @Published var notchLook: NotchLook { didSet { save("notchLook", notchLook.rawValue) } }
+    @Published var notchSize: NotchSize { didSet { save("notchSize", notchSize.rawValue) } }
+    @Published var notchShadow: Bool { didSet { save("notchShadow", notchShadow) } }
+    @Published var notchOutline: Bool { didSet { save("notchOutline", notchOutline) } }
+    // Talking
+    /// After Shua answers out loud, it listens again on its own, so a conversation flows without the hotkey.
+    @Published var autoTalk: Bool { didSet { save("autoTalk", autoTalk) } }
+    /// Allowing something Shua asked about (send, delete, push…) needs Touch ID, or the Mac's password.
+    @Published var touchToApprove: Bool { didSet { save("touchToApprove", touchToApprove) } }
+    /// Shua saves lasting facts about you as it learns them (~/.shuacrew/memory.md).
+    @Published var autoLearn: Bool { didSet { save("autoLearn", autoLearn); onBrainChange() } }
+    // Proactive
+    @Published var meetingAlerts: Bool { didSet { save("meetingAlerts", meetingAlerts) } }
+    /// Minutes before a meeting for the heads-up.
+    @Published var meetingLead: Int { didSet { save("meetingLead", meetingLead) } }
+    @Published var morningBrief: Bool { didSet { save("morningBrief", morningBrief) } }
+    /// Nudges are said out loud, not only shown.
+    @Published var speakNudges: Bool { didSet { save("speakNudges", speakNudges) } }
+    /// Hold the right ⌥ Option key to dictate into whatever text field has focus.
+    @Published var dictate: Bool { didSet { save("dictate", dictate) } }
+    /// Text yourself in Messages (iPhone, Watch, glasses) and Shua answers there.
+    @Published var texts: Bool { didSet { save("texts", texts); onBrainChange() } }
     // Shua
     @Published var brain: Brain { didSet { save("model", brain.rawValue); onBrainChange() } }
     @Published var speechRate: Double { didSet { save("speechRate", speechRate) } }
@@ -95,6 +139,19 @@ final class Prefs: ObservableObject {
         musicEars = bool("musicEars", true)
         holdToTalk = bool("holdToTalk", true)
         autoCollapse = bool("autoCollapse", true)
+        notchLook = NotchLook(rawValue: d.string(forKey: "shua.notchLook") ?? "") ?? .glass
+        notchSize = NotchSize(rawValue: d.string(forKey: "shua.notchSize") ?? "") ?? .standard
+        notchShadow = bool("notchShadow", true)
+        notchOutline = bool("notchOutline", true)
+        autoTalk = bool("autoTalk", true)
+        touchToApprove = bool("touchToApprove", true)
+        autoLearn = bool("autoLearn", true)
+        meetingAlerts = bool("meetingAlerts", true)
+        meetingLead = d.object(forKey: "shua.meetingLead") as? Int ?? 5
+        morningBrief = bool("morningBrief", true)
+        speakNudges = bool("speakNudges", true)
+        dictate = bool("dictate", true)
+        texts = bool("texts", true)
         brain = Brain(rawValue: d.string(forKey: "shua.model") ?? "") ?? .opus
         speechRate = d.object(forKey: "shua.speechRate") as? Double ?? 1.06
         lockCard = bool("lockCard", true)

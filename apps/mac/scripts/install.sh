@@ -70,6 +70,7 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
   <key>NSDocumentsFolderUsageDescription</key><string>So Shua can open and organise your documents when you ask.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>So Shua can find and tidy what you download when you ask.</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Only so Shua can turn Bluetooth on or off, or connect your headphones, when you ask.</string>
+  <key>NSLocationUsageDescription</key><string>Only when you ask Shua about weather, travel or places near you.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Only when you ask Shua about weather or places near you.</string>
   <key>NSScreenCaptureUsageDescription</key><string>So Shua can see your screen when you ask about it or ask it to do something there.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>

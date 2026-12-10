@@ -14,6 +14,21 @@ enum Snapshots {
         defer { notch.frozen = false }
         try? await Task.sleep(for: .seconds(2))
         await shot(notch, "\(base)-rest.png")
+        // Look to talk: the glow as a glance charges, and teaching Shua your look.
+        for g in [0.45, 0.95] {
+            m.gaze = g; try? await Task.sleep(for: .milliseconds(500))
+            await shot(notch, "\(base)-look-\(Int(g * 100)).png")
+        }
+        m.gaze = 0
+        m.lookLesson = .init(title: "Look at the notch", detail: "Eyes right here, like you're about to talk to Shua.", symbol: "eye", progress: 0.6)
+        withAnimation(Theme.spring) { m.mode = .peek }; try? await Task.sleep(for: .milliseconds(800))
+        await shot(notch, "\(base)-look-lesson.png")
+        m.lookLesson = .init(title: "Got it", detail: "Glance at the notch, then just talk.", symbol: "checkmark", progress: 1, done: true)
+        try? await Task.sleep(for: .milliseconds(700))
+        await shot(notch, "\(base)-look-done.png")
+        m.lookLesson = nil
+        withAnimation(Theme.spring) { m.mode = .rest }; try? await Task.sleep(for: .milliseconds(600))
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_LOOK_ONLY"] != nil { return }
         m.activity = .thinking("Thinking"); try? await Task.sleep(for: .milliseconds(700))
         await shot(notch, "\(base)-live.png")
         m.activity = .idle
@@ -97,11 +112,17 @@ enum Snapshots {
             try? await Task.sleep(for: .milliseconds(2200))
             Log.line("duck test \(p.app): before \(before), during \(during), after \(read())")
         }
-        for page in [SettingsPage.home, .chats, .general, .shua, .senses, .knowledge, .playing, .lock, .permissions] {
+        for page in [SettingsPage.home, .chats, .general, .shua, .senses, .knowledge, .notch, .playing, .lock, .permissions] {
             let n = SettingsWindow.shared.snapshotWindow(page)
             try? await Task.sleep(for: .milliseconds(700))
             for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; try? await Task.sleep(for: .milliseconds(400)) }
         }
+        // The end of the Shua page: memory, connections and safety sit below the fold.
+        SettingsWindow.shared.snapshotBottom = true
+        let full = SettingsWindow.shared.snapshotWindow(.shua)
+        try? await Task.sleep(for: .milliseconds(700))
+        for _ in 1...3 { if await capture(full, "\(base)-settings-shua-full.png") { break }; try? await Task.sleep(for: .milliseconds(400)) }
+        SettingsWindow.shared.snapshotBottom = false
         SettingsWindow.shared.hide()
         Log.line("snapshots written to \(base)-*.png")
     }

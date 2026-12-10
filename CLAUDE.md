@@ -31,8 +31,29 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   while open.
 - Notch extras: `timer` tool (live countdown, chime), files dropped on the notch go with the next question, the
   selected text goes with each question, music fades (`Ducker`, the player's own volume) while Shua listens/talks.
+- Claude apps: the brain loads the personal login's claude.ai connectors (Gmail, Calendar, Drive, Notion, Linear…)
+  in the background (`MCP_CONNECTION_NONBLOCKING`); `policy.ts` lets reads run and holds writes for a yes.
+- NetShua: when its agent bridge is on (token in `~/Library/Application Support/NetShua/agent-token`), the brain adds it
+  as the `netshua` MCP server (127.0.0.1:47820) for web tasks as the owner. Whisper uses port 47831 (NetShua dev: 47821).
+- Memory: `remember`/`forget` tools write `~/.shuacrew/memory.md` (0600), sent with every conversation; Shua learns on its
+  own unless `shua.autoLearn` is off (Settings → Shua → Memory).
+- Auto-talk (`shua.autoTalk`): after a spoken answer Shua listens again (5 s patience); a spoken yes/no answers a
+  confirm card. `shua.touchToApprove`: allowing a confirm needs Touch ID or the Mac password (`Approval`).
+- Speaks first (`Proactive`): reminders (`remind` tool → `~/.shuacrew/reminders.json`), meeting heads-up, a morning
+  brief on the first unlock before noon, and finished background tasks (brain → action `notify`).
+- Background tasks (`start_task`): their own Agent SDK sessions; kind `code` is a Claude Code session in a project
+  folder (never ~/Code/nectar). Anything needing a yes is refused there and reported as left over.
+- Texts (`imessage.ts`, `shua.texts`): the owner texts their own number; the brain reads that thread from chat.db
+  (Full Disk Access) and replies marked ◆. Remote turns can't run anything that needs a yes.
+- Look to talk (`LookToTalk`, `ShuaCrewCore/Gaze`, `shua.lookToTalk`, off by default): Vision reads head pose + pupils
+  from a 640×480 camera feed (~8 fps, frames dropped); a 0.6 s look charges the notch (`model.gaze`: glow + ears) and
+  starts listening; looking away before speaking cancels. Each person teaches their look once in the notch
+  (`teachLook`, saved as `shua.lookCalibration`). Camera off while locked/asleep, in call apps, or when another app has
+  the mic.
+- Hold right ⌥ to dictate into the focused field (`Dictation`, pasted, clipboard restored). `location`, `message`
+  and `call` tools; texts and calls always wait for a yes. Payments go through Apple Pay only: no card is ever stored.
 - Accounts: if the main plan runs out of usage, the brain moves the turn to the backup login (`~/.claude-bwpro`,
-  `SHUA_CLAUDE_BACKUP_DIR`, Settings → Shua) for five hours. Never the work login (`~/.claude-nectar`).
+  `SHUA_CLAUDE_BACKUP_DIR`, Settings → Shua) for five hours, carrying the conversation along (`accounts.ts` copies the transcript; the backup resumes it). Never the work login (`~/.claude-nectar`).
 - Lock screen: questions asked there run in the brain's locked mode (`judgeLocked`, enforced in a PreToolUse hook for
   every tool): answers, web search, music and volume only.
 - Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model

@@ -123,10 +123,20 @@ struct NotchView: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
+            if m.gaze > 0 && m.mode == .rest {
+                // Look to talk: the notch warms as you look at it, and the glow drips down into listening at full.
+                shape.fill(Theme.glow)
+                    .frame(width: size.width, height: size.height)
+                    .blur(radius: 3 + 9 * m.gaze)
+                    .opacity(0.25 + 0.6 * m.gaze)
+                    .scaleEffect(x: 1 + 0.08 * m.gaze, y: 1 + 0.55 * m.gaze, anchor: .top)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
             if m.dropHover && m.mode == .rest {
                 shape.fill(Theme.accent).frame(width: size.width, height: size.height).blur(radius: 10).opacity(0.55).transition(.opacity)
             }
-            Glass(frosted: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1))
+            Glass(frosted: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1), look: prefs.notchLook)
                 .clipShape(shape)
                 .overlay {
                     // The cover's colour, glowing up softly from below while music shows.
@@ -137,12 +147,13 @@ struct NotchView: View {
                             .transition(.opacity)
                     }
                 }
-                .overlay(shape.stroke(Theme.rim, lineWidth: 1).opacity(m.mode == .rest ? 0 : 1))
-                .shadow(color: .black.opacity(m.mode == .rest ? 0 : 0.45), radius: 24, y: 10) // one soft neutral shadow
+                .overlay(shape.stroke(Theme.rim, lineWidth: 1).opacity(m.mode == .rest || !prefs.notchOutline ? 0 : 1))
+                .shadow(color: .black.opacity(m.mode == .rest || !prefs.notchShadow ? 0 : 0.45), radius: 24, y: 10) // one soft neutral shadow
             VStack(spacing: 0) {
                 header
                     .frame(height: m.notch.height)
-                if m.mode == .peek { PeekCard(m: m).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
+                if m.mode == .peek, let lesson = m.lookLesson { LookLessonCard(lesson: lesson).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
+                else if m.mode == .peek { PeekCard(m: m).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
                 if m.mode == .open { OpenPanel(m: m).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top))) }
             }
             .padding(.horizontal, m.mode == .rest ? 0 : 12 + 12)
@@ -156,6 +167,8 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.playing == nil)
         .animation(Theme.spring, value: m.talkHeight)
         .animation(Theme.spring, value: m.dropHover)
+        .animation(.easeOut(duration: 0.18), value: m.gaze)
+        .animation(Theme.spring, value: m.lookLesson)
         .animation(Theme.spring, value: m.timer)
         .animation(Theme.spring, value: m.attachments)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -256,12 +269,13 @@ struct PeekStatus: View {
 struct Glass: View {
     var frosted: Bool
     var solidTop: CGFloat
+    var look: Prefs.NotchLook = .glass
     /// Off-screen renders (layout proofs) can't draw the system blur; they get the tint alone.
     static var flat = false
     var body: some View {
         ZStack {
             Color.black
-            if frosted {
+            if frosted && look != .black {
                 if !Self.flat { Frost().transition(.opacity) }
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
@@ -269,8 +283,8 @@ struct Glass: View {
                     .init(color: .black.opacity(0.66), location: min(0.95, solidTop + 0.22)),
                     .init(color: Color(red: 0.01, green: 0.02, blue: 0.06).opacity(0.80), location: 1),
                 ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Theme.deep.opacity(0.20), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 340)
-                RadialGradient(colors: [Theme.accent.opacity(0.08), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
+                RadialGradient(colors: [Theme.deep.opacity(look == .tinted ? 0.42 : 0.20), .clear], center: .bottomTrailing, startRadius: 0, endRadius: look == .tinted ? 420 : 340)
+                RadialGradient(colors: [Theme.accent.opacity(look == .tinted ? 0.20 : 0.08), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
             }
         }
     }
@@ -640,6 +654,10 @@ struct TurnView: View {
     @ObservedObject var m: NotchModel
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if turn.asked.isEmpty {
+                // Shua spoke first (a reminder, a meeting, a finished task).
+                Label("Shua", systemImage: "bell.fill").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.accent)
+            } else {
             HStack {
                 Spacer(minLength: 60)
                 HStack(spacing: 6) {
@@ -649,6 +667,7 @@ struct TurnView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.11)))
+            }
             }
             if !turn.steps.isEmpty {
                 FlowSteps(steps: turn.steps, active: turn.done ? nil : turn.step)
@@ -723,7 +742,10 @@ struct ConfirmCard: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Don't") { decide(false) }.buttonStyle(PillStyle(primary: false)).keyboardShortcut(.cancelAction)
-                Button("Allow") { decide(true) }.buttonStyle(PillStyle(primary: true)).keyboardShortcut(.defaultAction)
+                Button { decide(true) } label: {
+                    if Prefs.shared.touchToApprove { Label("Allow", systemImage: "touchid") } else { Text("Allow") }
+                }
+                .buttonStyle(PillStyle(primary: true)).keyboardShortcut(.defaultAction)
             }
         }
         .padding(12)
@@ -814,5 +836,34 @@ struct InputBar: View {
         guard !text.isEmpty else { return }
         m.input = ""
         m.submit(text)
+    }
+}
+
+/// Teaching Shua your look, in the notch: a ring fills while it watches each look, then a tick.
+struct LookLessonCard: View {
+    let lesson: NotchModel.LookLesson
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.12), lineWidth: 3)
+                Circle().trim(from: 0, to: lesson.progress)
+                    .stroke(Theme.glow, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: lesson.done ? "checkmark" : lesson.symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(lesson.done ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Color.white))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .frame(width: 44, height: 44)
+            .animation(.linear(duration: 0.12), value: lesson.progress)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lesson.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                    .contentTransition(.opacity)
+                Text(lesson.detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 14)
+        .padding(.horizontal, 6)
     }
 }

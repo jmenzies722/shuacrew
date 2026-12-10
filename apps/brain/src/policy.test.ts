@@ -108,3 +108,18 @@ test("claude.ai connectors: sends, changes and deletes wait for a yes", () => {
 test("claude.ai connectors are off while the Mac is locked", () => {
   assert.equal(judgeLocked("mcp__claude_ai_Gmail__search_threads", {}).kind, "deny");
 });
+
+test("memory and NetShua tools run on their own; off while locked", () => {
+  assert.equal(judge("mcp__mac__remember", { fact: "Prefers short answers" }).kind, "allow");
+  assert.equal(judge("mcp__mac__forget", { about: "milk" }).kind, "allow");
+  assert.equal(judge("mcp__netshua__open_tab", { url: "https://example.com" }).kind, "allow");
+  assert.equal(judgeLocked("mcp__mac__remember", { fact: "x" }).kind, "deny");
+  assert.equal(judgeLocked("mcp__netshua__open_tab", {}).kind, "deny");
+});
+
+test("texts and calls wait for a yes; reminders, location and tasks run", () => {
+  assert.deepEqual(judge("mcp__mac__message", { to: "Mom", text: "On my way" }), { kind: "confirm", reason: "text Mom" });
+  assert.deepEqual(judge("mcp__mac__call", { to: "Mom" }), { kind: "confirm", reason: "call Mom" });
+  for (const t of ["remind", "location", "start_task", "tasks"]) assert.equal(judge(`mcp__mac__${t}`, {}).kind, "allow", t);
+  for (const t of ["message", "call", "start_task", "location"]) assert.equal(judgeLocked(`mcp__mac__${t}`, {}).kind, "deny", t);
+});
