@@ -119,7 +119,7 @@ final class NotchController {
         }
         actions.onTimer = { [weak self] seconds, label in self?.startTimer(seconds, label) ?? "" }
         actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
-        actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail); self?.flash(.proud) }
+        actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail); self?.flash(.proud); self?.celebrate() }
         watchMood()
         ScreenRewind.shared.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
         if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil { ScreenRewind.shared.start() }
@@ -153,6 +153,9 @@ final class NotchController {
             if self.model.mode == .peek { self.set(.rest) }
         }
         proactive.isLocked = { [weak self] in self?.model.locked ?? true }
+        DayLog.shared.isLocked = { [weak self] in self?.model.locked ?? true }
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil { DayLog.shared.start() }
+        proactive.showSheet = { [weak self] card in self?.showSheet(card) ?? false }
         proactive.offer = { [weak self] offer in self?.show(offer) }
         model.takeOffer = { [weak self] offer in
             guard let self else { return }
@@ -298,6 +301,7 @@ final class NotchController {
             guard let self else { return }
             withAnimation(Theme.spring) { self.model.timer = nil }
             NSSound(named: "Glass")?.play()
+            self.celebrate(); self.flash(.happy)
             if self.model.mode == .rest && !self.model.locked {
                 self.set(.peek)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in if self?.model.mode == .peek { self?.set(.rest) } }
@@ -459,6 +463,34 @@ final class NotchController {
         moodFlash = (mood, Date().addingTimeInterval(mood.flashSeconds))
         refreshMood()
         DispatchQueue.main.asyncAfter(deadline: .now() + mood.flashSeconds + 0.05) { [weak self] in self?.refreshMood() }
+    }
+
+    /// A sheet under the notch that Shua opens by itself (the evening review). Only at a quiet moment: nothing
+    /// showing, Shua idle, no Focus, and you're not mid-sentence at the keyboard. It leaves by itself after 20 s
+    /// unless the pointer is on it. False: not now.
+    func showSheet(_ card: AnswerCard, force: Bool = false) -> Bool {
+        guard force || (!model.locked && model.mode == .rest && model.activity == .idle && model.brief == nil && FocusWatch.shared.tint == nil
+                        && Date().timeIntervalSince(lastKey) > 20) else { return false }
+        model.wakeGlance = false
+        withAnimation(Theme.island) { model.brief = card }
+        set(.peek)
+        if !force { Sounds.play(.arrive) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, self.model.brief == card, !self.shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
+            self.model.dismissBrief()
+        }
+        return true
+    }
+
+    /// Something you were waiting for is done: confetti out of the notch. Quiet during a Focus and while locked.
+    func celebrate(force: Bool = false) {
+        guard force || (Prefs.shared.celebrate && !model.locked && FocusWatch.shared.tint == nil) else { return }
+        model.confettiSeed += 1
+        model.confetti = Date()
+        let burst = model.confettiSeed
+        DispatchQueue.main.asyncAfter(deadline: .now() + Confetti.seconds + 0.1) { [weak self] in
+            if self?.model.confettiSeed == burst { self?.model.confetti = nil } // the timeline stops with the burst
+        }
     }
 
     /// Snapshots hold one mood still to photograph it.

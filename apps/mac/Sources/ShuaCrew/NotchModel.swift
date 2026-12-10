@@ -89,6 +89,9 @@ final class NotchModel: ObservableObject {
     @Published var mode: Mode = .rest
     /// How Shua's eyes feel: sleepy late at night, squinting through a long job, a smile when an answer lands.
     @Published var mood: Mood = .calm
+    /// Confetti: when the current burst began (nil when there's none), and which burst it is.
+    @Published var confetti: Date?
+    var confettiSeed = 0
     /// Where Shua's hands are on the screen (-1 left … 1 right, 0 none): the eyes glance that way.
     @Published var lookX: CGFloat = 0
     /// You carried on typing while an answer was up, so it tucked into the notch: a dot in the ear says it's waiting.

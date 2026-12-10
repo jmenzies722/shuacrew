@@ -232,6 +232,11 @@ struct NotchView: View {
             .clipShape(shape)
         }
         .frame(width: size.width, height: size.height)
+        .background(alignment: .top) {
+            // Behind the notch, so the pieces seem to fall out from under it.
+            ConfettiBurst(started: m.confetti, seed: m.confettiSeed, notch: CGSize(width: size.width, height: size.height), tint: Theme.accent)
+                .frame(width: 760, height: 560, alignment: .top)
+        }
         .animation(Theme.spring, value: m.mode)
         .animation(Theme.spring, value: m.live)
         .animation(Theme.spring, value: m.turns.isEmpty)
@@ -351,8 +356,19 @@ struct NotchView: View {
             Image(nsImage: icon).resizable().frame(width: 20, height: 20)
                 .shadow(color: Theme.accent.opacity(0.5), radius: 4)
         } else if m.mode == .peek {
-            Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19, mood: m.mood, lookX: m.lookX) }
-                .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
+            Button(action: m.talk) {
+                if prefs.celebrate, m.activity == .idle, m.playing?.playing == true {
+                    // Party notch: Shua nods along to the beat.
+                    TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                        let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
+                        ShuaFace(activity: m.activity, level: m.level, size: 19, mood: m.mood, lookX: m.lookX)
+                            .offset(y: -2.2 * beat).rotationEffect(.degrees(sin(ctx.date.timeIntervalSinceReferenceDate * 3.1) * 5 * beat))
+                    }
+                } else {
+                    ShuaFace(activity: m.activity, level: m.level, size: 19, mood: m.mood, lookX: m.lookX)
+                }
+            }
+            .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
         } else {
             ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19, mood: m.mood, lookX: m.lookX)
                 .overlay(alignment: .topTrailing) {

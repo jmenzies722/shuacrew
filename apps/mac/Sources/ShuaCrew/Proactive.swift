@@ -57,6 +57,7 @@ final class Proactive {
             for r in due { nudge(now.timeIntervalSince(r.at) > 3600 ? "Earlier reminder: \(r.text)" : "Reminder: \(r.text)", nil) }
         }
         coach(now)
+        review(now)
         if Prefs.shared.meetingAlerts, let next = NextEvent.read() {
             let lead = Double(Prefs.shared.meetingLead) * 60
             let left = next.when.timeIntervalSince(now)
@@ -67,6 +68,22 @@ final class Proactive {
                 nudge("\(next.title) starts in \(minutes) minute\(minutes == 1 ? "" : "s").", nil)
             }
         }
+    }
+
+    /// Shows a sheet under the notch if this is a good moment; false means "not now, try again shortly".
+    var showSheet: (AnswerCard) -> Bool = { _ in false }
+
+    /// The evening review: once, after 18:30, when you've had a real day at the Mac and aren't in the middle of something.
+    private func review(_ now: Date) {
+        guard Prefs.shared.dayReview, !isLocked() else { return }
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        guard DayReview.due(hour: c.hour ?? 0, minute: c.minute ?? 0, tally: DayLog.shared.tally, today: DayReview.day(now)) else { return }
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
+        let first = reminders.filter { Calendar.current.isDate($0.at, inSameDayAs: tomorrow) }.min { $0.at < $1.at }
+        let asks = ChatHistory.shared.items.filter { Calendar.current.isDateInToday($0.date) && !$0.asked.isEmpty }.count
+        guard let card = DayLog.shared.card(asks: asks, tomorrow: first.map { "\($0.text) at \(Self.when($0.at).replacingOccurrences(of: "Tomorrow ", with: ""))" }), showSheet(card) else { return }
+        DayLog.shared.markShown()
+        Log.line("day in review shown: \(DayReview.clock(DayLog.shared.tally.total)) across \(DayLog.shared.tally.seconds.count) apps")
     }
 
     /// Coach nudges, only once you're learning something with Shua: a daily drill in the evening, and on Sunday

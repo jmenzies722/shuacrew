@@ -89,6 +89,8 @@ final class Prefs: ObservableObject {
     /// Shua never takes the keyboard for its own openings, never peeks while you type or drag, and tucks away when you carry on working.
     /// Shua's eyes show a mood (sleepy at night, a squint on long jobs, a smile when an answer lands).
     @Published var moods: Bool { didSet { save("moods", moods) } }
+    /// Confetti from the notch when a timer or background task finishes, and Shua nodding to the music.
+    @Published var celebrate: Bool { didSet { save("celebrate", celebrate) } }
     @Published var outOfWay: Bool { didSet { save("outOfWay", outOfWay) } }
     @Published var notchLook: NotchLook { didSet { save("notchLook", notchLook.rawValue) } }
     @Published var notchSize: NotchSize { didSet { save("notchSize", notchSize.rawValue) } }
@@ -105,6 +107,8 @@ final class Prefs: ObservableObject {
     @Published var meetingAlerts: Bool { didSet { save("meetingAlerts", meetingAlerts) } }
     /// Minutes before a meeting for the heads-up.
     @Published var meetingLead: Int { didSet { save("meetingLead", meetingLead) } }
+    /// An evening card with today's time per app and what's first tomorrow (counted on this Mac only).
+    @Published var dayReview: Bool { didSet { save("dayReview", dayReview) } }
     @Published var morningBrief: Bool { didSet { save("morningBrief", morningBrief) } }
     /// On unlock or login, offer one useful thing (resume work, a meeting soon, something due). Twice a day at most.
     @Published var unlockOffer: Bool { didSet { save("unlockOffer", unlockOffer) } }
@@ -146,6 +150,7 @@ final class Prefs: ObservableObject {
         hoverToPeek = bool("hoverToPeek", true)
         outOfWay = bool("outOfWay", true)
         moods = bool("moods", true)
+        celebrate = bool("celebrate", true)
         hoverDelay = d.object(forKey: "shua.hoverDelay") as? Double ?? 0.2
         haptics = bool("haptics", true)
         musicEars = bool("musicEars", true)
@@ -161,6 +166,7 @@ final class Prefs: ObservableObject {
         meetingAlerts = bool("meetingAlerts", true)
         meetingLead = d.object(forKey: "shua.meetingLead") as? Int ?? 5
         morningBrief = bool("morningBrief", true)
+        dayReview = bool("dayReview", true)
         unlockOffer = bool("unlockOffer", true)
         peekOnWake = bool("peekOnWake", true)
         speakNudges = bool("speakNudges", true)

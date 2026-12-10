@@ -294,8 +294,27 @@ enum Snapshots {
         withAnimation(Theme.spring) { m.mode = .rest }
         await pause(800)
         await shot(notch, "\(base)-mood-rest-proud.png")
+        // Confetti, mid-fall.
+        notch.celebrate(force: true) // a Focus would keep it quiet; the snapshot needs to see it
+        let began = m.confetti != nil
+        await pause(650)
+        await shot(notch, "\(base)-confetti.png")
+        await pause(1600)
+        Log.line("confetti rehearsal: burst began \(began), ended and its timeline stopped \(m.confetti == nil), Focus on now \(FocusWatch.shared.tint != nil)")
         notch.heldMood = nil
         await pause(300)
+        // The evening review, with a made-up day (your real tally is never photographed).
+        var mock = DayTally(day: "x")
+        mock.add(app: "Xcode", seconds: 3 * 3600 + 20 * 60, day: "x"); mock.add(app: "Safari", seconds: 70 * 60, day: "x"); mock.add(app: "Figma", seconds: 40 * 60, day: "x")
+        if let card = DayLog.shared.card(mock, asks: 14, tomorrow: "Dentist at 9:00") {
+            let was = notch.frozen; notch.frozen = true
+            _ = notch.showSheet(card, force: true)
+            await pause(1100)
+            await shot(notch, "\(base)-day.png")
+            m.dismissBrief()
+            notch.frozen = was
+            await pause(500)
+        }
         // Out of the way: Shua's own answer leaves the keyboard alone, and tucks into the notch when you type on.
         m.playing = nil
         Log.line(await notch.rehearseOutOfWay { name in await shot(notch, "\(base)-\(name).png") })

@@ -162,4 +162,13 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   tool): every 30 s the front window's words (Vision, on-device) are kept in memory for 30 min. Never pictures, never
   disk; `Rewind.privateApps` (password managers, Outlook, Teams, Slack, Zoom) and private/sign-in/bank/nectar window
   titles are decided before any capture; secret-looking lines are dropped; off or locked forgets/pauses.
+- Party notch (2026-12-10, `Party.swift`, `ShuaCrewCore/Confetti`, `shua.celebrate`): confetti falls from under the
+  notch when a timer or background task finishes (`NotchController.celebrate`; quiet during a Focus or while locked;
+  one Canvas, timeline stops after 1.9 s), and the peek face nods to the music.
+- Day in review (2026-12-10, `DayLog.swift`, `ShuaCrewCore/DayReview`, `shua.dayReview`): app names and seconds at the
+  Mac today in `~/.shuacrew/day.json` (0600; idle >2 min and locked time not counted); once after 18:30 a "Your day"
+  sheet (same sheet as the morning brief) via `showSheet`, only at a quiet moment, gone after 20 s. Drawn on the Mac:
+  nothing is sent to the brain.
+- Snapshot captures can come back stale (an earlier frame) right after the panel changes size; compare md5s or rerun
+  before trusting a picture. A Focus being on changes what snapshot runs show (confetti, nudges).
 
