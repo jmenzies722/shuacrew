@@ -39,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NotchController.setUpPermissions()
             }
             // SHUACREW_NOTCH_SNAPSHOT=/path.png: show each notch state, save real screenshots of it, then carry on.
-            if let path = ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] { await Snapshots.run(notch, to: path) }
+            if let bench = ProcessInfo.processInfo.environment["SHUACREW_BENCH"] { await Bench.run(notch, to: bench) }
+            else if let path = ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] { await Snapshots.run(notch, to: path) }
         }
     }
 

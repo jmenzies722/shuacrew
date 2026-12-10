@@ -341,6 +341,8 @@ const mac = createSdkMcpServer({
 
 type Event = Record<string, unknown> & { type: string };
 type Turn = { send: (e: Event) => void; done: () => void };
+/** When each running tool call was let through, by tool-use id. */
+const toolStarted = new Map<string, number>();
 
 const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
@@ -610,6 +612,7 @@ class Conversation {
               const verdict = this.locked ? judgeLocked(input.tool_name, args) : judge(input.tool_name, args);
               log(`tool ${input.tool_name.replace(/^mcp__mac__/, "")} → ${verdict.kind}${this.locked ? " (locked)" : ""}`, JSON.stringify(args).slice(0, 160));
               if (verdict.kind !== "deny") {
+                toolStarted.set(input.tool_use_id ?? input.tool_name, Date.now());
                 // Research shows as it happens: the search words, then each page opened.
                 if (input.tool_name === "WebSearch" && typeof args.query === "string") this.turn?.send({ type: "source", kind: "search", value: args.query.slice(0, 80) });
                 if (input.tool_name === "WebFetch" && typeof args.url === "string" && /^https?:\/\//.test(args.url)) this.turn?.send({ type: "source", kind: "page", value: args.url.slice(0, 300) });
@@ -623,10 +626,24 @@ class Conversation {
               return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } };
             }],
           }],
+          // How long each tool really took (from allowed to finished, so a wait for your yes counts too): the app's
+          // speed log shows where a slow answer spent its time.
+          PostToolUse: [{ hooks: [async (input) => { if (input.hook_event_name === "PostToolUse") this.toolDone(input.tool_use_id ?? input.tool_name, input.tool_name, true); return {}; }] }],
+          PostToolUseFailure: [{ hooks: [async (input) => { if (input.hook_event_name === "PostToolUseFailure") this.toolDone(input.tool_use_id ?? input.tool_name, input.tool_name, false); return {}; }] }],
         },
       },
     });
     void this.pump(this.q);
+  }
+
+  private toolDone(id: string, name: string, ok: boolean) {
+    const at = toolStarted.get(id);
+    if (at === undefined) return;
+    toolStarted.delete(id);
+    const short = name.replace(/^mcp__mac__/, "").replace(/^mcp__claude_ai_(.+?)__/, "$1:");
+    const ms = Date.now() - at;
+    log(`tool ${short} took ${ms} ms${ok ? "" : " (failed)"}`);
+    this.turn?.send({ type: "timing", name: short, ms, ok });
   }
 
   private async pump(q: Query) {

@@ -919,6 +919,8 @@ struct SpeedCard: View {
             Row("Instant commands", symbol: "bolt.fill", color: .yellow) { value(speed.quick) }
             Row("Shua's first word", symbol: "text.bubble.fill", color: .blue) { value(speed.firstWord) }
             Row("Finished answer", symbol: "checkmark.circle.fill", color: .green) { value(speed.answer) }
+            Row("Screen capture and send", symbol: "camera.viewfinder", color: .teal) { value(speed.traces.compactMap(\.sentMs)) }
+            Row("Time inside tools", symbol: "wrench.and.screwdriver.fill", color: .orange) { value(speed.traces.filter { !$0.tools.isEmpty }.map(\.toolMs)) }
             Note("Music, volume, timers, opening apps, dark mode and the time run on the Mac itself, without asking Claude. Everything else goes to Shua's brain; the screen is captured while you're still talking, so it doesn't wait for that.")
         }
     }

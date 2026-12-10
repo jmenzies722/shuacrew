@@ -105,6 +105,7 @@ final class NotchController {
         actions.onShow = { [weak self] card in
             guard let self, let i = self.model.turns.indices.last else { return "There's no answer to attach the card to." }
             withAnimation(Theme.spring) { self.model.turns[i].cards.append(card) }
+            SpeedLog.shared.card()
             if card.kind == "brief", !self.model.locked {
                 // The morning brief slides down from the notch as its own sheet, not into the chat.
                 self.model.wakeGlance = false
@@ -1011,6 +1012,9 @@ final class NotchController {
         }
         model.activity = .thinking(looking ? "Looking at your screen" : "Thinking")
         GhostHands.shared.beginTask()
+        // The clock starts when you ask, so the screen capture counts toward every time shown.
+        askedAt = Date()
+        SpeedLog.shared.begin(ask: text)
         Task {
             var image: String?
             if looking {
@@ -1023,7 +1027,7 @@ final class NotchController {
                 }
             }
             self.prefetched = nil
-            self.askedAt = Date()
+            SpeedLog.shared.sent()
             self.firstWordSeen = false
             self.ackSpoken = false
             brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary(), selection: selection, files: files) { [weak self] event in self?.handle(event) }
@@ -1035,7 +1039,9 @@ final class NotchController {
         let speak = spokenTurn && !model.muted
         switch event {
         case .step:
-            break
+            SpeedLog.shared.firstEvent()
+        case .timing(let name, let ms, let ok):
+            SpeedLog.shared.toolEnd(name, ms: ms, ok: ok)
         case .source(let kind, let value):
             guard let k = Source.Kind(rawValue: kind), !value.isEmpty, model.turns[i].sources.count < 10 else { break }
             let s = Source(kind: k, value: value)
@@ -1046,6 +1052,7 @@ final class NotchController {
                 firstWordSeen = true
                 let ms = Int(Date().timeIntervalSince(askedAt) * 1000)
                 SpeedLog.shared.add(firstWord: ms)
+                SpeedLog.shared.word()
                 Log.line("speed: first word in \(ms) ms")
             }
             model.turns[i].reply += text
@@ -1054,6 +1061,7 @@ final class NotchController {
         case .tool(let name, _) where name == "progress":
             break // its label arrives with the call itself (onProgress)
         case .tool(let name, let label):
+            SpeedLog.shared.toolStart(name)
             // A tool before any words: say what's happening right away, so a spoken question is never met with silence.
             if speak, model.turns[i].reply.isEmpty, !ackSpoken, !["show", "remember", "forget", "progress", "account"].contains(name) {
                 ackSpoken = true
@@ -1083,6 +1091,7 @@ final class NotchController {
                 else if model.turns[i].sources.count < 10 { withAnimation(Theme.liquid) { model.turns[i].sources.append(link) } }
             }
             SpeedLog.shared.add(answer: Int(Date().timeIntervalSince(askedAt) * 1000))
+            SpeedLog.shared.finish(brainMs: ms, failed: false)
             ChatHistory.shared.add(model.turns[i])
             if !speak { Sounds.play(.done) } // a spoken answer is its own "done"
             if speak { voice.flush() }
@@ -1094,6 +1103,7 @@ final class NotchController {
             ChatHistory.shared.add(model.turns[i])
             model.turns[i].step = nil
             Log.line("turn failed: \(message.prefix(160))")
+            SpeedLog.shared.finish(brainMs: nil, failed: true)
             Sounds.play(.error)
             // A spoken question gets a spoken answer, even when it's a failure: silence reads as "voice is broken".
             if speak { voice.flush(); voice.speak(streaming: "Sorry, I couldn't finish that one.\n") }

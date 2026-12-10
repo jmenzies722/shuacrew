@@ -11,6 +11,8 @@ final class Brain {
         case step
         /// Research as it happens: a web search ("search") or a page being read ("page").
         case source(kind: String, value: String)
+        /// A tool call finished: how long it took.
+        case timing(name: String, ms: Int, ok: Bool)
         case confirm(id: String, reason: String, detail: String)
         case done(ms: Int?, ttft: Int?)
         case error(String)
@@ -169,6 +171,7 @@ final class Brain {
                     case "tool": onEvent(.tool(name: e["name"] as? String ?? "", label: e["label"] as? String ?? "Working"))
                     case "step": onEvent(.step)
                     case "source": onEvent(.source(kind: e["kind"] as? String ?? "", value: e["value"] as? String ?? ""))
+                    case "timing": onEvent(.timing(name: e["name"] as? String ?? "", ms: e["ms"] as? Int ?? 0, ok: e["ok"] as? Bool ?? true))
                     case "confirm": onEvent(.confirm(id: e["id"] as? String ?? "", reason: e["reason"] as? String ?? "", detail: e["detail"] as? String ?? ""))
                     case "done": onEvent(.done(ms: e["ms"] as? Int, ttft: e["ttft"] as? Int))
                     case "error": onEvent(.error(e["message"] as? String ?? "Something went wrong."))
