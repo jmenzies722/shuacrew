@@ -147,4 +147,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
 - Liquid resize (2026-12-10): the input bar lives in an `Island` (its own NSHostingView). A SwiftUI TextField placed
   directly in the panel was redrawn by AppKit on every frame the panel grew (it rides the bottom edge), and each redraw
   waited on the window server. Anything with an AppKit control on a moving edge goes in an `Island`.
+- Moods (2026-12-10, `ShuaCrewCore/Mood`, `shua.moods`): the notch face's eyes are sleepy 23:00-06:00, squint after
+  12 s of thinking, smile when an answer lands, wink when a background task finishes, look worried on a failure, and
+  glance toward where the ghost ring is working (`model.lookX`). Listening and speaking always win over a mood.
 

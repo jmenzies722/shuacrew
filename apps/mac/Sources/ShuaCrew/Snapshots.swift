@@ -282,6 +282,20 @@ enum Snapshots {
         m.offer = nil; m.wakeGlance = false
         withAnimation(Theme.spring) { m.mode = .rest }
         await pause(400)
+        // Moods: each face, resting in the ear and in the open header.
+        withAnimation(Theme.spring) { m.turns = []; m.mode = .open }
+        await pause(700)
+        for mood in Mood.allCases {
+            notch.heldMood = mood
+            await pause(700)
+            await shot(notch, "\(base)-mood-\(mood.rawValue).png")
+        }
+        notch.heldMood = .proud
+        withAnimation(Theme.spring) { m.mode = .rest }
+        await pause(800)
+        await shot(notch, "\(base)-mood-rest-proud.png")
+        notch.heldMood = nil
+        await pause(300)
         // Out of the way: Shua's own answer leaves the keyboard alone, and tucks into the notch when you type on.
         m.playing = nil
         Log.line(await notch.rehearseOutOfWay { name in await shot(notch, "\(base)-\(name).png") })

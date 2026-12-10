@@ -462,6 +462,8 @@ struct SettingsView: View {
                     GlassSlider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)
                     Text("\(Int(prefs.hoverDelay * 1000)) ms").font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 50)
                 }
+                Row("Expressive eyes", symbol: "face.smiling", color: .yellow) { Toggle("", isOn: $prefs.moods).labelsHidden().toggleStyle(GlassSwitch()) }
+                    .help("Sleepy late at night, a squint on long jobs, a smile when an answer lands, a wink when a background task finishes.")
                 Row("Haptic tap on peek", symbol: "hand.tap.fill", color: .orange) { Toggle("", isOn: $prefs.haptics).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Close when the pointer leaves", symbol: "arrow.down.right.and.arrow.up.left", color: .teal) { Toggle("", isOn: $prefs.autoCollapse).labelsHidden().toggleStyle(GlassSwitch()) }
             }

@@ -8,27 +8,40 @@ struct ShuaFace: View {
     var activity: NotchModel.Activity
     var level: Float
     var size: CGFloat = 22
+    /// How the eyes feel (the notch passes Shua's mood; everywhere else they're calm).
+    var mood: Mood = .calm
+    /// Where Shua's hands are working, -1 (far left of the screen) to 1: the eyes glance that way.
+    var lookX: CGFloat = 0
     @State private var blink = false
     @State private var glance: CGFloat = 0
     @State private var pulse = false
+    @State private var pace = BlinkPace()
+
+    /// The blink loop outlives any one render, so it reads the mood's pace from here.
+    private final class BlinkPace { var every: ClosedRange<Double> = 2.5...5.5; var hold = 0.12 }
 
     var body: some View {
         let listening = activity == .listening, speaking = activity == .speaking
         let thinking: Bool = { if case .thinking = activity { return true } else { return false } }()
-        let open = listening ? 1 + CGFloat(level) * 0.9 : speaking ? (level > 0.01 ? 0.8 + CGFloat(level) * 0.8 : (pulse ? 1.25 : 0.85)) : 1
+        // Your voice and Shua's own always win: a mood only shapes the eyes when they'd otherwise sit still.
+        let look = listening || speaking ? Mood.calm.eyes : mood.eyes
+        let open = (listening ? 1 + CGFloat(level) * 0.9 : speaking ? (level > 0.01 ? 0.8 + CGFloat(level) * 0.8 : (pulse ? 1.25 : 0.85)) : 1) * CGFloat(look.open)
         ZStack {
             Capsule()
                 .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.07)], startPoint: .top, endPoint: .bottom))
                 .overlay(Capsule().strokeBorder(Theme.accent.opacity(activity == .idle ? 0.18 : 0.55), lineWidth: 0.8))
                 .shadow(color: Theme.deep.opacity(activity == .idle ? 0 : 0.55), radius: activity == .idle ? 0 : 6)
             HStack(spacing: size * 0.2) {
-                eye(open)
-                eye(open)
+                eye(open, smile: look.smile.left, tilt: look.tilt)
+                eye(open, smile: look.smile.right, tilt: -look.tilt)
             }
-            .offset(x: glance * size * 0.12)
+            .offset(x: (lookX != 0 ? max(-1, min(1, lookX)) * 1.3 : glance) * size * 0.12, y: CGFloat(look.drop) * size)
+            .animation(.spring(response: 0.34, dampingFraction: 0.62), value: mood)
+            .animation(.easeInOut(duration: 0.3), value: lookX)
         }
         .frame(width: size * 1.45, height: size * 0.82)
-        .onAppear { scheduleBlink() }
+        .onAppear { pace.every = mood.eyes.blinkEvery; pace.hold = mood.eyes.blinkFor; scheduleBlink() }
+        .onChange(of: mood) { _, m in pace.every = m.eyes.blinkEvery; pace.hold = m.eyes.blinkFor }
         .onChange(of: thinking) { _, on in
             if on { withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { glance = 1 } }
             else { withAnimation(.easeOut(duration: 0.2)) { glance = 0 } }
@@ -39,19 +52,33 @@ struct ShuaFace: View {
         }
     }
 
-    private func eye(_ open: CGFloat) -> some View {
-        Capsule()
-            .fill(Theme.glow)
-            .frame(width: size * 0.22, height: blink ? size * 0.04 : size * 0.26 * open)
-            .shadow(color: Theme.accent.opacity(0.9), radius: 3)
-            .animation(.easeOut(duration: 0.09), value: blink)
-            .animation(.easeOut(duration: 0.08), value: open)
+    @ViewBuilder private func eye(_ open: CGFloat, smile: Bool, tilt: Double) -> some View {
+        if smile {
+            // A smiling eye: a small arc, like ^.
+            Circle().trim(from: 0.56, to: 0.94)
+                .stroke(Theme.glow, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round))
+                .frame(width: size * 0.25, height: size * 0.25)
+                .offset(y: size * 0.07)
+                .frame(width: size * 0.22, height: size * 0.26)
+                .shadow(color: Theme.accent.opacity(0.9), radius: 3)
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+        } else {
+            Capsule()
+                .fill(Theme.glow)
+                .frame(width: size * 0.22, height: blink ? size * 0.04 : size * 0.26 * open)
+                .rotationEffect(.degrees(tilt))
+                .shadow(color: Theme.accent.opacity(0.9), radius: 3)
+                .animation(.easeOut(duration: 0.09), value: blink)
+                .animation(.easeOut(duration: 0.08), value: open)
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+        }
     }
 
     private func scheduleBlink() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + .random(in: 2.5...5.5)) {
+        let pace = pace
+        DispatchQueue.main.asyncAfter(deadline: .now() + .random(in: pace.every)) {
             blink = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { blink = false; scheduleBlink() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + pace.hold) { blink = false; scheduleBlink() }
         }
     }
 }
@@ -324,10 +351,10 @@ struct NotchView: View {
             Image(nsImage: icon).resizable().frame(width: 20, height: 20)
                 .shadow(color: Theme.accent.opacity(0.5), radius: 4)
         } else if m.mode == .peek {
-            Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19) }
+            Button(action: m.talk) { ShuaFace(activity: m.activity, level: m.level, size: 19, mood: m.mood, lookX: m.lookX) }
                 .buttonStyle(PressStyle()).help("Talk to Shua (hold ⌃⌥)")
         } else {
-            ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19)
+            ShuaFace(activity: m.activity, level: m.level, size: m.mode == .rest ? 17 : 19, mood: m.mood, lookX: m.lookX)
                 .overlay(alignment: .topTrailing) {
                     // Shua is looking through the camera right now.
                     if m.cameraOn { Circle().fill(Color.green).frame(width: 6, height: 6).shadow(color: .green, radius: 4).offset(x: 5, y: -3).transition(.scale) }

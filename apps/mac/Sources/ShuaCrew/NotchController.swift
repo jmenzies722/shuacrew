@@ -119,7 +119,8 @@ final class NotchController {
         }
         actions.onTimer = { [weak self] seconds, label in self?.startTimer(seconds, label) ?? "" }
         actions.onCamera = { [weak self] on in withAnimation(Theme.snappy) { self?.model.cameraOn = on } }
-        actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail) }
+        actions.onNotify = { [weak self] text, detail in self?.nudge(text, detail: detail); self?.flash(.proud) }
+        watchMood()
         actions.onRemind = { [weak self] text, at in self?.proactive.add(text, at: at) ?? "" }
         actions.onLive = { [weak self] id, a in if let a { self?.showActivity(a) } else { self?.endActivity(id) } }
         actions.onProgress = { [weak self] step, total, label in
@@ -408,6 +409,54 @@ final class NotchController {
         guard WorkAware.takesKeyboard(why, enabled: Prefs.shared.outOfWay) else { return }
         panel.ignoresMouseEvents = false
         if !aside { panel.makeKey() }
+    }
+
+    // MARK: moods
+
+    private var moodFlash: (mood: Mood, until: Date)?
+    private var thinkingSince: Date?
+    private var moodTimer: Timer?
+    private var lookWork: DispatchWorkItem?
+
+    /// The eyes' mood follows what's happening: checked when Shua starts or stops working and every few seconds.
+    private func watchMood() {
+        model.$activity.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] a in
+            guard let self else { return }
+            if case .thinking = a { if self.thinkingSince == nil { self.thinkingSince = Date() } } else { self.thinkingSince = nil }
+            self.refreshMood()
+        }.store(in: &moodBag)
+        let t = Timer(timeInterval: 4, repeats: true) { [weak self] _ in Task { @MainActor in self?.refreshMood() } }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        moodTimer = t
+        GhostHands.shared.onGlide = { [weak self] x in
+            guard let self, Prefs.shared.moods else { return }
+            self.model.lookX = x
+            self.lookWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.model.lookX = 0 }
+            self.lookWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        }
+    }
+    private var moodBag = Set<AnyCancellable>()
+
+    /// A moment worth a face: an answer landed (.happy), a background task finished (.proud), something failed (.sorry).
+    func flash(_ mood: Mood) {
+        guard Prefs.shared.moods, !model.locked else { return }
+        moodFlash = (mood, Date().addingTimeInterval(mood.flashSeconds))
+        refreshMood()
+        DispatchQueue.main.asyncAfter(deadline: .now() + mood.flashSeconds + 0.05) { [weak self] in self?.refreshMood() }
+    }
+
+    /// Snapshots hold one mood still to photograph it.
+    var heldMood: Mood? { didSet { refreshMood() } }
+
+    private func refreshMood() {
+        if let heldMood { model.mood = heldMood; return }
+        if let f = moodFlash, f.until <= Date() { moodFlash = nil }
+        let next = !Prefs.shared.moods ? Mood.calm : Mood.pick(hour: Calendar.current.component(.hour, from: Date()),
+            thinkingSeconds: thinkingSince.map { Date().timeIntervalSince($0) }, listening: model.activity == .listening, flash: moodFlash?.mood)
+        if model.mood != next { withAnimation(.spring(response: 0.34, dampingFraction: 0.62)) { model.mood = next } }
     }
 
     // MARK: out of the way of your work
@@ -1236,12 +1285,14 @@ final class NotchController {
             SpeedLog.shared.finish(brainMs: ms, failed: false)
             ChatHistory.shared.add(model.turns[i])
             if !speak { Sounds.play(.done) } // a spoken answer is its own "done"
+            flash(.happy)
             if speak { voice.flush() }
             if !voice.speaking { model.activity = .idle; scheduleCollapse(); keepTalking() }
         case .error(let message):
             comeBack()
             model.turns[i].failed = message
             model.turns[i].done = true
+            flash(.sorry)
             ChatHistory.shared.add(model.turns[i])
             model.turns[i].step = nil
             Log.line("turn failed: \(message.prefix(160))")

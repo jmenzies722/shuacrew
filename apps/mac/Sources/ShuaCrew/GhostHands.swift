@@ -8,6 +8,8 @@ import QuartzCore
 @MainActor
 final class GhostHands {
     static let shared = GhostHands()
+    /// Where on the screen the ring is heading, -1 (left) to 1 (right): Shua's eyes follow it.
+    var onGlide: (CGFloat) -> Void = { _ in }
     static let key = "shua.ghostHands"
     static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 
@@ -236,6 +238,7 @@ final class GhostHands {
         p.orderFrontRegardless()
         hideWork?.cancel()
         let local = CGPoint(x: global.x - screen.frame.minX, y: global.y - screen.frame.minY)
+        onGlide(local.x / max(screen.frame.width, 1) * 2 - 1)
         let from = ring.opacity == 0 ? CGPoint(x: NSEvent.mouseLocation.x - screen.frame.minX, y: NSEvent.mouseLocation.y - screen.frame.minY) : ring.position
         CATransaction.begin()
         CATransaction.setDisableActions(true)
