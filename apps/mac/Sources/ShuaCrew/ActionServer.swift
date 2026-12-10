@@ -25,6 +25,8 @@ final class ActionServer {
     var onTaskProgress: @MainActor (String, String, String?) -> Void = { _, _, _ in }
     /// Shua's place in a task it planned: step n of total, and what it's doing now.
     var onProgress: @MainActor (Int, Int?, String?) -> Void = { _, _, _ in }
+    /// The end-of-job check: ok, what Shua saw, the step that didn't take.
+    var onCheck: @MainActor (Bool, String, String) -> Void = { _, _, _ in }
     /// A Live Activity from the brain: shown/updated, or ended (nil).
     var onLive: @MainActor (String, LiveActivity?) -> Void = { _, _ in }
     /// What the last look saw, so x/y in its screenshot can be turned back into a place on screen.
@@ -233,6 +235,12 @@ final class ActionServer {
             onProgress(max(1, step), total, a["label"] as? String)
             GhostHands.shared.progress(step: max(1, step), total: total)
             return ["ok": true, "message": "Showing step \(step)\(total.map { " of \($0)" } ?? "")."]
+        case "check":
+            let ok = (a["ok"] as? Bool) ?? false
+            onCheck(ok, a["saw"] as? String ?? "", a["missed"] as? String ?? "")
+            return ["ok": true, "message": ok ? "Shown as checked." : "Shown as not finished. Say plainly which step didn't take."]
+        case "teach":
+            return Teach.shared.perform(a)
         case "task_progress":
             guard let id = a["id"] as? String else { return ["ok": false, "message": "No task."] }
             onTaskProgress(id, a["title"] as? String ?? "Task", (a["done"] as? Bool) == true ? nil : (a["step"] as? String ?? "Working"))

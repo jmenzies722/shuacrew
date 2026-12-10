@@ -249,6 +249,46 @@ enum Snapshots {
         withAnimation(Theme.spring) { m.turns = [ask] }
         await pause(1000)
         await shot(notch, "\(base)-confirm.png")
+        // Agent craft: the plan before a job (edited, then running), a confirm with a second opinion, the end check,
+        // a rule learned from a no, and "watch me". The same model paths the brain's events take.
+        if let i = m.turns.indices.last { m.turns[i].confirm?.opinion = .init(risk: "medium", note: "This empties the whole folder, including 3 files from today. Check those first.") }
+        await pause(700)
+        await shot(notch, "\(base)-agent-opinion.png")
+        var job = NotchModel.Turn(asked: "File this month's receipts")
+        job.reply = "Here's the plan."
+        job.plan = PlanEdit(["Open Mail and find this month's receipts", "Save each PDF to Documents/Taxes", "Rename them by date and shop", "Add the totals to the Receipts sheet"])
+        job.planID = "design"; job.planTitle = "File this month's receipts"
+        withAnimation(Theme.spring) { m.turns = [job] }
+        m.planDeadline = Date().addingTimeInterval(6)
+        await pause(900)
+        await shot(notch, "\(base)-agent-plan.png")
+        m.editPlan { $0.toggle(3) }
+        m.editPlan { $0.moveUp(2) }
+        let edited = m.turns.last?.plan?.result ?? []
+        await pause(700)
+        await shot(notch, "\(base)-agent-plan-edited.png")
+        m.decidePlan(true)
+        if let i = m.turns.indices.last { m.turns[i].progress = (2, 3) }
+        await pause(700)
+        await shot(notch, "\(base)-agent-plan-running.png")
+        let locked = m.turns.last?.planLocked ?? false
+        if let i = m.turns.indices.last {
+            m.turns[i].reply = "Filed 6 receipts."; m.turns[i].done = true; m.turns[i].progress = (4, 3)
+            m.turns[i].check = .init(ok: true, saw: "Documents/Taxes has 6 new PDFs named by date; the sheet was left alone as you asked.", missed: "")
+            m.turns[i].lesson = "I'll ask you in words before I delete files again."
+        }
+        await pause(800)
+        await shot(notch, "\(base)-agent-check.png")
+        Teach.shared.start()
+        let dot = m.watching
+        Teach.shared.rehearse(.app("Mail")); Teach.shared.rehearse(.click(label: "Download", role: "button")); Teach.shared.rehearse(.typed(9))
+        withAnimation(Theme.spring) { m.turns = []; m.mode = .rest }
+        await pause(800)
+        await shot(notch, "\(base)-agent-watching.png")
+        let taught = Teach.shared.stop()
+        Log.line("agent rehearsal: plan edited to \(edited.count) of 4 steps in a new order \(edited.dropFirst().first?.hasPrefix("Rename") == true), locked after go \(locked), watching dot \(dot) then off \(!m.watching), taught steps kept \(taught.count) (typing kept as a count only: \(taught.contains { $0.hasPrefix("Typed") }))")
+        withAnimation(Theme.spring) { m.mode = .open }
+        await pause(500)
         var cards = NotchModel.Turn(asked: "How's my week looking?")
         cards.reply = "Busy start, quiet Friday."
         cards.done = true

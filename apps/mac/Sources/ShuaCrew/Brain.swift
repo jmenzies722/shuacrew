@@ -14,6 +14,12 @@ final class Brain {
         /// A tool call finished: how long it took.
         case timing(name: String, ms: Int, ok: Bool)
         case confirm(id: String, reason: String, detail: String)
+        /// The plan for a longer job, shown before it starts.
+        case plan(id: String, title: String, steps: [String])
+        /// A second model's read of the action on the confirm card.
+        case opinion(id: String, risk: String, note: String)
+        /// A rule Shua took from a "no".
+        case lesson(String)
         case done(ms: Int?, ttft: Int?)
         case error(String)
     }
@@ -65,6 +71,8 @@ final class Brain {
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + NSHomeDirectory() + "/.local/bin"
         env["SHUA_TEXTS"] = (UserDefaults.standard.object(forKey: "shua.texts") as? Bool ?? true) ? "1" : "0"
         env["SHUA_AUTO_LEARN"] = (UserDefaults.standard.object(forKey: "shua.autoLearn") as? Bool ?? true) ? "1" : "0"
+        env["SHUA_PERSONALITY"] = UserDefaults.standard.string(forKey: "shua.personality") ?? "balanced"
+        env["SHUA_SECOND_OPINION"] = (UserDefaults.standard.object(forKey: "shua.secondOpinion") as? Bool ?? true) ? "1" : "0"
         if let model = UserDefaults.standard.string(forKey: "shua.model"), !model.isEmpty { env["SHUA_MODEL"] = model }
         if let model = UserDefaults.standard.string(forKey: "shua.taskModel"), !model.isEmpty { env["SHUA_TASK_MODEL"] = model }
         if let effort = UserDefaults.standard.string(forKey: "shua.effort"), ["low", "medium", "high"].contains(effort) { env["SHUA_EFFORT"] = effort }
@@ -173,6 +181,9 @@ final class Brain {
                     case "source": onEvent(.source(kind: e["kind"] as? String ?? "", value: e["value"] as? String ?? ""))
                     case "timing": onEvent(.timing(name: e["name"] as? String ?? "", ms: e["ms"] as? Int ?? 0, ok: e["ok"] as? Bool ?? true))
                     case "confirm": onEvent(.confirm(id: e["id"] as? String ?? "", reason: e["reason"] as? String ?? "", detail: e["detail"] as? String ?? ""))
+                    case "plan": onEvent(.plan(id: e["id"] as? String ?? "", title: e["title"] as? String ?? "", steps: e["steps"] as? [String] ?? []))
+                    case "opinion": onEvent(.opinion(id: e["id"] as? String ?? "", risk: e["risk"] as? String ?? "low", note: e["note"] as? String ?? ""))
+                    case "lesson": onEvent(.lesson(e["say"] as? String ?? e["rule"] as? String ?? ""))
                     case "done": onEvent(.done(ms: e["ms"] as? Int, ttft: e["ttft"] as? Int))
                     case "error": onEvent(.error(e["message"] as? String ?? "Something went wrong."))
                     default: break
@@ -187,6 +198,28 @@ final class Brain {
     func confirm(_ id: String, _ ok: Bool) {
         Task { _ = try? await URLSession.shared.data(for: request("/confirm", ["id": id, "ok": ok])) }
     }
+
+    /// Your answer to a plan: the steps to do, in your order, or nil to stop it.
+    func plan(_ id: String, steps: [String]?) {
+        let body: [String: Any] = steps.map { ["id": id, "steps": $0] } ?? ["id": id, "stop": true]
+        Task { _ = try? await URLSession.shared.data(for: request("/plan", body)) }
+    }
+
+    /// The Mac has been locked a while: at night, with jobs queued, the overnight shift starts (the brain decides).
+    func night(locked: Bool) {
+        guard ready else { return }
+        Task { _ = try? await URLSession.shared.data(for: request("/night", ["locked": locked])) }
+    }
+
+    /// Last night's sheet, if there is one you haven't seen.
+    func nightSheet() async -> [String: Any]? {
+        guard ready else { return nil }
+        var r = request("/night", [:]); r.httpMethod = "GET"; r.httpBody = nil; r.timeoutInterval = 5
+        guard let (data, _) = try? await URLSession.shared.data(for: r), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return o["sheet"] as? [String: Any]
+    }
+
+    func nightShown() { Task { _ = try? await URLSession.shared.data(for: request("/night/shown", [:])) } }
 
     func interrupt() {
         current?.cancel()

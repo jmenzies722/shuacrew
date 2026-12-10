@@ -387,6 +387,13 @@ struct SettingsView: View {
                          : "Turn on Coding agents in NetShua once, and Shua can work on the web as you: booking, ordering, filling in, checking accounts, testing your sites.")
                 }
             }
+            Section("How Shua works") {
+                Card {
+                    Row("Second opinion on risky actions", symbol: "checkmark.shield.fill", color: .green) { Toggle("", isOn: $prefs.secondOpinion).labelsHidden().toggleStyle(GlassSwitch()) }
+                        .help("Before you say yes to anything that sends, deletes or pushes, a small second model reads the action against what you asked and adds one line to the card. The card never waits for it.")
+                    Note("Shua shows a plan before jobs of three or more steps (strike a step or stop it; untouched, it starts in 8 seconds), checks its own work at the end, and turns each no into a rule in ~/.shuacrew/lessons.json. Say \"watch me\" to teach it something by doing it once.")
+                }
+            }
             Section("Safety") {
                 Card {
                     Row(Approval.hasTouchID ? "Approve with Touch ID" : "Approve with your password", symbol: "touchid", color: .red) { Toggle("", isOn: $prefs.touchToApprove).labelsHidden().toggleStyle(GlassSwitch()) }

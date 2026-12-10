@@ -308,6 +308,9 @@ struct NotchView: View {
                     if let since = m.listenStarted { ListenClock(since: since) }
                     Circle().fill(Color.red).frame(width: 7, height: 7).shadow(color: .red.opacity(0.8), radius: 4)
                         .opacity(m.activity == .listening ? 1 : 0.3)
+                } else if m.watching {
+                    Circle().fill(Color.red).frame(width: 7, height: 7).shadow(color: .red.opacity(0.9), radius: 4)
+                        .transition(.scale.combined(with: .opacity)).help("Shua is watching what you click, to learn it. Say what to call it, or \"stop watching\".")
                 } else if m.tucked && m.mode == .rest && m.activity == .idle {
                     // An answer is waiting where you left it.
                     Circle().fill(Theme.glow).frame(width: 7, height: 7).shadow(color: Theme.accent.opacity(0.9), radius: 4)
@@ -1041,7 +1044,10 @@ struct TurnView: View {
                 AnswerCardView(card: card, handlers: CardHandlers(ask: m.submit, timer: { s, l in m.startTimer(s, l) }))
                     .transition(.liquid)
             }
+            if let p = turn.plan { PlanCardView(m: m, plan: p, title: turn.planTitle, locked: turn.planLocked, at: turn.progress?.step).transition(.liquid) }
             if let c = turn.confirm { ConfirmCard(confirm: c) { ok in m.answer(c.id, ok) }.transition(.liquid) }
+            if let c = turn.check { CheckBadge(check: c).transition(.liquid) }
+            if let l = turn.lesson { LessonChip(text: l).transition(.liquid) }
             if let f = turn.failed {
                 Label(f, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true).transition(.liquid)
@@ -1158,6 +1164,7 @@ struct ConfirmCard: View {
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     .glass(9, level: .inset)
             }
+            if confirm.opinion != nil || Prefs.shared.secondOpinion { OpinionLine(opinion: confirm.opinion).animation(Theme.liquid, value: confirm.opinion) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Don't") { decide(false) }.buttonStyle(PillStyle(primary: false)).keyboardShortcut(.cancelAction)

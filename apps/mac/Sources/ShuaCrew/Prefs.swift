@@ -88,6 +88,16 @@ final class Prefs: ObservableObject {
     @Published var autoCollapse: Bool { didSet { save("autoCollapse", autoCollapse) } }
     /// Shua never takes the keyboard for its own openings, never peeks while you type or drag, and tucks away when you carry on working.
     /// Shua's eyes show a mood (sleepy at night, a squint on long jobs, a smile when an answer lands).
+    /// A small model reads each risky action against what you asked; its one line shows on the confirm card.
+    @Published var secondOpinion: Bool { didSet { save("secondOpinion", secondOpinion); onBrainChange() } }
+    /// How Shua gives opinions: calm, balanced or bold.
+    @Published var personality: String { didSet { UserDefaults.standard.set(personality, forKey: "shua.personality"); onBrainChange() } }
+    /// Left alone, the notch's eyes follow your pointer, wander when bored and doze off.
+    @Published var pet: Bool { didSet { save("pet", pet) } }
+    /// Once you start a work soundtrack, it follows what you're doing and pauses for meetings.
+    @Published var soundtrack: Bool { didSet { save("soundtrack", soundtrack) } }
+    /// Streaks and trophies for using Shua, shown on the evening card.
+    @Published var trophies: Bool { didSet { save("trophies", trophies) } }
     @Published var moods: Bool { didSet { save("moods", moods) } }
     /// Confetti from the notch when a timer or background task finishes, and Shua nodding to the music.
     @Published var celebrate: Bool { didSet { save("celebrate", celebrate) } }
@@ -150,6 +160,11 @@ final class Prefs: ObservableObject {
         hoverToPeek = bool("hoverToPeek", true)
         outOfWay = bool("outOfWay", true)
         moods = bool("moods", true)
+        secondOpinion = bool("secondOpinion", true)
+        personality = UserDefaults.standard.string(forKey: "shua.personality") ?? "balanced"
+        pet = bool("pet", true)
+        soundtrack = bool("soundtrack", true)
+        trophies = bool("trophies", true)
         celebrate = bool("celebrate", true)
         hoverDelay = d.object(forKey: "shua.hoverDelay") as? Double ?? 0.2
         haptics = bool("haptics", true)

@@ -14,6 +14,7 @@ import { watchTexts } from "./imessage.ts";
 import { carrySession } from "./accounts.ts";
 import { backupBeforeWrite } from "./undo.ts";
 import { learn } from "./learning.ts";
+import * as craft from "./craft.ts";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { judge, judgeLocked } from "./policy.ts";
@@ -72,6 +73,11 @@ How you answer:
 - Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
 - Searches run side by side: if a question has more than one part to look up (a comparison, "A and B", several items, a fact plus its source), write every WebSearch call in the SAME message so they run at once. Each search takes about five seconds; two in a row doubles the wait, two together doesn't. Never search a second time just to find a link or a picture for each item: use the pages the first results already gave you (a card row may go without a url).
 - Multi-step work on the Mac (more than two actions): 1) plan it: call progress with the step count and say the plan in one line; 2) act one step at a time; 3) verify: read each result, and after the last step look at the screen once to confirm the end state really is what they asked for; 4) report what you saw, not what you intended. If a step failed, was refused or came back unconfirmed, stop and say exactly which step and what the screen showed; offer the next move instead of pressing on or pretending.
+- Plan first: for a job of three or more actions on the Mac, call plan with the steps (short, plain, in order) before the first action. The owner sees them and can strike one out, reorder or stop; do exactly what plan returns. Skip plan for questions, searches and one or two actions.
+- Check last: after a multi-step job, look at the end state once and call check (ok true + what you saw, or ok false + the step that didn't take). Its badge is the proof the owner sees, so only say what you really saw.
+- Corrections are rules: when the owner corrects how you work ("no, not like that", "never do X", "always ask before Y", "stop doing Z"), call lesson with a one-line rule, then carry on. Don't make rules out of one-off choices.
+- Taught skills: "watch me" / "let me show you" → skill op watch, then say you're watching. When they say what to call it ("that's how I file receipts") → skill op save with that name. "File my receipts" or any ask that matches a saved skill → skill op run, and follow what it returns.
+- Tonight: "do this overnight", "tonight", "while I sleep" → night op add with the complete job in one sentence each. Only queue things that need no yes; say plainly if part of it will be left for the morning.
 - Speak to prompt: "give me a prompt for…", "formalize that", "turn that into a prompt" → say "Writing it." then call prompt with the structured prompt. It goes into the field they're typing in; never press Return or send it yourself.
 - Weather: use the weather tool, never a web search or a command; it shows the card itself.
 - Cards come last: say your one short sentence first, then call show as the final thing you do, and write nothing after it (no recap, no "Sources:" list; put sources on the card as links or actions). Every extra word after a card is a second the owner waits.
@@ -140,7 +146,11 @@ function system(): string {
   let profile = "";
   try { profile = readFileSync(join(homedir(), ".shuacrew", "mac-profile.md"), "utf8").slice(0, 24_000).trim(); } catch { /* not learned yet */ }
   const known = memories();
-  let out = (AUTO_LEARN ? BASE + LEARN : BASE) + COACH;
+  let out = (AUTO_LEARN ? BASE + LEARN : BASE) + COACH + craft.personalityLine(process.env.SHUA_PERSONALITY);
+  const rules = craft.lessons();
+  if (rules.length) out += `\n\nCorrections from the owner (hard rules; they come from times you got it wrong, newest last):\n${rules.map((l) => `- ${l.rule}`).join("\n")}`;
+  const taught = craft.skills();
+  if (taught.length) out += `\n\nSkills the owner taught you by doing them once (run with skill op run): ${taught.map((x) => x.name).join(", ")}.`;
   if (known.length) out += `\n\nWhat you remember about the owner (from earlier conversations; most recent last):\n${known.map((m) => `- ${m}`).join("\n")}`;
   if (profile) out += `\n\nWhat you know about this Mac and its owner (learned on this Mac; use it, keep it private):\n${profile}`;
   return out;
@@ -263,6 +273,32 @@ const mac = createSdkMcpServer({
     tool("progress", "Show the owner where you are in a longer task, so they can follow along: in the notch (\"3 of 7\") and on your cursor's name tag. For any task of three or more actions, call it first with step 1 and the total you plan, then with each next step. label: a few words for what this step does.",
       { step: z.number(), total: z.number().optional(), label: z.string().optional() },
       guard(async (a) => text(String((await act("progress", a)).message ?? "Shown.")))),
+    tool("plan", "Show the owner your plan before a job of three or more actions: the steps, in order. They can strike a step out, move one up, or stop it; after a few seconds untouched it starts. Returns what to do: follow it exactly.",
+      { title: z.string().describe("The job in a few words"), steps: z.array(z.string()).describe("3-12 short steps, plain words") },
+      guard(async (a) => text(await brain.propose(a.title, craft.cleanPlan(a.steps))))),
+    tool("check", "The end-of-job check: after a multi-step job, look at the result once, then report it here. It shows the owner a badge: checked, with what you saw, or which step didn't take. Never claim ok without having looked.",
+      { ok: z.boolean(), saw: z.string().describe("One short sentence: what you actually saw at the end"), missed: z.string().optional().describe("If not ok: the step that didn't take") },
+      guard(async (a) => { brain.checked = true; return text(String((await act("check", a)).message ?? "Shown.")); })),
+    tool("lesson", "A rule from the owner's correction, kept for every future conversation (\"never close Xcode without asking\"). op add (rule), list, or drop (about: a few words of the rule).",
+      { op: z.enum(["add", "list", "drop"]), rule: z.string().optional(), about: z.string().optional() },
+      guard(async (a) => text(a.op === "add" ? craft.addLesson(a.rule ?? "", "told") : a.op === "drop" ? craft.dropLesson(a.about ?? a.rule ?? "")
+        : craft.lessons().map((l) => `- ${l.rule} (${l.at})`).join("\n") || "No rules yet."))),
+    tool("skill", "Skills the owner teaches by doing them once. op watch: start watching what they do (which app, what they click, shortcuts; never what they type). op save (name, note?): stop watching and keep the steps under that name. op cancel: stop watching, keep nothing. op run (name): get a saved skill's steps to carry out. op list, op delete (name).",
+      { op: z.enum(["watch", "save", "cancel", "run", "list", "delete"]), name: z.string().optional(), note: z.string().optional() },
+      guard(async (a) => {
+        if (a.op === "watch") return text(String((await act("teach", { op: "start" })).message ?? "Watching."));
+        if (a.op === "cancel") return text(String((await act("teach", { op: "cancel" })).message ?? "Stopped."));
+        if (a.op === "save") {
+          const r = await act("teach", { op: "stop" });
+          return text(craft.saveSkill(a.name ?? "", Array.isArray(r.steps) ? r.steps.map(String) : [], a.note));
+        }
+        if (a.op === "run") return text(craft.runSkill(a.name ?? ""));
+        if (a.op === "delete") return text(craft.deleteSkill(a.name ?? ""));
+        return text(craft.listSkills());
+      })),
+    tool("night", "The overnight shift: jobs Shua does by itself once the Mac is locked after 11 pm, with a sheet in the morning of what got done and what is waiting for a yes. op add (ask: the whole job in a sentence), list, remove (which: id or a few words).",
+      { op: z.enum(["add", "list", "remove"]), ask: z.string().optional(), which: z.string().optional() },
+      guard(async (a) => text(a.op === "add" ? craft.addNight(a.ask ?? "") : a.op === "remove" ? craft.removeNight(a.which ?? a.ask ?? "") : craft.listNight()))),
     tool("undo", "Undo Shua's most recent change on this Mac (a file it wrote or edited, the volume, an app it opened, dark mode, text it typed). Call once per thing to undo; it says what it reversed.", {},
       guard(async () => text(String((await act("undo", {})).message ?? "Couldn't undo.")))),
     tool("dock", "Run the Mac's real Dock. op: show (what's in it, its settings and saved profiles), add (name: an app; or folder: a path; position? 1-based), remove (name), move (name, position 1-based), set (size 16-128, autohide, magnification, magnified_size, recents, side bottom/left/right), unused (days? default 30: apps in the Dock not opened lately), save_profile (name: saves the Dock as it is now), build_profile (name, apps: app names, folders?, size?, autohide?: a profile made from a list, without changing the Dock now), apply_profile (name: switches the Dock to it), delete_profile (name). Every change can be undone with undo; the Dock restarts for a second to apply it.",
@@ -379,7 +415,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", prompt: "Writing your prompt", weather: "Checking the weather", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", desk: "Arranging your windows", rewind: "Looking back", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", prompt: "Writing your prompt", weather: "Checking the weather", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", plan: "Planning it", check: "Checking my work", lesson: "Learning that", skill: "Using a skill", night: "Queuing it for tonight", soundtrack: "Picking music", desk: "Arranging your windows", rewind: "Looking back", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -505,7 +541,7 @@ function resumeJob(which?: string): string {
   return `Resumed "${job.title}"${job.session ? ", picking up its earlier session" : " in a fresh session (the earlier one couldn't be recovered)"}. They'll hear when it's done.`;
 }
 
-async function runJob(job: Job, prompt: string, resume?: string) {
+async function runJob(job: Job, prompt: string, resume?: string, quiet = false) {
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
   env.CLAUDE_CONFIG_DIR = brain.configDir;
   env.MCP_CONNECTION_NONBLOCKING = "true";
@@ -513,6 +549,7 @@ async function runJob(job: Job, prompt: string, resume?: string) {
   const decide = async (name: string, input: Record<string, unknown>): Promise<PermissionResult> => {
     const v = judge(name, input);
     if (v.kind === "allow") return { behavior: "allow", updatedInput: input };
+    if (v.kind === "confirm") (job.left ??= []).push(v.reason);
     return { behavior: "deny", message: v.kind === "deny" ? v.reason : `Running in the background, so "${v.reason}" is left for the owner. Skip it and say so in your summary.` };
   };
   try {
@@ -568,6 +605,7 @@ async function runJob(job: Job, prompt: string, resume?: string) {
   saveJobs(TASKS_FILE, jobs);
   log(`task ${job.id} ${job.state} after ${Math.round((Date.now() - job.started) / 1000)} s`);
   const summary = job.result.replace(/[*_`#>]/g, "").split(/(?<=[.!?])\s/).slice(0, 2).join(" ").slice(0, 300);
+  if (quiet) return; // the overnight shift reports in the morning, not at 2 am
   await act("notify", { title: job.title, text: job.state === "done" ? `${job.title} is done. ${summary}` : `${job.title} failed: ${summary}`, detail: job.result.slice(0, 4000) }).catch((e) => log("notify failed:", e));
 }
 
@@ -584,6 +622,55 @@ function saveConnectors(servers: { name: string; status: string }[] | undefined,
   } catch (e) { log(`connectors: couldn't save (${e instanceof Error ? e.message : e})`); }
 }
 
+/** A small, fast model reads a risky action against what was asked and says, in a sentence, whether it fits. */
+async function secondOpinion(ask: string, reason: string, detail: string, dir: string): Promise<craft.Opinion | undefined> {
+  const t0 = Date.now();
+  const env: Record<string, string> = { ...process.env } as Record<string, string>;
+  env.CLAUDE_CONFIG_DIR = dir;
+  delete env.ANTHROPIC_API_KEY;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 20_000);
+  try {
+    let out = "";
+    for await (const m of query({
+      prompt: craft.opinionPrompt(ask, reason, detail),
+      options: { model: process.env.SHUA_OPINION_MODEL ?? "claude-haiku-5-5", systemPrompt: craft.OPINION_SYSTEM, settingSources: [], mcpServers: {}, strictMcpConfig: true, tools: [], maxTurns: 1, cwd: homedir(), env, pathToClaudeCodeExecutable: CLAUDE, abortController: stop, persistSession: false },
+    })) if (m.type === "result" && m.subtype === "success") out = m.result;
+    const o = craft.parseOpinion(out);
+    log(`second opinion ${o ? o.risk : "unreadable"} in ${Date.now() - t0} ms`);
+    return o;
+  } catch (e) {
+    log("second opinion failed:", e instanceof Error ? e.message.slice(0, 160) : e);
+    return undefined;
+  } finally { clearTimeout(timer); }
+}
+
+/** The overnight shift: each queued job as its own quiet background session, one after another. */
+let nightRunning = false;
+async function runNight(now = new Date()) {
+  const n = craft.night();
+  const tonight = craft.nightOf(now);
+  if (nightRunning || !tonight) return;
+  nightRunning = true;
+  n.lastRun = tonight;
+  craft.saveNight(n);
+  log(`night shift: ${n.jobs.filter((j) => j.state === "waiting").length} jobs`);
+  try {
+    for (const j of n.jobs.filter((x) => x.state === "waiting")) {
+      j.state = "running";
+      craft.saveNight(n);
+      const job: Job = { id: `n${j.id}`, title: j.ask.slice(0, 60), kind: "general", folder: homedir(), started: Date.now(), state: "running", result: "", prompt: j.ask };
+      jobs.push(job);
+      await runJob(job, `${j.ask}\n\nThis is running overnight while the owner sleeps. End with two sentences: what you did, and anything you left for them.`, undefined, true);
+      j.state = job.state === "done" ? "done" : "failed";
+      j.result = job.result;
+      j.left = job.left;
+      craft.saveNight(n);
+    }
+  } finally { nightRunning = false; }
+  log("night shift: finished");
+}
+
 class Conversation {
   private inbox: SDKUserMessage[] = [];
   private wake?: () => void;
@@ -594,7 +681,13 @@ class Conversation {
   /** This turn came by text from the owner's phone: nothing that needs a yes can run, since they aren't at the Mac. */
   private remote = false;
   private session = "";
-  private confirms = new Map<string, (ok: boolean) => void>();
+  private confirms = new Map<string, (ok: boolean, why?: "stop" | "timeout") => void>();
+  private plans = new Map<string, (answer: { steps?: unknown; stop?: boolean; timedOut?: boolean }) => void>();
+  /** This turn: what was asked, the tools used, and whether the end-of-job check has run (or been asked for). */
+  private said = "";
+  private used: string[] = [];
+  checked = false;
+  private nudged = false;
   private ready = false;
   private started = 0;
   /** Which login this conversation uses: the main plan, or the backup while the main one is out. */
@@ -667,6 +760,7 @@ class Conversation {
               log(`tool ${input.tool_name.replace(/^mcp__mac__/, "")} → ${verdict.kind}${this.locked ? " (locked)" : ""}`, JSON.stringify(args).slice(0, 160));
               if (verdict.kind !== "deny") {
                 toolStarted.set(input.tool_use_id ?? input.tool_name, Date.now());
+                this.used.push(input.tool_name);
                 // Research shows as it happens: the search words, then each page opened.
                 if (input.tool_name === "WebSearch" && typeof args.query === "string") this.turn?.send({ type: "source", kind: "search", value: args.query.slice(0, 80) });
                 if (input.tool_name === "WebFetch" && typeof args.url === "string" && /^https?:\/\//.test(args.url)) this.turn?.send({ type: "source", kind: "page", value: args.url.slice(0, 300) });
@@ -682,6 +776,14 @@ class Conversation {
           }],
           // How long each tool really took (from allowed to finished, so a wait for your yes counts too): the app's
           // speed log shows where a slow answer spent its time.
+          // A multi-step job doesn't end on Shua's say-so: once per turn it is sent back to look at the result and
+          // report it with check, so the owner gets proof (or the step that didn't take) instead of "done".
+          Stop: [{ hooks: [async (input) => {
+            if (input.hook_event_name !== "Stop" || this.locked || this.remote || !this.turn || !craft.needsCheck(this.used, this.checked, this.nudged)) return {};
+            this.nudged = true;
+            log("self-check: asking for the end-of-job check");
+            return { decision: "block" as const, reason: craft.CHECK_NUDGE };
+          }] }],
           PostToolUse: [{ hooks: [async (input) => { if (input.hook_event_name === "PostToolUse") this.toolDone(input.tool_use_id ?? input.tool_name, input.tool_name, true); return {}; }] }],
           PostToolUseFailure: [{ hooks: [async (input) => { if (input.hook_event_name === "PostToolUseFailure") this.toolDone(input.tool_use_id ?? input.tool_name, input.tool_name, false); return {}; }] }],
         },
@@ -762,18 +864,49 @@ class Conversation {
     const id = Math.random().toString(36).slice(2, 10);
     const detail = String(input.command ?? input.script ?? input.file_path ?? input.keys ?? input.action ?? (name.endsWith("message") ? input.text : undefined) ?? ([input.to, input.subject ?? input.summary ?? input.title].filter(Boolean).join(" · ") || "")).slice(0, 400);
     this.turn?.send({ type: "confirm", id, reason: verdict.reason, detail });
+    // A second opinion from a small model, shown on the card when it arrives; the card never waits for it.
+    const turn = this.turn;
+    if (process.env.SHUA_SECOND_OPINION !== "0") void secondOpinion(this.said, verdict.reason, detail, this.dir).then((o) => { if (o && this.confirms.has(id)) turn?.send({ type: "opinion", id, ...o }); });
+    let why: "stop" | "timeout" | undefined;
     const ok = await new Promise<boolean>((resolve) => {
-      this.confirms.set(id, resolve);
-      setTimeout(() => { if (this.confirms.delete(id)) resolve(false); }, 120_000);
+      this.confirms.set(id, (answer, reason) => { why = reason; resolve(answer); });
+      setTimeout(() => { if (this.confirms.delete(id)) { why = "timeout"; resolve(false); } }, 120_000);
     });
+    // A real "no" (not a timeout, not stopping the turn) teaches a rule for next time.
+    if (!ok && !why) {
+      const rule = craft.learnFromNo(verdict.reason, detail);
+      if (rule) { log("lesson from no:", verdict.reason); turn?.send({ type: "lesson", rule, say: craft.lessonSay(verdict.reason, /more than once/.test(rule)) }); }
+    }
     return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The person said no. Don't retry it; say it's cancelled." };
   }
 
-  confirm(id: string, ok: boolean) {
+  confirm(id: string, ok: boolean, why?: "stop") {
     const resolve = this.confirms.get(id);
     if (!resolve) return false;
     this.confirms.delete(id);
-    resolve(ok);
+    resolve(ok, why);
+    return true;
+  }
+
+  /** Show the plan and wait for the owner: untouched for a few seconds it starts (the app counts down and answers). */
+  async propose(title: string, steps: string[]): Promise<string> {
+    const turn = this.turn;
+    if (!turn || this.locked || this.remote || steps.length < 3) return "Go ahead, one step at a time.";
+    const id = Math.random().toString(36).slice(2, 10);
+    turn.send({ type: "plan", id, title: title.slice(0, 80), steps });
+    const answer = await new Promise<{ steps?: unknown; stop?: boolean; timedOut?: boolean }>((resolve) => {
+      this.plans.set(id, resolve);
+      setTimeout(() => { if (this.plans.delete(id)) resolve({ timedOut: true }); }, 90_000);
+    });
+    log(`plan ${answer.stop ? "stopped" : answer.timedOut ? "timed out" : "answered"}: ${steps.length} steps`);
+    return craft.planVerdict(steps, answer);
+  }
+
+  plan(id: string, answer: { steps?: unknown; stop?: boolean }) {
+    const resolve = this.plans.get(id);
+    if (!resolve) return false;
+    this.plans.delete(id);
+    resolve(answer);
     return true;
   }
 
@@ -823,6 +956,10 @@ class Conversation {
     }
     if (FAST_MODEL) log(`model ${want === MODEL ? "main" : "fast"} (${want})`);
     this.turn = turn;
+    this.said = route?.text ?? "";
+    this.used = [];
+    this.checked = false;
+    this.nudged = false;
     this.locked = locked;
     this.remote = remote;
     this.lastAsk = { content, locked, hops: 0 };
@@ -833,7 +970,8 @@ class Conversation {
   private stopped: Array<() => void> = [];
 
   async stop() {
-    for (const [id] of this.confirms) this.confirm(id, false);
+    for (const [id] of this.confirms) this.confirm(id, false, "stop");
+    for (const [id] of this.plans) this.plan(id, { stop: true });
     // The interrupted turn's own "result" arrives after the interrupt is acknowledged. Wait for it: otherwise it lands
     // on the next question, fails it at once, and that question then runs with nobody listening.
     const over = this.turn ? new Promise<void>((resolve) => { this.stopped.push(resolve); setTimeout(resolve, 3_000); }) : undefined;
@@ -898,6 +1036,19 @@ const server = http.createServer(async (req, res) => {
       const b = await readJson(req);
       return json(200, { ok: brain.confirm(String(b.id), b.ok === true) });
     }
+    if (req.method === "POST" && req.url === "/plan") {
+      const b = await readJson(req);
+      return json(200, { ok: brain.plan(String(b.id), { steps: b.steps, stop: b.stop === true }) });
+    }
+    // The app says the Mac has been locked for a while: at night, with jobs waiting, the overnight shift starts.
+    if (req.method === "POST" && req.url === "/night") {
+      const b = await readJson(req);
+      const due = craft.shouldRunNight(craft.night(), b.locked === true, new Date());
+      if (due) void runNight();
+      return json(200, { ok: true, started: due });
+    }
+    if (req.method === "GET" && req.url === "/night") return json(200, { ok: true, sheet: craft.nightSheet(craft.night()) ?? null, waiting: craft.night().jobs.filter((j) => j.state === "waiting").length });
+    if (req.method === "POST" && req.url === "/night/shown") { const n = craft.night(); n.shown = n.lastRun; craft.saveNight(n); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/ask") {
       const b = await readJson(req);
       const said = String(b.text ?? "").trim();

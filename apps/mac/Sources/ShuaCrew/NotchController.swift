@@ -132,6 +132,21 @@ final class NotchController {
                 if let label, !label.isEmpty { self.model.turns[i].step = label; if self.model.turns[i].steps.last != label { self.model.turns[i].steps.append(label) } }
             }
         }
+        actions.onCheck = { [weak self] ok, saw, missed in
+            guard let self, let i = self.model.turns.indices.last else { return }
+            withAnimation(Theme.liquid) { self.model.turns[i].check = .init(ok: ok, saw: saw, missed: missed) }
+            self.flash(ok ? .happy : .sorry)
+            Log.line("self-check shown: \(ok ? "ok" : "not ok")")
+        }
+        Teach.shared.onChange = { [weak self] on in withAnimation(Theme.spring) { self?.model.watching = on } }
+        model.editPlan = { [weak self] change in
+            guard let self, let i = self.model.turns.indices.last, var p = self.model.turns[i].plan, !self.model.turns[i].planLocked else { return }
+            change(&p)
+            self.planWork?.cancel() // you touched it: it waits for you now
+            self.model.planDeadline = nil
+            withAnimation(Theme.snappy) { self.model.turns[i].plan = p }
+        }
+        model.decidePlan = { [weak self] go in self?.decidePlan(go) }
         actions.onTaskProgress = { [weak self] id, title, step in
             guard let self else { return }
             withAnimation(Theme.spring) {
@@ -480,6 +495,22 @@ final class NotchController {
             self.model.dismissBrief()
         }
         return true
+    }
+
+    private var planWork: DispatchWorkItem?
+
+    /// Go (with the steps as you left them) or stop. Called by the card's buttons and by its countdown.
+    func decidePlan(_ go: Bool) {
+        planWork?.cancel(); planWork = nil
+        model.planDeadline = nil
+        guard let i = model.turns.indices.last, let p = model.turns[i].plan, !model.turns[i].planLocked else { return }
+        brain.plan(model.turns[i].planID, steps: go && !p.result.isEmpty ? p.result : nil)
+        withAnimation(Theme.liquid) {
+            model.turns[i].planLocked = true
+            if !go { model.turns[i].plan = nil }
+        }
+        model.activity = .thinking(go ? "Starting" : "Cancelling")
+        Log.line("plan \(go ? "started with \(p.summary)" : "stopped")")
     }
 
     /// Something you were waiting for is done: confetti out of the notch. Quiet during a Focus and while locked.
@@ -1311,6 +1342,24 @@ final class NotchController {
             // A new step after words: start the next part of the reply on its own line.
             if !model.turns[i].reply.isEmpty && !model.turns[i].reply.hasSuffix("\n") { model.turns[i].reply += "\n\n" }
             if !voice.speaking { model.activity = .thinking(label) }
+        case .plan(let id, let title, let steps):
+            withAnimation(Theme.liquid) {
+                model.turns[i].plan = PlanEdit(steps); model.turns[i].planID = id; model.turns[i].planTitle = title; model.turns[i].planLocked = false
+            }
+            model.activity = .thinking("Here's the plan")
+            comeBack()
+            if model.mode != .open { openPanel(.card) }
+            // Untouched, it starts by itself: a plan is a look ahead, not a question (anything risky still asks).
+            planWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.decidePlan(true) }
+            planWork = work
+            model.planDeadline = Date().addingTimeInterval(PlanEdit.countdown)
+            DispatchQueue.main.asyncAfter(deadline: .now() + PlanEdit.countdown, execute: work)
+        case .opinion(let id, let risk, let note):
+            guard model.turns[i].confirm?.id == id else { break }
+            withAnimation(Theme.liquid) { model.turns[i].confirm?.opinion = .init(risk: risk, note: note) }
+        case .lesson(let rule):
+            withAnimation(Theme.liquid) { model.turns[i].lesson = rule }
         case .confirm(let id, let reason, let detail):
             model.turns[i].confirm = .init(id: id, reason: reason, detail: detail)
             model.activity = .thinking("Waiting for your OK")

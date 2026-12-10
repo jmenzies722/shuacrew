@@ -9,7 +9,10 @@ final class NotchModel: ObservableObject {
     enum Mode { case rest, peek, listen, open }
     enum Activity: Equatable { case idle, listening, thinking(String), speaking }
 
-    struct Confirm: Equatable { let id: String; let reason: String; let detail: String }
+    struct Opinion: Equatable { let risk: String; let note: String }
+    struct Confirm: Equatable { let id: String; let reason: String; let detail: String; var opinion: Opinion? = nil }
+    /// The end-of-job check Shua reported: what it saw, or the step that didn't take.
+    struct Check: Equatable { let ok: Bool; let saw: String; let missed: String }
     struct Turn: Identifiable, Equatable {
         let id = UUID()
         var asked: String
@@ -30,8 +33,16 @@ final class NotchModel: ObservableObject {
         var sources: [Source] = []
         /// Where Shua is in a longer task it planned: step n of total (progress tool).
         var progress: (step: Int, total: Int)?
+        /// The plan Shua showed before starting (editable until it starts, then a checklist).
+        var plan: PlanEdit?
+        var planID = ""
+        var planTitle = ""
+        var planLocked = false
+        var check: Check?
+        /// A rule Shua took from your "no" this turn.
+        var lesson: String?
         static func == (a: Turn, b: Turn) -> Bool {
-            a.id == b.id && a.asked == b.asked && a.reply == b.reply && a.steps == b.steps && a.step == b.step && a.confirm == b.confirm
+            a.id == b.id && a.plan == b.plan && a.planLocked == b.planLocked && a.check == b.check && a.lesson == b.lesson && a.asked == b.asked && a.reply == b.reply && a.steps == b.steps && a.step == b.step && a.confirm == b.confirm
                 && a.failed == b.failed && a.done == b.done && a.ms == b.ms && a.cards == b.cards && a.sources == b.sources && a.progress?.step == b.progress?.step && a.progress?.total == b.progress?.total
         }
     }
@@ -120,6 +131,13 @@ final class NotchModel: ObservableObject {
     var talk: () -> Void = {}
     var stop: () -> Void = {}
     var answer: (String, Bool) -> Void = { _, _ in }
+    /// The plan card: change it (strike a step, move one up), then go or stop.
+    var editPlan: ((inout PlanEdit) -> Void) -> Void = { _ in }
+    var decidePlan: (Bool) -> Void = { _ in }
+    /// When an untouched plan starts by itself (nil once you've touched it).
+    @Published var planDeadline: Date?
+    /// "Watch me" is on: Shua is noting what you click (a red dot in the ear).
+    @Published var watching = false
     var media: (String) -> Void = { _ in }
     var seek: (Double) -> Void = { _ in }
     var openPlayer: () -> Void = {}

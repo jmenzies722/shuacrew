@@ -14,6 +14,8 @@ export type Job = {
   /** Its Claude session, once known: resuming picks up the same conversation, files read and all. */
   session?: string;
   resumes?: number;
+  /** Things it wanted to do that need the owner's yes (refused in the background, reported as left over). */
+  left?: string[];
 };
 
 const KEEP = 30;
