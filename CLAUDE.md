@@ -155,4 +155,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   applies the one named after a Focus, and `put_back`/undo restores the last arrangement. Every move is read back.
   `SHUACREW_DESK_DRY=1` plans without moving; the design snapshot run moves only ShuaCrew's own window.
 - `pnpm test` may try to reinstall modules without a terminal; `node --test apps/brain/src/*.test.ts` is the same run.
+- Pick up where I left off (2026-12-10): locking saves every window's place (`~/.shuacrew/desk-last.json`, 0600); the
+  unlock offer's "Pick up" calls `Desk.resume` (raises the window you were in, moves drifted windows back) with no trip
+  to the brain, and falls back to asking the brain when that app is closed.
 

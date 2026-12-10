@@ -11,6 +11,9 @@ public struct UnlockOffer: Equatable, Sendable {
     public var action: String
     public var ask: String
     public var symbol: String
+    /// For a resume offer: the app and window you were in (Shua brings them back itself, no question asked).
+    public var app: String = ""
+    public var window: String = ""
 }
 
 public enum UnlockOffers {
@@ -67,7 +70,7 @@ public enum UnlockOffers {
         }
         if let w = i.lastWork, w.minutes >= 10, !passive.contains(w.app) {
             let what = w.window.isEmpty ? w.app : "\(w.window)"
-            return UnlockOffer(kind: .resume, title: String(what.prefix(60)), detail: "You were in \(w.app) for \(w.minutes) min", action: "Pick up", ask: "Help me pick up where I left off in \(w.app)\(w.window.isEmpty ? "" : " (\(w.window))"): remind me what I was doing and the next step.", symbol: "arrow.uturn.backward")
+            return UnlockOffer(kind: .resume, title: String(what.prefix(60)), detail: "You were in \(w.app) for \(w.minutes) min", action: "Pick up", ask: "Help me pick up where I left off in \(w.app)\(w.window.isEmpty ? "" : " (\(w.window))"): remind me what I was doing and the next step.", symbol: "arrow.uturn.backward", app: w.app, window: w.window)
         }
         return nil
     }

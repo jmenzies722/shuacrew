@@ -156,6 +156,16 @@ final class NotchController {
             guard let self else { return }
             self.model.offer = nil; self.model.wakeGlance = false
             Log.line("offer taken: \(offer.kind.rawValue)")
+            // Picking up is done right here: your window comes forward and the desk goes back as you left it.
+            if offer.kind == .resume, let done = Desk.resume(app: offer.app, window: offer.window) {
+                Log.line("offer: \(done)")
+                var turn = NotchModel.Turn(asked: "Pick up where I left off")
+                turn.reply = done; turn.done = true
+                withAnimation(Theme.spring) { self.model.turns.append(turn) }
+                self.set(.rest)
+                Sounds.play(.done); self.flash(.happy)
+                return
+            }
             self.ask(offer.ask, spoken: false)
         }
         model.dismissOffer = { [weak self] in
@@ -166,7 +176,7 @@ final class NotchController {
         }
         proactive.start()
         lockWatch = model.$locked.removeDuplicates().dropFirst().sink { [weak self] locked in
-            if locked { self?.proactive.awaySince = Date(); self?.model.offer = nil }
+            if locked { self?.proactive.awaySince = Date(); self?.model.offer = nil; Log.line("desk: remembered \(Desk.rememberNow()) windows at lock") }
             else { Task { @MainActor in self?.proactive.unlocked(); self?.glanceOnWake() } }
         }
         // Logging in (the app starting with the session) counts as coming back too.

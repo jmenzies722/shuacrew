@@ -158,6 +158,41 @@ enum Desk {
         }
     }
 
+    // MARK: pick up where you left off
+
+    struct Left: Codable { var at: Date; var wins: [DeskLayout.Win] }
+    static let leftFile = NSHomeDirectory() + "/.shuacrew/desk-last.json"
+
+    /// The Mac is locking: remember where every window is, so coming back can put the desk as you left it.
+    static func rememberNow() -> Int {
+        guard AXIsProcessTrusted() else { return 0 }
+        let wins = windows().map(\.win)
+        guard !wins.isEmpty, let d = try? JSONEncoder().encode(Left(at: Date(), wins: wins)) else { return 0 }
+        FileManager.default.createFile(atPath: leftFile, contents: d, attributes: [.posixPermissions: 0o600])
+        return wins.count
+    }
+
+    /// You tapped "Pick up": the window you were in comes to the front, and the windows that drifted since go back
+    /// to where they were. Nil when that app isn't open any more (the caller asks Shua instead). `rehearsal`: work
+    /// it out and report, but raise and move nothing.
+    static func resume(app: String, window: String, rehearsal: Bool = false) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let wins = windows()
+        guard let target = wins.first(where: { $0.win.app == app && $0.win.title == window }) ?? wins.first(where: { $0.win.app == app }) else { return nil }
+        var moves: [(live: Live, to: DeskLayout.Rect)] = []
+        if let d = FileManager.default.contents(atPath: leftFile), let left = try? JSONDecoder().decode(Left.self, from: d), Date().timeIntervalSince(left.at) < 16 * 3600 {
+            moves = DeskLayout.match(saved: left.wins, now: wins.map(\.win)).map { (live: wins[$0.index], to: $0.frame) }.filter { !$0.live.win.frame.near($0.to, within: 6) }
+        }
+        let what = target.win.title.isEmpty ? app : "\(app) — \(target.win.title.prefix(50))"
+        if rehearsal || dry { return "would bring \(what) forward and move \(moves.count) drifted window\(moves.count == 1 ? "" : "s") back" }
+        if !moves.isEmpty { _ = apply(moves, what: "Windows back where you left them") }
+        AXUIElementPerformAction(target.element, kAXRaiseAction as CFString)
+        var pid: pid_t = 0
+        AXUIElementGetPid(target.element, &pid)
+        NSRunningApplication(processIdentifier: pid)?.activate()
+        return "Back in \(what)." + (moves.isEmpty ? "" : " \(moves.count) window\(moves.count == 1 ? "" : "s") back where you left \(moves.count == 1 ? "it" : "them").")
+    }
+
     /// A Focus came on: if a layout carries its name, the desk follows (the way the Dock profile does).
     static func focusChanged(to name: String?) {
         guard let name, AXIsProcessTrusted(), key(name, in: layouts()) != nil else { return }
@@ -180,6 +215,9 @@ enum Desk {
         before = [(mine.element, mine.win.frame)]
         let back = putBack()
         line += "; own window really moved \(moved), put back \(back.ok)"
+        // Pick up where you left off: remember the desk for real (reads only), then what a resume would do.
+        let kept = rememberNow()
+        if let front = all.first { line += "; remembered \(kept) windows; resume: \(resume(app: front.win.app, window: front.win.title, rehearsal: true) ?? "app not open")" }
         return line
     }
 }
