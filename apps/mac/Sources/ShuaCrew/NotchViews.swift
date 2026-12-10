@@ -245,7 +245,11 @@ struct NotchView: View {
         .animation(Theme.spring, value: m.live)
         .animation(Theme.spring, value: m.turns.isEmpty)
         .animation(Theme.spring, value: m.playing == nil)
-        .animation(Theme.spring, value: m.talkHeight)
+        // While an answer is being written a new line lands several times a second: the long spring would never
+        // come to rest, and the glass (gradients, rim, shadow) would be redrawn on every frame of it. A short ease per
+        // line settles between lines; the spring is for everything else that changes the height (a card arriving with
+        // the short ease dropped frames, so `writing` is only true while words are actually arriving).
+        .animation(m.writing ? .easeOut(duration: 0.12) : Theme.spring, value: m.talkHeight)
         .animation(.spring(response: 0.38, dampingFraction: 0.68), value: m.dropHover)
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: m.swallowing)
         .animation(.easeOut(duration: 0.18), value: m.gaze)
@@ -285,6 +289,8 @@ struct NotchView: View {
                         .font(Theme.font(12, .semibold)).foregroundStyle(Theme.ink.opacity(0.85)).lineLimit(1)
                         .contentTransition(.opacity).transition(.opacity)
                 } else if m.mode == .open && m.activity != .idle {
+                    // Open, the ears hold buttons: the wave sits here, beside what Shua is doing.
+                    Bars(activity: m.activity, level: m.level, music: false).transition(.opacity.combined(with: .scale(scale: 0.7)))
                     Text(m.statusLine).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
                         .contentTransition(.opacity).transition(.opacity)
                 }
@@ -306,7 +312,7 @@ struct NotchView: View {
                     IconButton(symbol: "square.and.pencil", help: "New conversation") { m.newChat() }
                     MoreMenu(m: m)
                 } else if m.mode == .peek {
-                    PeekStatus()
+                    if m.activity != .idle { Bars(activity: m.activity, level: m.level, music: false) } else { PeekStatus() }
                     IconButton(symbol: "bubble.left.fill", help: "Chat with Shua (⌥Space)") { m.open() }
                 } else if m.mode == .listen {
                     if let since = m.listenStarted { ListenClock(since: since) }

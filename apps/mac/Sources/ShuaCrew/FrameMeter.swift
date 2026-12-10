@@ -76,7 +76,8 @@ final class FrameMeter: NSObject {
             if n % 6 == 5 { notch.feed(piece); piece = ""; await pause(16) }
         }
         notch.feed(piece); notch.flushReply()
-        await pause(600)
+        // SHUACREW_FRAMES_GAP=<ms>: how long after the last words the card arrives (the card stage is sensitive to it).
+        await pause(Int(ProcessInfo.processInfo.environment["SHUACREW_FRAMES_GAP"] ?? "") ?? 600)
         row("Streaming \(reply.count) characters", meter.stop())
         meter.start()
         if let card = AnswerCard(["kind": "links", "title": "Read first", "items": [

@@ -120,6 +120,9 @@ final class NotchModel: ObservableObject {
     @Published var brainReady = false
     /// Height of the conversation's content, measured by the view; the open panel grows to fit it, up to a cap.
     @Published var talkHeight: CGFloat = 0
+    /// Words are arriving right now (set by the controller, cleared 0.35 s after the last piece): the notch grows with a
+    /// short ease per line then, and with its spring for everything else (a card, the answer's buttons).
+    @Published var writing = false
     @Published var loved = false
     /// The Mac is locked: questions go to Shua in its locked mode, and the lock card is where they show.
     @Published var locked = false
