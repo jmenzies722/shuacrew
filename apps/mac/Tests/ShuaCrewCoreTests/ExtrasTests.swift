@@ -69,4 +69,15 @@ import Testing
         let old = try? JSONDecoder().decode(DayTally.self, from: Data(#"{"day":"2026-12-09","seconds":{},"shown":false}"#.utf8))
         #expect(old?.meetings == nil && old != nil)
     }
+
+    @Test func quietMicStillFillsTheWave() {
+        var quiet = WaveGain(), loud = WaveGain()
+        var q: Float = 0, l: Float = 0
+        for _ in 0..<60 { q = quiet.apply(0.03); l = loud.apply(0.6) }
+        #expect(q > 0.55 && l > 0.9)          // both fill it once the scale has settled
+        #expect(quiet.apply(0.005) == 0)        // room noise stays flat
+        var g = WaveGain(); _ = g.apply(0.9)
+        for _ in 0..<400 { _ = g.apply(0.05) }  // a cough doesn't flatten what follows for long
+        #expect(g.apply(0.05) > 0.6)
+    }
 }

@@ -229,3 +229,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   0.12 s per line; everything else keeps the spring (a card arriving on the short ease dropped ~30 frames). Model
   updates are gathered to ~10 a second. A/B over interleaved runs: ~69 dropped of ~680 before, ~32 after. One run
   varies by 3x: compare several. `SHUACREW_FRAMES_GAP=<ms>` sets when the test's card arrives (default 600).
+- Waveforms (2026-12-10): three of them. The wide wave in the listening island (`VoiceWaveView`, fed by the mic through
+  `WaveGain`, which scales to the loudest recent level so a quiet mic fills it; `listen: loudest mic level` is logged
+  after each listen, 0 meaning no sound reached it). The five `Bars`: in the right ear at rest, and beside the status
+  text when the notch is open or peeking (the ears hold buttons there, so before this there was no wave at all while
+  an answer was spoken). The feature snapshot run says one sentence aloud (`waveCheck`) and logs `wave rehearsal`.

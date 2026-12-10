@@ -9,7 +9,7 @@ extension Snapshots {
         // Your voice for the wave: a made-up level that rises and falls like speech.
         let fake = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { _ in
             let t = Date.timeIntervalSinceReferenceDate
-            Task { @MainActor in VoiceWave.shared.push(Float(0.25 + 0.2 * sin(t * 7) + 0.15 * sin(t * 13.3))) }
+            Task { @MainActor in VoiceWave.shared.push(Float(0.04 + 0.03 * sin(t * 7) + 0.02 * sin(t * 13.3))) }
         }
         defer { fake.invalidate() }
         // Summoned by voice: the island, empty, then filling with words.
@@ -99,6 +99,19 @@ extension Snapshots {
         withAnimation(Theme.spring) { m.mode = .open }
         await pause(1000)
         await snap(notch, "\(base)-steps.png")
+        // The wave beside the status while Shua talks, open and peeking; then Shua's real voice, to prove its level
+        // reaches the bars (one short sentence, out loud).
+        m.turns = [NotchModel.Turn(asked: "What's the weather?")]
+        m.activity = .speaking; m.level = 0.55
+        await pause(500); await snap(notch, "\(base)-speaking-open.png")
+        withAnimation(Theme.spring) { m.mode = .peek }
+        await pause(700); await snap(notch, "\(base)-speaking-peek.png")
+        m.activity = .idle; m.level = 0
+        withAnimation(Theme.spring) { m.mode = .rest }
+        await pause(500)
+        let heard = await notch.waveCheck()
+        Log.line("wave rehearsal: speaking state seen \(heard.spoke), loudest voice level \(String(format: "%.2f", heard.loudest)), ear showed bars \(heard.live)")
+        await snap(notch, "\(base)-speaking-real.png")
         m.activity = .idle
         // The clipboard history (whatever you've copied since launch; memory only).
         m.turns = []

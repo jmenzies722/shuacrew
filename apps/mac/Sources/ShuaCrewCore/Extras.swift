@@ -120,6 +120,19 @@ public enum Tips {
     }
 }
 
+/// Evens out how loud a microphone is: a quiet mic (AirPods, a soft voice) fills the wave as well as a loud one.
+/// The loudest recent level is the top of the scale; it decays slowly so one cough doesn't flatten what follows.
+public struct WaveGain: Sendable {
+    public private(set) var peak: Float = 0.06
+    public init() {}
+    public mutating func apply(_ level: Float) -> Float {
+        let l = max(0, level)
+        peak = max(l, peak * 0.992, 0.05)
+        // Room noise stays flat instead of being stretched into a wave.
+        return l < 0.012 ? 0 : min(1, l / peak)
+    }
+}
+
 public enum QuickNoteText {
     /// The note as Notes wants it: the words, then where you were when you said them.
     public static func html(_ text: String, app: String, window: String, when: String) -> String {

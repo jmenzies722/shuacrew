@@ -1,4 +1,5 @@
 import AppKit
+import ShuaCrewCore
 import SwiftUI
 
 /// Your voice as a wave: the mic level is sampled at a steady 40 Hz (however often the mic reports), eased so it
@@ -10,11 +11,14 @@ final class VoiceWave {
     private var target: Float = 0
     private var eased: Float = 0
     private var last = 0.0
+    private var gain = WaveGain()
+    /// The loudest thing heard since the last reset (raw), for the log: tells a dead mic from a quiet one.
+    private(set) var loudest: Float = 0
 
-    /// A new mic level (0…1-ish, raw RMS-based).
-    func push(_ level: Float) { target = min(1, max(0, level)) }
+    /// A new mic level (raw, RMS-based): evened out so a quiet mic moves the wave as much as a loud one.
+    func push(_ level: Float) { loudest = max(loudest, level); target = gain.apply(level) }
 
-    func reset() { samples = samples.map { _ in 0 }; target = 0; eased = 0 }
+    func reset() { samples = samples.map { _ in 0 }; target = 0; eased = 0; gain = WaveGain(); loudest = 0 }
 
     /// Advance to `now`: one sample per 25 ms, each eased toward the latest level (quick up, slower down).
     func tick(_ now: Double) {
@@ -48,7 +52,7 @@ struct VoiceWaveView: View {
                     // A resting shimmer so it's alive before you speak, then your voice on top of it.
                     let idle = 0.12 + 0.08 * sin(now * 3.1 - Double(d) * 0.45)
                     let fall = 1 - CGFloat(d) / CGFloat(mid + 1) * 0.55
-                    let h = max(2.2, size.height * min(1, (CGFloat(idle) + sample * 2.4) * fall))
+                    let h = max(2.2, size.height * min(1, (CGFloat(idle) + sample * 1.1) * fall))
                     let x = CGFloat(i) * (bar + gap) + (size.width - CGFloat(count) * (bar + gap) + gap) / 2
                     let rect = CGRect(x: x, y: (size.height - h) / 2, width: bar, height: h)
                     let edge = 1 - Double(d) / Double(mid + 1)

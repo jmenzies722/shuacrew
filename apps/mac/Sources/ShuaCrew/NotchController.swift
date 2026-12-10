@@ -561,6 +561,19 @@ final class NotchController {
 
     /// The rest of today, as a sheet under the notch.
     /// "What can I say?": the short list of things worth knowing, drawn on the Mac.
+    /// Says one short sentence in Shua's real voice and reports what the notch saw: the speaking state, the loudest
+    /// level its bars were given, and whether the resting ear was showing them. For the snapshot run.
+    func waveCheck() async -> (spoke: Bool, loudest: Float, live: Bool) {
+        voice.speak(streaming: "Checking the wave.\n"); voice.flush()
+        var spoke = false, loudest: Float = 0, live = false
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if model.activity == .speaking { spoke = true; loudest = max(loudest, model.level); live = live || model.live }
+            else if spoke { break }
+        }
+        return (spoke, loudest, live)
+    }
+
     @discardableResult func showTips() -> Bool {
         guard !model.locked, let card = AnswerCard(["kind": "brief", "title": "Try saying", "subtitle": "Hold ⌥Space, or type it",
                                                     "items": Tips.all.prefix(6).map { ["title": "\u{201C}\($0.say)\u{201D}", "detail": $0.does, "symbol": $0.symbol] }]) else { return false }
@@ -1077,7 +1090,7 @@ final class NotchController {
         model.startGrab = { [weak self] in self?.grab() }
 
         voice.onWords = { [weak self] words in self?.model.heard = words }
-        voice.onLevel = { [weak self] level in self?.model.level = level; VoiceWave.shared.push(level * 3.2) }
+        voice.onLevel = { [weak self] level in self?.model.level = level; VoiceWave.shared.push(level) }
         voice.onSpeechLevel = { [weak self] level in
             guard let self, self.model.activity == .speaking else { return }
             // Eased: quick to rise, slower to fall, so the notch moves with the voice without flicker.
@@ -1086,6 +1099,7 @@ final class NotchController {
         }
         voice.onFinished = { [weak self] words in
             guard let self else { return }
+            Log.line("listen: loudest mic level \(String(format: "%.3f", VoiceWave.shared.loudest)) (0 means no sound reached the wave)")
             if self.dictating {
                 self.dictating = false
                 if self.model.activity == .listening { self.model.activity = .idle }
