@@ -58,6 +58,7 @@ final class Proactive {
         }
         coach(now)
         review(now)
+        nightShift(now)
         if Prefs.shared.meetingAlerts, let next = NextEvent.read() {
             let lead = Double(Prefs.shared.meetingLead) * 60
             let left = next.when.timeIntervalSince(now)
@@ -68,6 +69,26 @@ final class Proactive {
                 nudge("\(next.title) starts in \(minutes) minute\(minutes == 1 ? "" : "s").", nil)
             }
         }
+    }
+
+    /// The overnight shift: tell the brain when the Mac has been locked ten minutes at night (it decides whether to
+    /// run), and in the morning show what it did, at a quiet moment.
+    var night: () -> Void = {}
+    var nightSheet: () async -> AnswerCard? = { nil }
+    var nightShown: () -> Void = {}
+    private var lockedSince: Date?
+    private var lastNightPing = Date.distantPast
+    private var pendingNight: AnswerCard?
+
+    private func nightShift(_ now: Date) {
+        if isLocked() {
+            lockedSince = lockedSince ?? now
+            let hour = Calendar.current.component(.hour, from: now)
+            if hour >= 23 || hour < 6, now.timeIntervalSince(lockedSince ?? now) >= 600, now.timeIntervalSince(lastNightPing) >= 600 { lastNightPing = now; night() }
+            return
+        }
+        lockedSince = nil
+        if let card = pendingNight, showSheet(card) { pendingNight = nil; nightShown(); Log.line("night shift: morning sheet shown") }
     }
 
     /// Shows a sheet under the notch if this is a good moment; false means "not now, try again shortly".
@@ -81,7 +102,7 @@ final class Proactive {
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
         let first = reminders.filter { Calendar.current.isDate($0.at, inSameDayAs: tomorrow) }.min { $0.at < $1.at }
         let asks = ChatHistory.shared.items.filter { Calendar.current.isDateInToday($0.date) && !$0.asked.isEmpty }.count
-        guard let card = DayLog.shared.card(asks: asks, tomorrow: first.map { "\($0.text) at \(Self.when($0.at).replacingOccurrences(of: "Tomorrow ", with: ""))" }), showSheet(card) else { return }
+        guard let card = DayLog.shared.card(asks: asks, tomorrow: first.map { "\($0.text) at \(Self.when($0.at).replacingOccurrences(of: "Tomorrow ", with: ""))" }, streak: Prefs.shared.trophies ? TrophyCase.shared.streak : 0, trophies: Prefs.shared.trophies ? TrophyCase.shared.wonToday.map(\.title) : []), showSheet(card) else { return }
         DayLog.shared.markShown()
         Log.line("day in review shown: \(DayReview.clock(DayLog.shared.tally.total)) across \(DayLog.shared.tally.seconds.count) apps")
     }
@@ -134,6 +155,9 @@ final class Proactive {
 
     /// The Mac was just unlocked: the first time each morning, Shua briefs you.
     func unlocked() {
+        if (5..<13).contains(Calendar.current.component(.hour, from: Date())) {
+            Task { @MainActor [weak self] in if let card = await self?.nightSheet() { self?.pendingNight = card } }
+        }
         let briefing = willBrief()
         offerOnUnlock(briefing: briefing)
         guard briefing else { return }

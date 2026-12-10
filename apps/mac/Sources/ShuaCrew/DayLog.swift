@@ -40,9 +40,9 @@ final class DayLog {
     func markShown() { tally.shown = true; save() }
 
     /// The evening card, from today's tally (or the one handed in, for snapshots).
-    func card(_ t: DayTally? = nil, asks: Int, tomorrow: String?) -> AnswerCard? {
+    func card(_ t: DayTally? = nil, asks: Int, tomorrow: String?, streak: Int = 0, trophies: [String] = []) -> AnswerCard? {
         let f = DateFormatter(); f.dateFormat = "EEEE, d MMMM"
-        let rows = DayReview.rows(t ?? tally, asks: asks, tomorrow: tomorrow)
+        let rows = DayReview.rows(t ?? tally, asks: asks, tomorrow: tomorrow, streak: streak, trophies: trophies)
         return AnswerCard(["kind": "brief", "title": "Your day", "subtitle": f.string(from: Date()),
                            "items": rows.map { ["title": $0.title, "detail": $0.detail, "symbol": $0.symbol] }])
     }

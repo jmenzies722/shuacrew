@@ -150,7 +150,6 @@ public struct Trophy: Equatable, Sendable, Identifiable {
         Trophy(id: "asks100", title: "100 asks", detail: "A hundred things asked or done", symbol: "bubble.left.and.bubble.right.fill"),
         Trophy(id: "asks500", title: "500 asks", detail: "Shua is part of the routine", symbol: "bolt.heart.fill"),
         Trophy(id: "teacher", title: "Teacher", detail: "You taught Shua a skill", symbol: "graduationcap.fill"),
-        Trophy(id: "scholar", title: "Scholar", detail: "Seven evening drills", symbol: "book.fill"),
         Trophy(id: "nightshift", title: "Night shift", detail: "Shua worked while you slept", symbol: "moon.stars.fill"),
     ]
 
@@ -164,7 +163,6 @@ public struct Trophy: Equatable, Sendable, Identifiable {
             case "asks100": asks >= 100
             case "asks500": asks >= 500
             case "teacher": skills >= 1
-            case "scholar": drills >= 7
             case "nightshift": nights >= 1
             default: false
             }

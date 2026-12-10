@@ -171,4 +171,20 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   nothing is sent to the brain.
 - Snapshot captures can come back stale (an earlier frame) right after the panel changes size; compare md5s or rerun
   before trusting a picture. A Focus being on changes what snapshot runs show (confetti, nudges).
+- Agent craft (2026-12-10, brain `craft.ts`, `ShuaCrewCore/AgentCraft`, `AgentViews.swift`): `plan` tool (event `plan` →
+  `PlanCardView`; strike/move a step, Go/Stop, starts itself after 8 s untouched; answered by POST `/plan`), `check`
+  tool (a Stop hook sends Shua back once per turn after 3+ hand actions; `CheckBadge`), lessons (`lessons.json`: a real
+  no on a confirm writes a rule, `lesson` tool for spoken corrections; sent with every conversation), a second opinion
+  (Haiku, event `opinion` on the confirm card, never blocks; `shua.secondOpinion`), taught skills (`Teach.swift`
+  records app, clicked control names, shortcuts, typed counts only, never in private apps/windows; `skills.json`;
+  `skill` tool run = steps for the model, not a replay), the night queue (`night.json`; the app pings `/night` after
+  10 min locked between 23:00 and 06:00; quiet background jobs; `GET /night` gives the morning sheet).
+- Fun (2026-12-10): opinions (`shua.personality` calm/balanced/bold → `SHUA_PERSONALITY`), pet eyes (`Pet`,
+  `NotchController.petTick`, `shua.pet`), streaks and trophies (`TrophyCase`, `streaks.json`, `shua.trophies`, a row on
+  the evening card, six rows at most), work soundtrack (`Soundtrack.swift`, `WorkKind`, brain `soundtrack` tool;
+  only ever starts music when asked, then follows the work and pauses for meetings).
+- Smoothness rules (2026-12-10): never publish an ObservableObject value from inside a view's render unless it
+  changed (the settled answer did, and pinned a core); never animate a gradient-filled or shadowed shape's geometry
+  per frame (draw it once, animate opacity); draw gradients as plain views with `.clipShape`/`.mask`, not
+  `shape.fill(gradient)`. `SHUACREW_FRAMES` reports processor use at rest and with a finished answer open: both ~3%.
 

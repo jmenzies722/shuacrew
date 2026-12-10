@@ -37,13 +37,16 @@ public enum DayReview {
     }
 
     /// The card's rows (title, detail, symbol), top first.
-    public static func rows(_ tally: DayTally, asks: Int, tomorrow: String?) -> [(title: String, detail: String, symbol: String)] {
+    public static func rows(_ tally: DayTally, asks: Int, tomorrow: String?, streak: Int = 0, trophies: [String] = []) -> [(title: String, detail: String, symbol: String)] {
         let top = tally.top
         var rows: [(String, String, String)] = [("\(clock(tally.total)) at the Mac", top.first.map { "Most of it in \($0.app)" } ?? "", "desktopcomputer")]
-        for t in top.prefix(3) where t.seconds >= 60 {
+        // Six rows fit the sheet with its buttons: a streak or a trophy takes the place of the third and second app.
+        for t in top.prefix(max(1, 3 - (streak >= 2 ? 1 : 0) - (trophies.isEmpty ? 0 : 1))) where t.seconds >= 60 {
             rows.append((t.app, "\(clock(t.seconds)) · \(Int((t.seconds / max(tally.total, 1) * 100).rounded()))% of your day", "app.fill"))
         }
         if asks > 0 { rows.append(("Shua helped \(asks) time\(asks == 1 ? "" : "s")", "Questions answered and things done for you", "sparkles")) }
+        if streak >= 2 { rows.append(("\(streak) days in a row", "Your streak with Shua", "flame.fill")) }
+        if !trophies.isEmpty { rows.append((trophies.count == 1 ? "New trophy: \(trophies[0])" : "\(trophies.count) new trophies", trophies.count == 1 ? "Earned today" : trophies.joined(separator: ", "), "trophy.fill")) }
         rows.append(("Tomorrow", tomorrow?.isEmpty == false ? tomorrow! : "Nothing due yet. Enjoy your evening.", "sunrise.fill"))
         return rows.map { (title: $0.0, detail: $0.1, symbol: $0.2) }
     }

@@ -171,6 +171,13 @@ final class NotchController {
         DayLog.shared.isLocked = { [weak self] in self?.model.locked ?? true }
         if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil { DayLog.shared.start() }
         proactive.showSheet = { [weak self] card in self?.showSheet(card) ?? false }
+        proactive.night = { [weak self] in self?.brain.night(locked: true) }
+        proactive.nightSheet = { [weak self] in await self?.brain.nightSheet().flatMap { AnswerCard($0) } }
+        proactive.nightShown = { [weak self] in self?.brain.nightShown() }
+        TrophyCase.shared.load()
+        TrophyCase.shared.onWin = { [weak self] _ in self?.flash(.proud); self?.celebrate() }
+        Soundtrack.shared.isLocked = { [weak self] in self?.model.locked ?? true }
+        if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil { Soundtrack.shared.start(); watchPet() }
         proactive.offer = { [weak self] offer in self?.show(offer) }
         model.takeOffer = { [weak self] offer in
             guard let self else { return }
@@ -464,6 +471,7 @@ final class NotchController {
         GhostHands.shared.onGlide = { [weak self] x in
             guard let self, Prefs.shared.moods else { return }
             self.model.lookX = x
+            self.ghostLooking = Date().addingTimeInterval(2.6)
             self.lookWork?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.model.lookX = 0 }
             self.lookWork = work
@@ -471,6 +479,39 @@ final class NotchController {
         }
     }
     private var moodBag = Set<AnyCancellable>()
+
+    // MARK: pet mode
+
+    private var petTimer: Timer?
+    private var ghostLooking = Date.distantPast
+    private(set) var pet = Pet.watching
+
+    /// Left alone, the notch's eyes follow your pointer, wander when it has been still a while, and close when it
+    /// has been still for five minutes. Four looks a second, and the face only redraws when the look changes.
+    private func watchPet() {
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in Task { @MainActor in self?.petTick() } }
+        t.tolerance = 0.05
+        RunLoop.main.add(t, forMode: .common)
+        petTimer = t
+    }
+
+    func petTick(idle given: Double? = nil, pointer: CGFloat? = nil) {
+        guard Prefs.shared.pet, Prefs.shared.moods, heldMood == nil || given != nil, Date() > ghostLooking, model.activity == .idle, !model.locked,
+              model.mode == .rest || model.mode == .peek, let screen = NSScreen.main else {
+            if pet != .watching { pet = .watching; refreshMood() }
+            return
+        }
+        let idle = given ?? CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved)
+        let next = Pet.state(idle: idle)
+        if next != pet { pet = next; refreshMood() }
+        let x: Double
+        switch next {
+        case .watching: x = Pet.look(pointerX: Double(pointer ?? NSEvent.mouseLocation.x), mid: Double(screen.frame.midX), reach: Double(screen.frame.width / 2))
+        case .bored: x = Pet.wander(at: Date().timeIntervalSinceReferenceDate)
+        case .asleep: x = 0
+        }
+        if abs(Double(model.lookX) - x) > 0.05 { withAnimation(.easeOut(duration: next == .bored ? 0.6 : 0.22)) { model.lookX = CGFloat(x) } }
+    }
 
     /// A moment worth a face: an answer landed (.happy), a background task finished (.proud), something failed (.sorry).
     func flash(_ mood: Mood) {
@@ -530,7 +571,8 @@ final class NotchController {
     private func refreshMood() {
         if let heldMood { model.mood = heldMood; return }
         if let f = moodFlash, f.until <= Date() { moodFlash = nil }
-        let next = !Prefs.shared.moods ? Mood.calm : Mood.pick(hour: Calendar.current.component(.hour, from: Date()),
+        let dozing = pet == .asleep && model.activity == .idle && moodFlash == nil
+        let next = !Prefs.shared.moods ? Mood.calm : dozing ? Mood.sleepy : Mood.pick(hour: Calendar.current.component(.hour, from: Date()),
             thinkingSeconds: thinkingSince.map { Date().timeIntervalSince($0) }, listening: model.activity == .listening, flash: moodFlash?.mood)
         if model.mood != next { withAnimation(.spring(response: 0.34, dampingFraction: 0.62)) { model.mood = next } }
     }
@@ -1379,6 +1421,7 @@ final class NotchController {
             SpeedLog.shared.add(answer: Int(Date().timeIntervalSince(askedAt) * 1000))
             SpeedLog.shared.finish(brainMs: ms, failed: false)
             ChatHistory.shared.add(model.turns[i])
+            TrophyCase.shared.asked()
             if !speak { Sounds.play(.done) } // a spoken answer is its own "done"
             flash(.happy)
             if speak { voice.flush() }

@@ -343,10 +343,42 @@ enum Snapshots {
         Log.line("confetti rehearsal: burst began \(began), ended and its timeline stopped \(m.confetti == nil), Focus on now \(FocusWatch.shared.tint != nil)")
         notch.heldMood = nil
         await pause(300)
+        // Pet eyes: the same tick the timer runs, with a made-up pointer and stillness (yours isn't read or moved).
+        notch.heldMood = nil
+        withAnimation(Theme.spring) { m.turns = []; m.mode = .rest }
+        await pause(500)
+        let mid = NSScreen.main?.frame.midX ?? 700
+        let wasActivity = m.activity
+        m.activity = .idle
+        notch.petTick(idle: 2, pointer: mid + 5000)
+        let right = m.lookX
+        await pause(500)
+        await shot(notch, "\(base)-pet-watching.png")
+        notch.petTick(idle: 2, pointer: mid - 5000)
+        let left = m.lookX
+        notch.petTick(idle: 400, pointer: mid)
+        await pause(600)
+        let asleep = notch.pet == .asleep && m.mode == .rest && m.mood == .sleepy
+        await shot(notch, "\(base)-pet-asleep.png")
+        notch.petTick(idle: 1, pointer: mid)
+        m.activity = wasActivity
+        Log.line("pet rehearsal (activity was \(wasActivity), locked \(m.locked)): looks right \(right > 0.9), looks left \(left < -0.9), dozes after five still minutes \(asleep), wakes on a move \(notch.pet == .watching); soundtrack reads your work as \(Soundtrack.shared.kind.rawValue) (nothing played)")
+        // The overnight shift's morning sheet, made up.
+        if let card = AnswerCard(["kind": "brief", "title": "While you slept", "subtitle": "2 done · 1 waiting for your yes", "items": [
+            ["title": "Sort my Downloads folder", "detail": "Waiting for your yes: delete files · Sorted 214 files into 6 folders.", "symbol": "hand.raised.fill"],
+            ["title": "Research standing desks under $600", "detail": "Compared 5 desks; the notes are in Documents/Desks.md.", "symbol": "checkmark.seal.fill"]]]) {
+            let was = notch.frozen; notch.frozen = true
+            _ = notch.showSheet(card, force: true)
+            await pause(1100)
+            await shot(notch, "\(base)-night.png")
+            m.dismissBrief()
+            notch.frozen = was
+            await pause(500)
+        }
         // The evening review, with a made-up day (your real tally is never photographed).
         var mock = DayTally(day: "x")
         mock.add(app: "Xcode", seconds: 3 * 3600 + 20 * 60, day: "x"); mock.add(app: "Safari", seconds: 70 * 60, day: "x"); mock.add(app: "Figma", seconds: 40 * 60, day: "x")
-        if let card = DayLog.shared.card(mock, asks: 14, tomorrow: "Dentist at 9:00") {
+        if let card = DayLog.shared.card(mock, asks: 14, tomorrow: "Dentist at 9:00", streak: 5, trophies: ["Three in a row"]) {
             let was = notch.frozen; notch.frozen = true
             _ = notch.showSheet(card, force: true)
             await pause(1100)

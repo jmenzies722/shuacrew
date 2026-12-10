@@ -336,6 +336,11 @@ struct SettingsView: View {
                         Toggle("", isOn: $prefs.meetingAlerts).labelsHidden().toggleStyle(GlassSwitch())
                     }
                     Row("Morning brief when you first unlock", symbol: "sun.max.fill", color: .orange) { Toggle("", isOn: $prefs.morningBrief).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Streaks and trophies", symbol: "trophy.fill", color: .yellow) {
+                        Text(TrophyCase.shared.earned.isEmpty ? "None yet" : "\(TrophyCase.shared.earned.count) of \(Trophy.all.count)").font(Theme.font(11.5, .medium)).foregroundStyle(.white.opacity(0.6))
+                        Toggle("", isOn: $prefs.trophies).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    .help("Days in a row with Shua and what that has earned (\(Trophy.all.map(\.title).joined(separator: ", "))). Shown on the evening card, with confetti when you earn one. Counted on this Mac only.")
                     Row("Day in review in the evening", symbol: "moon.stars.fill", color: .indigo) { Toggle("", isOn: $prefs.dayReview).labelsHidden().toggleStyle(GlassSwitch()) }
                         .help("Once after 6:30 pm: your time at the Mac today by app, how often Shua helped, and what's first tomorrow. Counted on this Mac only: app names and minutes, nothing else.")
                     Row("One useful offer when you unlock", symbol: "hand.wave.fill", color: .mint) { Toggle("", isOn: $prefs.unlockOffer).labelsHidden().toggleStyle(GlassSwitch()) }
@@ -391,6 +396,12 @@ struct SettingsView: View {
                 Card {
                     Row("Second opinion on risky actions", symbol: "checkmark.shield.fill", color: .green) { Toggle("", isOn: $prefs.secondOpinion).labelsHidden().toggleStyle(GlassSwitch()) }
                         .help("Before you say yes to anything that sends, deletes or pushes, a small second model reads the action against what you asked and adds one line to the card. The card never waits for it.")
+                    Row("Opinions", symbol: "quote.bubble.fill", color: .purple) {
+                        GlassSegments(selection: $prefs.personality, options: [("calm", "Calm"), ("balanced", "Balanced"), ("bold", "Bold")]).frame(width: 220)
+                    }
+                    .help("Asked what it would pick, Shua picks one and says why. Calm mentions the runner-up; bold commits and says what it would drop.")
+                    Row("Work soundtrack follows what you do", symbol: "music.note.list", color: .pink) { Toggle("", isOn: $prefs.soundtrack).labelsHidden().toggleStyle(GlassSwitch()) }
+                        .help("Say \"play my work soundtrack\". Shua picks music for deep work, admin, creative work or late night, switches when your work changes for a few minutes, and pauses for meetings. It never starts music by itself.")
                     Note("Shua shows a plan before jobs of three or more steps (strike a step or stop it; untouched, it starts in 8 seconds), checks its own work at the end, and turns each no into a rule in ~/.shuacrew/lessons.json. Say \"watch me\" to teach it something by doing it once.")
                 }
             }
@@ -477,6 +488,8 @@ struct SettingsView: View {
                 }
                 Row("Expressive eyes", symbol: "face.smiling", color: .yellow) { Toggle("", isOn: $prefs.moods).labelsHidden().toggleStyle(GlassSwitch()) }
                     .help("Sleepy late at night, a squint on long jobs, a smile when an answer lands, a wink when a background task finishes.")
+                Row("Pet eyes", symbol: "eyes", color: .mint) { Toggle("", isOn: $prefs.pet).labelsHidden().toggleStyle(GlassSwitch()) }
+                    .help("Left alone, the notch's eyes follow your pointer, look around when it has been still a while, and doze off after five minutes. Moving the pointer wakes it.")
                 Row("Confetti and dancing", symbol: "party.popper.fill", color: .pink) { Toggle("", isOn: $prefs.celebrate).labelsHidden().toggleStyle(GlassSwitch()) }
                     .help("Confetti drops from the notch when a timer or a background task finishes, and Shua nods along to your music. Never during a Focus or on the lock screen.")
                 Row("Haptic tap on peek", symbol: "hand.tap.fill", color: .orange) { Toggle("", isOn: $prefs.haptics).labelsHidden().toggleStyle(GlassSwitch()) }

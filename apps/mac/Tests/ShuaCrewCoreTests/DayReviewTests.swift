@@ -35,6 +35,9 @@ import Testing
         #expect(rows.map(\.title) == ["3 h at the Mac", "Xcode", "Safari", "Shua helped 1 time", "Tomorrow"]) // Notes: under a minute
         #expect(rows.last?.detail == "Dentist at 9:00")
         #expect(DayReview.rows(t, asks: 0, tomorrow: nil).last?.detail.hasPrefix("Nothing due") == true)
+        let full = DayReview.rows(t, asks: 1, tomorrow: nil, streak: 5, trophies: ["A full week"])
+        #expect(full.map(\.title) == ["3 h at the Mac", "Xcode", "Shua helped 1 time", "5 days in a row", "New trophy: A full week", "Tomorrow"])
+        #expect(DayReview.rows(t, asks: 0, tomorrow: nil, streak: 1).count == 4) // a one-day streak isn't a streak
         #expect(DayReview.clock(59 * 60) == "59 min"); #expect(DayReview.clock(3600) == "1 h")
     }
 }

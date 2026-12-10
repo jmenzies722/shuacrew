@@ -239,6 +239,8 @@ final class ActionServer {
             let ok = (a["ok"] as? Bool) ?? false
             onCheck(ok, a["saw"] as? String ?? "", a["missed"] as? String ?? "")
             return ["ok": true, "message": ok ? "Shown as checked." : "Shown as not finished. Say plainly which step didn't take."]
+        case "soundtrack":
+            return await Soundtrack.shared.perform(a)
         case "teach":
             return Teach.shared.perform(a)
         case "task_progress":

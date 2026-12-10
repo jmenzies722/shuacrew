@@ -80,7 +80,7 @@ test("the night queue runs once, only locked at night, and makes a morning sheet
   n.jobs[0] = { ...n.jobs[0], state: "done", result: "Sorted 214 files into 6 folders. Nothing was deleted. More detail here.", left: ["delete files", "delete files"] };
   const sheet = c.nightSheet(n) as { subtitle: string; items: { detail: string; symbol: string }[] };
   assert.equal(sheet.subtitle, "1 done · 1 waiting for your yes");
-  assert.match(sheet.items[0].detail, /Sorted 214 files into 6 folders\. Nothing was deleted\. · Waiting for your yes: delete files$/);
+  assert.match(sheet.items[0].detail, /^Waiting for your yes: delete files · Sorted 214 files into 6 folders\. Nothing was deleted\.$/);
   n.shown = n.lastRun;
   assert.equal(c.nightSheet(n), undefined);
   assert.match(c.removeNight("nothing", f), /Nothing like that/);

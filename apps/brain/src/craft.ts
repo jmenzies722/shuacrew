@@ -242,7 +242,7 @@ export function nightSheet(n: Night, now = new Date()): Record<string, unknown> 
   if (!ran.length) return undefined;
   const items = ran.slice(-6).map((j) => ({
     title: j.ask.slice(0, 70),
-    detail: j.state === "failed" ? `Didn't finish: ${firstSentences(j.result ?? "")}` : `${firstSentences(j.result ?? "Done.")}${j.left?.length ? ` · Waiting for your yes: ${[...new Set(j.left)].slice(0, 3).join(", ")}` : ""}`,
+    detail: j.state === "failed" ? `Didn't finish: ${firstSentences(j.result ?? "")}` : `${j.left?.length ? `Waiting for your yes: ${[...new Set(j.left)].slice(0, 3).join(", ")} · ` : ""}${firstSentences(j.result ?? "Done.")}`,
     symbol: j.state === "failed" ? "exclamationmark.triangle.fill" : j.left?.length ? "hand.raised.fill" : "checkmark.seal.fill",
   }));
   const waiting = ran.filter((j) => j.left?.length).length, failed = ran.filter((j) => j.state === "failed").length;
