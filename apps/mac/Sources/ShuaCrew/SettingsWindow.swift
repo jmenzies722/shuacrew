@@ -249,6 +249,9 @@ struct SettingsView: View {
                         Text(String(format: "%.2f×", prefs.speechRate)).font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 44)
                     }
                     Row("Mute Shua", symbol: "speaker.slash.fill", color: .gray) { Toggle("", isOn: $notch.muted).labelsHidden().toggleStyle(.switch) }
+                    Row("Accurate dictation (Whisper, on this Mac)", symbol: "text.bubble.fill", color: .green) {
+                        Toggle("", isOn: Binding(get: { Whisper.enabled }, set: { Whisper.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                    }
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                     ForEach(NeuralVoice.voices, id: \.id) { v in

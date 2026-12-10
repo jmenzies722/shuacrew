@@ -82,7 +82,7 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
     }
     return { kind: "allow" };
   }
-  if (name === "system" && /^(lock|sleep|empty_trash|restart|shutdown)$/.test(String(input.action ?? ""))) {
+  if (name === "system" && /^(lock|sleep|empty_trash|eject_all|restart|shutdown)$/.test(String(input.action ?? ""))) {
     return { kind: "confirm", reason: String(input.action).replace("_", " ") };
   }
   if (name === "key" && /^(cmd\+q|cmd\+opt\+esc|cmd\+shift\+q|cmd\+backspace|cmd\+delete)$/i.test(String(input.keys ?? "").replace(/\s/g, ""))) {

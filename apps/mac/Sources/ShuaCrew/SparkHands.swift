@@ -553,6 +553,7 @@ enum SparkHands {
         case "empty_trash":
             return run("tell application \"Finder\" to empty the trash") ? (true, "Emptied the Trash") : (false, "Couldn't empty the Trash. Allow ShuaCrew to control Finder in Privacy & Security → Automation.")
         default:
+            if let what = a["what"] as? String, let done = MacTools.run(what, a) { return done }
             return (false, "Shua can't change that.")
         }
     }

@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { brain?.stop() }
+    func applicationWillTerminate(_ notification: Notification) { brain?.stop(); Whisper.shared.stop(); CleanScreen.shared.stop() }
 
     // shuacrew://ask?q=… from Shortcuts, Raycast, a bookmark.
     func application(_ application: NSApplication, open urls: [URL]) {

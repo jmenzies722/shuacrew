@@ -173,7 +173,10 @@ const mac = createSdkMcpServer({
     tool("media", "Music (Apple Music or Spotify): action play (with query = a song, artist or album to find and play), pause, toggle, next, previous, playlist (query = its name), shuffle, repeat, love, add_to_library, play_similar, seek (value = seconds), volume (value 0-100), mute, now_playing.",
       { action: z.string(), query: z.string().optional(), value: z.number().optional() },
       guard(async (a) => text(String((await act("media", a)).message ?? "ok")))),
-    tool("system", "Mac settings: dark_mode, night_shift, wifi, bluetooth (value 'on' or 'off'), volume (value 0-100), mute, sleep_display, screenshot, lock, empty_trash.",
+    tool("system", "Mac settings and tricks. Settings: dark_mode, night_shift, wifi, bluetooth (value 'on' or 'off'), volume (value 0-100), mute, sleep_display, screenshot, lock, empty_trash. " +
+      "Tricks, pick by what the person wants: clean_screen (black screen with keyboard and trackpad locked to wipe them; value = seconds, default 60, max 180; tell them to hold Esc 2 s to finish early), " +
+      "keep_awake (value = minutes, or 'off'), presentation_mode ('on'/'off': hides desktop icons and keeps the Mac awake), desktop_icons ('on'/'off'), hidden_files ('on'/'off'), " +
+      "eject_all (removable disks), mac_stats (battery %, cycles and health, free storage, memory, busiest apps: use it for 'how's my Mac/battery').",
       { action: z.string(), value: z.union([z.string(), z.number()]).optional() },
       guard(async (a) => text(String((await act("system", a)).message ?? "ok")))),
     tool("open", "Open an app by name, a file or folder path, or a URL.", { target: z.string(), with_app: z.string().optional() },

@@ -16,6 +16,8 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    /// The same mic audio, kept for Whisper to read again when you stop.
+    private var recorder: SpeechRecorder?
     private var words = ""
     private var lastChange = Date()
     private var silenceTimer: Timer?
@@ -40,6 +42,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         synth.delegate = self
         neural.onBusy = { [weak self] _ in self?.updateSpeaking() }
         if Self.natural { neural.start() }
+        Whisper.shared.start()
     }
 
     private var wasSpeaking = false
@@ -74,8 +77,11 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
+        let recorder = Whisper.enabled ? SpeechRecorder(input: format) : nil
+        self.recorder = recorder
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer)
+            recorder?.append(buffer)
             let level = Self.rms(buffer)
             Task { @MainActor in self?.onLevel?(level) }
         }
@@ -121,7 +127,17 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         task?.cancel()
         task = nil; request = nil
         onLevel?(0)
-        onFinished?(words.trimmingCharacters(in: .whitespacesAndNewlines))
+        let heard = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let audio = recorder?.audio ?? []
+        recorder = nil
+        // Apple's recognizer doubles as the voice detector: nothing heard means nothing said (Whisper would invent a
+        // "Thank you." from room noise). Otherwise Whisper's more accurate reading of the same audio wins.
+        guard !heard.isEmpty, Whisper.enabled, Whisper.shared.ready else { onFinished?(heard); return }
+        Task { @MainActor in
+            let better = await Whisper.shared.transcribe(audio)
+            if let better, better != heard { self.onWords?(better) }
+            self.onFinished?(better ?? heard)
+        }
     }
 
     func cancelListening() {
@@ -132,6 +148,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         task?.cancel(); task = nil; request = nil
+        recorder = nil
         onLevel?(0)
     }
 
