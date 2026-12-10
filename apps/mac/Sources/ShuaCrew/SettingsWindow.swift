@@ -61,7 +61,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
-        w.isMovableByWindowBackground = true
+        w.isMovableByWindowBackground = false
         w.isReleasedWhenClosed = false
         w.backgroundColor = .clear
         w.isOpaque = false

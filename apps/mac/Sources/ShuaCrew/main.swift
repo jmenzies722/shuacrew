@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // SHUACREW_NOTCH_SNAPSHOT=/path.png: show each notch state, save real screenshots of it, then carry on.
             if let bench = ProcessInfo.processInfo.environment["SHUACREW_BENCH"] { await Bench.run(notch, to: bench) }
+            else if let frames = ProcessInfo.processInfo.environment["SHUACREW_FRAMES"] { await FrameMeter.run(notch, to: frames) }
             else if let path = ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] { await Snapshots.run(notch, to: path) }
         }
     }

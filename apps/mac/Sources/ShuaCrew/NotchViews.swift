@@ -1272,20 +1272,43 @@ struct StreamingText: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: reveal.settled)) { ctx in
-            Text(reveal.render(now: ctx.date.timeIntervalSinceReferenceDate))
-                .font(Theme.font(14))
-                .lineSpacing(3)
-                .tint(Theme.accent)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            // One Text per paragraph: only the paragraph being written changes from frame to frame, so the finished
+            // ones above it are not typeset or drawn again.
+            VStack(alignment: .leading, spacing: 11) {
+                ForEach(reveal.render(now: ctx.date.timeIntervalSinceReferenceDate)) { piece in Paragraph(piece: piece).equatable() }
+            }
         }
         .onAppear { reveal.update(text, done: done, animate: !done) }
         .onChange(of: text) { _, t in reveal.update(t, done: done, animate: true) }
         .onChange(of: done) { _, d in reveal.update(text, done: d, animate: true) }
     }
 
+    struct Piece: Identifiable, Equatable { let id: Int; let text: AttributedString }
+
+    struct Paragraph: View, Equatable {
+        let piece: Piece
+        var body: some View {
+            Text(piece.text)
+                .font(Theme.font(14))
+                .lineSpacing(3)
+                .tint(Theme.accent)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                // New words replace the old text outright: no cross-fade between two full drawings of it.
+                .contentTransition(.identity)
+        }
+    }
+
     @MainActor
     final class Reveal: ObservableObject {
+        /// Paragraphs as ranges of character positions (blank lines between them left out).
+        private var paras: [Range<Int>] = []
+        /// Finished and not-yet-shown paragraphs, kept so the same value is handed to SwiftUI every frame.
+        private var kept: [Int: (hidden: Bool, text: AttributedString)] = [:]
+        /// Paragraphs sliced since the last parse (their text can't have changed in between).
+        private var fresh = Set<Int>()
+        private var parsedAt = 0.0
+
         private var full = AttributedString()
         private var chars: [AttributedString.Index] = []
         /// When each character became visible (by position in the parsed text).
@@ -1294,14 +1317,30 @@ struct StreamingText: View {
         private var last = 0.0
         @Published var settled = true
         private static let fade = 0.32
+        /// The fade runs in a few steps, not one per letter: every see-through run of letters costs a full blend when
+        /// the text is drawn, so settled text is opaque and at most this many runs are mid-fade.
+        private static let steps = 5
+        private static let ink = Color(white: 0.95)
+        private static let code = Color(white: 0.82)
+        private var raw = "", rawDone = false, dirty = false
 
         /// Which characters are part of a link: they keep the accent as they fade in.
         private var linked: [Bool] = []
 
+        /// Several pieces can arrive between two frames: the text is parsed once, when the next frame draws.
         func update(_ raw: String, done: Bool, animate: Bool) {
-            let text = AnswerText.prepare(raw, streaming: !done)
+            self.raw = raw; rawDone = done; dirty = true
+            if !animate { parse(force: true); shown = Double(chars.count); shownAt = Array(repeating: 0, count: chars.count) }
+            settled = false
+        }
+
+        /// While words pour in, parsing 20 times a second is plenty: the reveal trails the text by more than that.
+        private func parse(force: Bool = false, now: Double = 0) {
+            guard dirty, force || rawDone || now - parsedAt >= 0.05 else { return }
+            dirty = false; parsedAt = now; fresh = []
+            let text = AnswerText.prepare(raw, streaming: !rawDone)
             full = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-            full.foregroundColor = Theme.ink.opacity(0.94)
+            full.foregroundColor = Self.ink
             linked = []
             for run in full.runs {
                 let isLink = run.link != nil
@@ -1310,14 +1349,28 @@ struct StreamingText: View {
                     full[run.range].foregroundColor = Theme.accent
                     full[run.range].underlineStyle = Text.LineStyle(pattern: .solid, color: Theme.accent.opacity(0.45))
                 }
-                if run.inlinePresentationIntent?.contains(.code) == true { full[run.range].foregroundColor = Theme.ink.opacity(0.80) }
+                if run.inlinePresentationIntent?.contains(.code) == true { full[run.range].foregroundColor = Self.code }
             }
             chars = Array(full.characters.indices)
-            if !animate { shown = Double(chars.count); shownAt = Array(repeating: 0, count: chars.count) }
-            settled = false
+            let letters = Array(full.characters)
+            paras = []
+            var start = 0, i = 0
+            while i < letters.count {
+                if letters[i] == "\n", i + 1 < letters.count, letters[i + 1] == "\n" {
+                    if i > start { paras.append(start..<i) }
+                    while i < letters.count, letters[i] == "\n" { i += 1 }
+                    start = i
+                } else { i += 1 }
+            }
+            if letters.count > start { paras.append(start..<letters.count) }
         }
 
-        func render(now: Double) -> AttributedString {
+        private func slice(_ r: Range<Int>) -> AttributedString {
+            AttributedString(full[chars[r.lowerBound]..<(r.upperBound < chars.count ? chars[r.upperBound] : full.endIndex)])
+        }
+
+        func render(now: Double) -> [Piece] {
+            parse(now: now)
             let dt = last == 0 ? 1 / 60 : min(0.1, now - last)
             last = now
             let total = Double(chars.count)
@@ -1327,24 +1380,42 @@ struct StreamingText: View {
             let visible = Int(shown)
             while shownAt.count < visible { shownAt.append(now) }
             if shownAt.count > chars.count { shownAt.removeLast(shownAt.count - chars.count) }
-            var out = full
-            let recent = Swift.max(0, visible - 120)
-            for i in recent..<chars.count {
-                let idx = chars[i], next = out.characters.index(after: idx)
-                if i >= visible {
-                    out[idx..<next].foregroundColor = .clear
-                } else {
-                    let age = now - shownAt[i]
-                    if age < Self.fade {
-                        let isLink = i < linked.count && linked[i]
-                        out[idx..<next].foregroundColor = (isLink ? Theme.accent : Theme.ink.opacity(0.94)).opacity(age / Self.fade)
-                    }
+            var pieces: [Piece] = []
+            for (k, r) in paras.enumerated() {
+                let hidden = r.lowerBound >= visible
+                if hidden || (r.upperBound <= visible && now - shownAt[r.upperBound - 1] >= Self.fade) {
+                    if fresh.contains(k), let old = kept[k], old.hidden == hidden { pieces.append(Piece(id: k, text: old.text)); continue }
+                    fresh.insert(k)
+                    var text = slice(r)
+                    if hidden { text.foregroundColor = .clear } // holds its place in the layout until its turn
+                    if let old = kept[k], old.hidden == hidden, old.text == text { text = old.text } else { kept[k] = (hidden, text) }
+                    pieces.append(Piece(id: k, text: text))
+                    continue
                 }
+                // The paragraph being written. Still-fading letters are grouped by step so neighbours share one run.
+                var out = slice(r)
+                let at = Array(out.characters.indices), end = out.endIndex
+                let upTo = Swift.min(visible, r.upperBound)
+                var i = r.lowerBound
+                while i < upTo {
+                    let age = now - shownAt[i]
+                    guard age < Self.fade else { i += 1; continue }
+                    let step = Int(age / Self.fade * Double(Self.steps))
+                    let isLink = i < linked.count && linked[i]
+                    var j = i + 1
+                    while j < upTo, Int((now - shownAt[j]) / Self.fade * Double(Self.steps)) == step, (j < linked.count && linked[j]) == isLink { j += 1 }
+                    let from = i - r.lowerBound, to = j - r.lowerBound
+                    out[at[from]..<(to < at.count ? at[to] : end)].foregroundColor = (isLink ? Theme.accent : Self.ink).opacity((Double(step) + 0.5) / Double(Self.steps))
+                    i = j
+                }
+                if upTo < r.upperBound { out[at[upTo - r.lowerBound]..<end].foregroundColor = .clear }
+                pieces.append(Piece(id: k, text: out))
             }
+            kept = kept.filter { $0.key < paras.count }
             if visible >= chars.count, let lastShown = shownAt.last, now - lastShown > Self.fade {
                 DispatchQueue.main.async { self.settled = true }
             }
-            return out
+            return pieces
         }
     }
 }

@@ -1037,6 +1037,7 @@ final class NotchController {
         if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = []; model.grab = nil } }
         let looking = model.eye && !locked
         withAnimation(Theme.spring) {
+            flushReply() // nothing from the last answer may land in the new one
             var turn = NotchModel.Turn(asked: text, spoken: spoken, looked: looking)
             turn.onLock = locked
             model.turns.append(turn)
@@ -1066,7 +1067,39 @@ final class NotchController {
         }
     }
 
+    // Words arrive in many small pieces, often several per frame. Each change to the model redraws the whole notch,
+    // so pieces are gathered and applied about 25 times a second; the letter-by-letter reveal smooths the rest.
+    private var replyBuffer = ""
+    private var replyFlush: DispatchWorkItem?
+
+    func feed(_ text: String) {
+        guard let i = model.turns.indices.last else { return }
+        if model.turns[i].reply.isEmpty && replyBuffer.isEmpty {
+            // The first words show at once.
+            model.turns[i].reply = text
+            if model.turns[i].step != nil { model.turns[i].step = nil }
+            return
+        }
+        replyBuffer += text
+        guard replyFlush == nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.flushReply() }
+        replyFlush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
+    }
+
+    /// Put any gathered words into the answer now (before anything reads or ends it).
+    func flushReply() {
+        replyFlush?.cancel(); replyFlush = nil
+        guard !replyBuffer.isEmpty else { return }
+        let text = replyBuffer
+        replyBuffer = ""
+        guard let i = model.turns.indices.last else { return }
+        model.turns[i].reply += text
+        if model.turns[i].step != nil { model.turns[i].step = nil }
+    }
+
     private func handle(_ event: Brain.Event) {
+        if case .delta = event {} else { flushReply() }
         guard let i = model.turns.indices.last else { return }
         let speak = spokenTurn && !model.muted
         switch event {
@@ -1087,9 +1120,8 @@ final class NotchController {
                 SpeedLog.shared.word()
                 Log.line("speed: first word in \(ms) ms")
             }
-            model.turns[i].reply += text
-            model.turns[i].step = nil
-            if speak { voice.speak(streaming: text) } else if model.activity != .speaking { model.activity = .thinking("Answering") }
+            feed(text)
+            if speak { voice.speak(streaming: text) } else if model.activity != .speaking, model.activity != .thinking("Answering") { model.activity = .thinking("Answering") }
         case .tool(let name, _) where name == "progress":
             break // its label arrives with the call itself (onProgress)
         case .tool(let name, let label):

@@ -118,3 +118,21 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   kind `images` is a picture strip. The brain passes page urls, never invented image addresses.
 - `SHUACREW_SNAPSHOT_DESIGN=1` snapshots the design states (mock stream, cards, pictures, every Settings page) without
   asking the brain.
+
+- Elite pass (2026-12-10). Measure: `SpeedLog` traces each ask (sent, first word, every tool, card, total) to
+  `~/.shuacrew/speed.jsonl`; `SHUACREW_BENCH=<file.md>` runs 10 fixed asks; `SHUACREW_FRAMES=<file.md>` streams a mock
+  answer and reports dropped frames and processor use. Both need `SHUACREW_NOTCH_SNAPSHOT` set too (without it the
+  staged copy starts as a full second app: hotkeys, mic prompt).
+- Speed: brain `weather` tool (Open-Meteo, no search), searches side by side, cards last; model routing for simple
+  asks exists (`route.ts`) but is off unless `SHUA_FAST_MODEL` is set (Haiku measured slower here).
+- Speak to prompt (`prompt` tool → `PromptPaste`): pasted into the focused field, never Return, undoable;
+  `SHUACREW_PASTE_DRY=<file>` writes instead of pasting.
+- Checked clicks (`ClickCheck`, `ShuaCrewCore/ClickMatch`): a click naming its control is refused when something else
+  is there, and reports whether the screen changed; `SHUACREW_CLICK_DRY=1` skips the real click. Background tasks
+  persist in `~/.shuacrew/tasks.json` and can be resumed (`resume_task`).
+- Unlock offer (`ShuaCrewCore/UnlockOffers`, `OfferStrip`, `shua.unlockOffer`): one thing under the wake glance after
+  10+ min away, twice a day at most, 90 min apart, never with the morning brief or while locked.
+- Streaming smoothness: `StreamingText` draws one Text per paragraph, settled text is opaque (see-through runs force a
+  CPU blend per run), the fade is 5 steps, markdown is parsed at most 20×/s, and `NotchController.feed` gathers
+  deltas into ~25 model updates a second. The Settings window drags from its top strip only
+  (`isMovableByWindowBackground` made AppKit rebuild every control's outline on each animated frame).
