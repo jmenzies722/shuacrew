@@ -27,6 +27,8 @@ final class GhostHands {
     private let label = CATextLayer(), tag = CALayer()
     /// The path Shua's hand just travelled, drawn as a fading streak, plus a dot where each of its last few actions landed.
     private let trail = CAShapeLayer()
+    /// Corner brackets round the control being clicked.
+    private let brackets = CAShapeLayer()
     private var crumbs: [CAShapeLayer] = []
     /// "Shows its work": which step of the task this is. The brain says the total when it plans (progress tool);
     /// otherwise each hand action counts up.
@@ -46,10 +48,11 @@ final class GhostHands {
 
     /// Show the ring gliding to `p` (Quartz coordinates: top-left of the main display), wait for it to land, then
     /// run `body` (the real click/scroll/typing) while your own input is ignored.
-    func act<T>(at p: CGPoint?, _ what: String, _ body: () async -> T) async -> T {
+    func act<T>(at p: CGPoint?, _ what: String, target: CGRect? = nil, _ body: () async -> T) async -> T {
         await clearTheWay()
         startWatching()
         if let p, Self.enabled { await glide(to: p, label: what) }
+        if let target, Self.enabled { await lock(on: target) }
         acting = true
         let result = await body()
         // Let the app swallow the events we posted before your input counts again.
@@ -108,6 +111,60 @@ final class GhostHands {
         flashStop()
         Log.line("ghost hands: you took over (\(e.type.rawValue))")
         onTakeover?()
+    }
+
+    // MARK: accuracy
+
+    /// Lock on: corner brackets close in around the control Shua is about to click, so you see exactly what it means.
+    private func lock(on quartz: CGRect) async {
+        guard let p = panel, let screen = p.screen, let root = p.contentView?.layer else { return }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let r = CGRect(x: quartz.minX - screen.frame.minX, y: primaryHeight - quartz.maxY - screen.frame.minY, width: quartz.width, height: quartz.height).insetBy(dx: -4, dy: -4)
+        let len = min(10, r.width / 3, r.height / 3), path = CGMutablePath()
+        for (x, y, dx, dy) in [(r.minX, r.minY, 1.0, 1.0), (r.maxX, r.minY, -1.0, 1.0), (r.minX, r.maxY, 1.0, -1.0), (r.maxX, r.maxY, -1.0, -1.0)] {
+            path.move(to: CGPoint(x: x + dx * len, y: y)); path.addLine(to: CGPoint(x: x, y: y)); path.addLine(to: CGPoint(x: x, y: y + dy * len))
+        }
+        if brackets.superlayer == nil { root.insertSublayer(brackets, below: ring) }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        brackets.frame = root.bounds
+        brackets.path = path
+        brackets.fillColor = nil
+        brackets.strokeColor = NSColor.white.cgColor
+        brackets.lineWidth = 2; brackets.lineCap = .round; brackets.lineJoin = .round
+        brackets.shadowColor = NSColor(Theme.accent).cgColor; brackets.shadowRadius = 5; brackets.shadowOpacity = 1; brackets.shadowOffset = .zero
+        brackets.opacity = 1
+        CATransaction.commit()
+        // They close in from a little outside the control.
+        var t = CGAffineTransform(translationX: r.midX, y: r.midY).scaledBy(x: 1.35, y: 1.35).translatedBy(x: -r.midX, y: -r.midY)
+        let close = CABasicAnimation(keyPath: "path"); close.fromValue = path.copy(using: &t); close.toValue = path; close.duration = 0.16
+        close.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let appear = CABasicAnimation(keyPath: "opacity"); appear.fromValue = 0; appear.toValue = 1; appear.duration = 0.1
+        brackets.add(close, forKey: "close"); brackets.add(appear, forKey: "appear")
+        try? await Task.sleep(for: .milliseconds(170))
+    }
+
+    /// After the click: green with a tick when the screen showed it took, amber with a question mark when it didn't.
+    func settle(confirmed: Bool, _ text: String) {
+        guard Self.enabled, panel != nil else { return }
+        let colour = (confirmed ? NSColor.systemGreen : NSColor.systemOrange).cgColor
+        let words = ((confirmed ? "✓ " : "? ") + text) as NSString
+        let width = min(words.size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)]).width + 18, 340)
+        CATransaction.begin(); CATransaction.setAnimationDuration(0.18)
+        label.string = words
+        label.bounds = CGRect(x: 0, y: 0, width: width, height: 19)
+        label.position = CGPoint(x: ring.position.x + 14 + width / 2, y: ring.position.y - 26)
+        label.backgroundColor = colour
+        brackets.strokeColor = colour; brackets.shadowColor = colour
+        CATransaction.commit()
+        let out = CABasicAnimation(keyPath: "opacity"); out.fromValue = 1; out.toValue = 0; out.beginTime = CACurrentMediaTime() + 0.9; out.duration = 0.4
+        out.fillMode = .forwards; out.isRemovedOnCompletion = false
+        brackets.add(out, forKey: "out")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            self.label.backgroundColor = NSColor(Theme.accent).cgColor
+            self.brackets.removeAllAnimations(); self.brackets.opacity = 0
+        }
+        scheduleHide(after: confirmed ? 1.6 : 2.6)
     }
 
     // MARK: drawing

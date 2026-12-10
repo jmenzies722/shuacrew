@@ -18,6 +18,7 @@ import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthr
 import { z } from "zod";
 import { judge, judgeLocked } from "./policy.ts";
 import { pickModel } from "./route.ts";
+import { describe as describeJob, loadJobs, pickResumable, saveJobs, type Job } from "./tasks.ts";
 import { card as weatherCard, forecast, summary as weatherSummary } from "./weather.ts";
 
 const PORT = Number(process.env.SHUA_PORT ?? 7460);
@@ -70,6 +71,7 @@ How you answer:
 - Search lean: use WebSearch mode standard unless a standard search came back thin; one search is usually enough, and read a page only when the results don't already answer it.
 - Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
 - Searches run side by side: if a question has more than one part to look up (a comparison, "A and B", several items, a fact plus its source), write every WebSearch call in the SAME message so they run at once. Each search takes about five seconds; two in a row doubles the wait, two together doesn't. Never search a second time just to find a link or a picture for each item: use the pages the first results already gave you (a card row may go without a url).
+- Multi-step work on the Mac (more than two actions): 1) plan it: call progress with the step count and say the plan in one line; 2) act one step at a time; 3) verify: read each result, and after the last step look at the screen once to confirm the end state really is what they asked for; 4) report what you saw, not what you intended. If a step failed, was refused or came back unconfirmed, stop and say exactly which step and what the screen showed; offer the next move instead of pressing on or pretending.
 - Speak to prompt: "give me a prompt for…", "formalize that", "turn that into a prompt" → say "Writing it." then call prompt with the structured prompt. It goes into the field they're typing in; never press Return or send it yourself.
 - Weather: use the weather tool, never a web search or a command; it shows the card itself.
 - Cards come last: say your one short sentence first, then call show as the final thing you do, and write nothing after it (no recap, no "Sources:" list; put sources on the card as links or actions). Every extra word after a card is a second the owner waits.
@@ -289,8 +291,11 @@ const mac = createSdkMcpServer({
     tool("start_task", "Run a longer job in the background while the owner gets on with things; they hear when it's done. kind code runs a full Claude Code session in a project (folder: a path, or a project name under ~/Code), for building, fixing and reviewing code. kind general is research, comparison or writing.",
       { title: z.string().describe("A few words"), prompt: z.string().describe("The complete instructions"), kind: z.enum(["code", "general"]), folder: z.string().optional() },
       guard(async (a) => text(startJob(a.title, a.prompt, a.kind, a.folder)))),
-    tool("tasks", "The background tasks: which are running, and the results of finished ones.", {},
+    tool("tasks", "The background tasks: which are running, interrupted or failed, and the results of finished ones.", {},
       guard(async () => text(listJobs()))),
+    tool("resume_task", "Pick an interrupted or failed background task back up where it stopped (\"resume it\", \"carry on with the login fix\"). Tasks are interrupted when Shua restarts mid-job.",
+      { which: z.string().optional().describe("Its id or part of its title; leave out for the most recent one") },
+      guard(async (a) => text(resumeJob(a.which)))),
     tool("prompt", "Speak to prompt: paste a clear, structured prompt, written from what the owner just said, into the field they're typing in (never sent: Return is not pressed; \"undo that\" removes it). Use when they ask for a prompt, say \"formalize that\", \"turn that into a prompt\" or \"make that a proper ask\". Write it in plain text with these parts, each only if you have something real for it: Goal (one sentence), Context (what they're working on, from what they said, the conversation, the selected text and the screen), Steps, Constraints, Done when / how to verify. Keep their intent and their words for names and specifics. Do not invent requirements, tools, numbers or deadlines they didn't give: where something needed is missing, add an \"Open questions\" line instead of guessing. Report exactly what the result says, including when it couldn't confirm the paste.",
       { text: z.string().describe("The finished prompt, plain text, ready to paste") },
       guard(async (a) => text(String((await act("paste_prompt", a)).message ?? "Pasted.")))),
@@ -311,8 +316,8 @@ const mac = createSdkMcpServer({
           return { content: [{ type: "image" as const, data: String(r.image), mimeType: "image/jpeg" }, { type: "text" as const, text: String(r.summary ?? "A photo from the camera.") }] };
         } catch (e) { return failed(e); }
       }),
-    tool("click", "Click something on screen. Prefer label (the button, link, menu or field's visible text). Use x/y (pixels in the last look's screenshot) only when there's no label.",
-      { label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), double: z.boolean().optional(), right: z.boolean().optional() },
+    tool("click", "Click something on screen. Prefer label (the button, link, menu or field's visible text). Use x/y (pixels in the last look's screenshot) only when there's no label; with x/y, also pass label as the name of what you expect to be there. The click is checked both ways: it is refused if the screen shows a different control at that spot (look again; force true only if that other control is really what you want), and the result says whether the screen visibly changed afterwards. \"Confirmed\" means it took; if it says nothing changed, look before continuing and never report it as done.",
+      { label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), double: z.boolean().optional(), right: z.boolean().optional(), force: z.boolean().optional().describe("Click even though the screen shows a different control there") },
       guard(async (a) => text(String((await act("click", a)).message ?? "clicked")))),
     tool("type", "Type text into whatever has keyboard focus.", { text: z.string() },
       guard(async (a) => text(String((await act("type", a)).message ?? "typed")))),
@@ -424,8 +429,10 @@ async function placeCall(to: string, facetime: boolean): Promise<string> {
 // Background tasks: each its own Claude session, so the notch stays free. Coding tasks are full Claude Code
 // sessions in the project (its CLAUDE.md and settings apply); they appear in Claude Code's history too.
 
-type Job = { id: string; title: string; kind: "code" | "general"; folder: string; started: number; state: "running" | "done" | "failed"; result: string };
-const jobs: Job[] = [];
+const TASKS_FILE = join(homedir(), ".shuacrew", "tasks.json");
+// Tasks survive a restart: ones that were mid-run come back as interrupted and can be resumed (tasks.ts).
+const jobs: Job[] = loadJobs(TASKS_FILE);
+saveJobs(TASKS_FILE, jobs);
 const TASK_NOTE = `\n\nYou are running in the background for the owner, who isn't watching. Finish the whole job without asking questions; make sensible choices and note them. Anything that needs their yes (sending, deleting, pushing, paying) is refused here: skip it and list it as left for them. Don't commit or push unless the instructions say to. End with a short summary of what you did and what's left, in plain sentences.`;
 
 function projectFolder(folder?: string): string {
@@ -440,9 +447,10 @@ function projectFolder(folder?: string): string {
 }
 
 function startJob(title: string, prompt: string, kind: "code" | "general", folder?: string): string {
-  const job: Job = { id: Math.random().toString(36).slice(2, 8), title, kind, folder: projectFolder(kind === "code" ? folder : folder ?? undefined), started: Date.now(), state: "running", result: "" };
+  const job: Job = { id: Math.random().toString(36).slice(2, 8), title, kind, folder: projectFolder(kind === "code" ? folder : folder ?? undefined), started: Date.now(), state: "running", result: "", prompt };
   if (kind === "code" && !existsSync(join(job.folder, ".git")) && job.folder === homedir()) throw new Error("Which project? Give a folder or project name for a coding task.");
   jobs.push(job);
+  saveJobs(TASKS_FILE, jobs);
   void runJob(job, prompt);
   log(`task ${job.id} started: ${title} (${kind}) in ${job.folder}`);
   return `Started "${title}" in the background${kind === "code" ? ` in ${job.folder.replace(homedir(), "~")}` : ""}.`;
@@ -472,10 +480,26 @@ function build(mode: string, project: string, details?: string): string {
 
 function listJobs(): string {
   if (!jobs.length) return "No background tasks yet.";
-  return jobs.slice(-8).map((j) => `${j.title} (${j.kind}): ${j.state}, started ${Math.round((Date.now() - j.started) / 60000)} min ago${j.result ? `. Result: ${j.result.slice(0, 1200)}` : ""}`).join("\n");
+  return jobs.slice(-8).map((j) => describeJob(j)).join("\n");
 }
 
-async function runJob(job: Job, prompt: string) {
+/** Pick an interrupted or failed task back up, in the same Claude session when it has one. */
+function resumeJob(which?: string): string {
+  const job = pickResumable(jobs, which);
+  if (!job) return which ? `No interrupted or failed task matches "${which}".` : "Nothing to resume: no task is interrupted or failed.";
+  job.state = "running";
+  job.resumes = (job.resumes ?? 0) + 1;
+  job.started = Date.now();
+  saveJobs(TASKS_FILE, jobs);
+  const again = job.session
+    ? "You were stopped part-way through this job. First check what is already done (files changed, notes you left), then carry on from there and finish it. Don't redo finished work."
+    : `You were stopped part-way through this job and the earlier session is gone. Check what is already done in the folder, then finish it. The job was:\n\n${job.prompt ?? job.title}`;
+  void runJob(job, again, job.session);
+  log(`task ${job.id} resumed (${job.session ? "same session" : "fresh session"})`);
+  return `Resumed "${job.title}"${job.session ? ", picking up its earlier session" : " in a fresh session (the earlier one couldn't be recovered)"}. They'll hear when it's done.`;
+}
+
+async function runJob(job: Job, prompt: string, resume?: string) {
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
   env.CLAUDE_CONFIG_DIR = brain.configDir;
   env.MCP_CONNECTION_NONBLOCKING = "true";
@@ -500,6 +524,7 @@ async function runJob(job: Job, prompt: string) {
         pathToClaudeCodeExecutable: CLAUDE,
         permissionMode: "default",
         maxTurns: 120,
+        ...(resume ? { resume } : {}),
         disallowedTools: ["AskUserQuestion", "ExitPlanMode"],
         canUseTool: (name, input) => decide(name, input),
         hooks: {
@@ -516,6 +541,7 @@ async function runJob(job: Job, prompt: string) {
     });
     let last = 0;
     for await (const m of q) {
+      if (m.type === "system" && m.subtype === "init" && job.session !== m.session_id) { job.session = m.session_id; saveJobs(TASKS_FILE, jobs); }
       if (m.type === "result") job.result = m.subtype === "success" ? m.result : `It stopped early (${m.subtype}).`;
       // Live progress in the notch: what the session is doing now, at most once a second.
       if (m.type === "assistant") {
@@ -533,6 +559,7 @@ async function runJob(job: Job, prompt: string) {
     job.state = "failed";
     job.result = e instanceof Error ? e.message : String(e);
   }
+  saveJobs(TASKS_FILE, jobs);
   log(`task ${job.id} ${job.state} after ${Math.round((Date.now() - job.started) / 1000)} s`);
   const summary = job.result.replace(/[*_`#>]/g, "").split(/(?<=[.!?])\s/).slice(0, 2).join(" ").slice(0, 300);
   await act("notify", { title: job.title, text: job.state === "done" ? `${job.title} is done. ${summary}` : `${job.title} failed: ${summary}`, detail: job.result.slice(0, 4000) }).catch((e) => log("notify failed:", e));

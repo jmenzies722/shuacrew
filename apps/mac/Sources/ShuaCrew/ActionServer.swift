@@ -1,3 +1,4 @@
+import ShuaCrewCore
 import AppKit
 import Network
 import ScreenCaptureKit
@@ -352,17 +353,24 @@ final class ActionServer {
         return lines.joined(separator: "\n")
     }
 
+    /// `SHUACREW_CLICK_DRY=1`: everything about a click runs (find, lock on, check before and after) except the click
+    /// itself, so the path can be tested without touching the screen.
+    private static let clickDry = ProcessInfo.processInfo.environment["SHUACREW_CLICK_DRY"] != nil
+
     private func click(_ a: [String: Any]) async -> [String: Any] {
         let right = a["right"] as? Bool ?? false, count = (a["double"] as? Bool ?? false) ? 2 : 1
+        let force = a["force"] as? Bool ?? false
         if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, a["x"] == nil {
             guard AXIsProcessTrusted() else { SparkHands.askForAccess(); return ["ok": false, "message": "Shua needs Accessibility access to click: Privacy & Security → Accessibility → ShuaCrew."] }
             guard let found = SparkPress.find(label) else { return ["ok": false, "message": "Couldn't find “\(label)” on screen. Look first, then click by x/y."] }
-            let pressed = await GhostHands.shared.act(at: found.center, found.name) { () -> Bool in
+            let before = ClickCheck.state(at: found.center)
+            let pressed = await GhostHands.shared.act(at: found.center, found.name, target: ClickCheck.frame(of: found.element)) { () -> Bool in
+                if Self.clickDry { return false }
                 if !right, count == 1, SparkPress.press(found) { return true }
                 SparkHands.click(at: found.center, right: right, count: count)
                 return false
             }
-            return ["ok": true, "message": pressed ? "Pressed “\(found.name)”" : "Clicked “\(found.name)”"]
+            return await verified(pressed ? "Pressed “\(found.name)”" : "Clicked “\(found.name)”", name: found.name, at: found.center, before: before)
         }
         guard let x = a["x"] as? Double, let y = a["y"] as? Double else { return ["ok": false, "message": "Give a label, or x and y from the last look."] }
         guard let look = lastLook else { return ["ok": false, "message": "Look at the screen first, so x/y mean something."] }
@@ -370,8 +378,29 @@ final class ActionServer {
         if right { args["button"] = "right" }
         if let label = a["label"] { args["label"] = label }
         let spot = SparkHands.eventPoint(x: x / look.width, y: y / look.height, on: look.screen)
-        let r = await GhostHands.shared.act(at: spot, (a["label"] as? String) ?? "Clicking") { SparkHands.act(args, screen: look.screen) }
-        return ["ok": r.ok, "message": r.message]
+        // Confirm the target first: if the screen says a different control is there, don't click it.
+        let expected = (a["label"] as? String) ?? ""
+        let target = ClickCheck.target(at: spot)
+        if let target, target.control, !force, ClickMatch.compare(expected: expected, found: target.name) == .differs {
+            Log.line("click refused: expected \(expected.prefix(40)), found \(target.name.prefix(40))")
+            return ["ok": false, "message": "Not clicked: at that spot the screen shows “\(target.name)”, not “\(expected)”. The screen may have moved since your look. Look again and click the right spot, or click by label; pass force true only if “\(target.name)” really is what you want."]
+        }
+        let before = ClickCheck.state(at: spot)
+        let name = target.flatMap { $0.name.isEmpty ? nil : $0.name } ?? (expected.isEmpty ? "that spot" : expected)
+        let r = await GhostHands.shared.act(at: spot, expected.isEmpty ? (target?.name.isEmpty == false ? target!.name : "Clicking") : expected, target: target?.frame) { Self.clickDry ? (ok: true, message: "Clicked “\(name)”") : SparkHands.act(args, screen: look.screen) }
+        guard r.ok else { GhostHands.shared.settle(confirmed: false, "Didn't click"); return ["ok": false, "message": r.message] }
+        return await verified(r.message, name: name, at: spot, before: before)
+    }
+
+    /// After a click: did the screen show it took? Says so either way, on the cursor and to the brain.
+    private func verified(_ done: String, name: String, at spot: CGPoint, before: [String: String]) async -> [String: Any] {
+        if let what = await ClickCheck.confirm(at: spot, before: before) {
+            GhostHands.shared.settle(confirmed: true, name)
+            return ["ok": true, "verified": true, "message": "\(done). Confirmed: \(what)."]
+        }
+        GhostHands.shared.settle(confirmed: false, "No change seen")
+        Log.line("click unverified: \(name.prefix(40))")
+        return ["ok": true, "verified": false, "message": "\(done), but nothing I can read on screen changed afterwards: it may have missed, or the change isn't visible to me. Look at the screen to check before you go on, and don't tell them it worked until you've seen it."]
     }
 
     /// Where typing will land: the focused text field's caret area, if the app says.
