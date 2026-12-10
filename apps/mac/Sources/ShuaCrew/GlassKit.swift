@@ -10,7 +10,7 @@ extension Theme {
     /// A control answering the pointer.
     static let hover = Animation.easeOut(duration: 0.16)
     /// The glass edge without the accent: for neutral surfaces.
-    static let hairline = LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)
+    static let hairline = LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.12), Color.white.opacity(0.07)], startPoint: .top, endPoint: .bottom)
     /// The window behind every page: the desktop blurred, smoked to black, a breath of the accent in two corners.
     @MainActor static var backdrop: some View {
         ZStack {
@@ -44,12 +44,13 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
     @State private var point = CGPoint.zero
 
     func body(content: Content) -> some View {
-        let top: Double = level == .inset ? 0.035 : hover || selected ? 0.13 : 0.085
-        let bottom: Double = level == .inset ? 0.06 : hover || selected ? 0.05 : 0.025
+        // Lifted so surfaces stand clear of the panel behind them (they read as glass, not as holes in the dark).
+        let top: Double = level == .inset ? 0.07 : hover || selected ? 0.20 : 0.15
+        let bottom: Double = level == .inset ? 0.10 : hover || selected ? 0.10 : 0.07
         content
             .background {
                 ZStack {
-                    shape.fill(Color.black.opacity(level == .inset ? 0.38 : 0.30))
+                    shape.fill(Color.black.opacity(level == .inset ? 0.24 : 0.14))
                     shape.fill(LinearGradient(colors: [.white.opacity(top), .white.opacity(bottom)], startPoint: .top, endPoint: .bottom))
                     if let tint {
                         shape.fill(RadialGradient(colors: [tint.opacity(selected ? 0.30 : 0.18), .clear], center: .topLeading, startRadius: 0, endRadius: 260))
@@ -68,7 +69,7 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
             .overlay {
                 shape.strokeBorder(selected
                     ? AnyShapeStyle(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                    : AnyShapeStyle(LinearGradient(colors: [.white.opacity(hover ? 0.30 : 0.20), .white.opacity(0.06), (tint ?? .white).opacity(tint == nil ? 0.03 : 0.16)], startPoint: .top, endPoint: .bottom)),
+                    : AnyShapeStyle(LinearGradient(colors: [.white.opacity(hover ? 0.42 : 0.30), .white.opacity(0.12), (tint ?? .white).opacity(tint == nil ? 0.08 : 0.22)], startPoint: .top, endPoint: .bottom)),
                     lineWidth: selected ? 1.2 : 0.6)
             }
             .shadow(color: selected ? Theme.accent.opacity(0.28) : .clear, radius: 9)

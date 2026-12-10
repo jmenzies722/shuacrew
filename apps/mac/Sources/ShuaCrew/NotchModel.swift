@@ -203,19 +203,19 @@ final class NotchModel: ObservableObject {
                 : CGSize(width: notch.width + Self.ear * 1.2 * gaze + 22 * lean, height: notch.height + 3 * lean)
         case .peek:
             if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
-            if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + 84) }
+            if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84) }
             let rows = CGFloat(min(activities.count, 3)) * 42
-            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 440), height: notch.height + rows + (playing == nil ? 112 : 170 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
+            return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 170 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
         case .listen:
             // One line of words, a second once you've said a sentence's worth: it grows downward as you talk.
             return CGSize(width: max(notch.width + Self.ear * 2 + 150, 470), height: notch.height + (heard.count > 46 ? 92 : 70))
         case .open:
             // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
             var body = openChrome
-            if showClips { return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
+            if showClips { return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
             // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
             body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
-            return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
+            return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
         }
     }
 
@@ -244,7 +244,7 @@ enum Theme {
     /// The glass edge: light catching the top, fading to an accent hint at the bottom.
     @MainActor static var rim: LinearGradient { LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.05), accent.opacity(0.22)], startPoint: .top, endPoint: .bottom) }
     static let ink = Color.white
-    static let dim = Color.white.opacity(0.55)
+    static let dim = Color.white.opacity(0.70)
     static let faint = Color.white.opacity(0.08)
     static let line = Color.white.opacity(0.10)
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .rounded) }

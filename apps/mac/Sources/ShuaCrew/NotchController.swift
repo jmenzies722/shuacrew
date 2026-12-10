@@ -311,7 +311,9 @@ final class NotchController {
             return e
         }) { monitors.append(l) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
-            guard let self else { return e }
+            // Only clicks on the notch itself: a click in Settings or Chats belongs to that window and must never open
+            // (or be swallowed by) the notch.
+            guard let self, e.window === self.panel else { return e }
             if e.type == .rightMouseDown { Task { @MainActor in self.showMenu(e) }; return nil }
             // Resting: a click opens Shua. Peeking: the click goes to the controls (play, skip, scrub…) and never opens
             // the chat by itself; the chat has its own button there.

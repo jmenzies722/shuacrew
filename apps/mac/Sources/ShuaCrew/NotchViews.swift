@@ -179,10 +179,12 @@ struct NotchView: View {
                     // One piece with the hardware notch: the band beside it is true black (no tint, no edge light),
                     // then melts into the glass below, so there's no seam where the screen's notch ends.
                     let solid: CGFloat = m.mode == .rest ? 2 : m.notch.height
-                    let fade: CGFloat = m.mode == .rest ? 3 : 14
+                    let fade: CGFloat = m.mode == .rest ? 3 : 30
                     LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: solid / (solid + fade)), .init(color: .clear, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                         .frame(height: solid + fade)
+                        // Clipped to the whole notch (not this strip), so the black melts downward with no lip of its own.
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .clipShape(shape)
                         .allowsHitTesting(false)
                 }
@@ -361,11 +363,12 @@ struct Glass: View {
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
                     .init(color: .black, location: min(0.9, solidTop)),
-                    .init(color: .black.opacity(look == .tinted ? 0.72 : 0.86), location: min(0.95, solidTop + 0.22)),
-                    .init(color: Color(red: 0.0, green: 0.005, blue: 0.02).opacity(look == .tinted ? 0.80 : 0.92), location: 1),
+                    // Below the notch the glass lifts to a deep slate you can see into, instead of near-black.
+                    .init(color: Color(red: 0.07, green: 0.075, blue: 0.095).opacity(look == .tinted ? 0.60 : 0.74), location: min(0.95, solidTop + 0.22)),
+                    .init(color: Color(red: 0.085, green: 0.09, blue: 0.12).opacity(look == .tinted ? 0.66 : 0.80), location: 1),
                 ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Theme.deep.opacity(look == .tinted ? 0.40 : 0.14), .clear], center: .bottomTrailing, startRadius: 0, endRadius: look == .tinted ? 420 : 340)
-                RadialGradient(colors: [Theme.accent.opacity(look == .tinted ? 0.18 : 0.06), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
+                RadialGradient(colors: [Theme.deep.opacity(look == .tinted ? 0.44 : 0.22), .clear], center: .bottomTrailing, startRadius: 0, endRadius: look == .tinted ? 420 : 340)
+                RadialGradient(colors: [Theme.accent.opacity(look == .tinted ? 0.20 : 0.10), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
             }
         }
     }
