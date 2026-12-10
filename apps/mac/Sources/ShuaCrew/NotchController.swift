@@ -27,6 +27,8 @@ final class NotchController {
     private let ducker = Ducker()
     private var duckWatch: AnyCancellable?
     private var muteWatch: AnyCancellable?
+    private let meter = MusicMeter()
+    private var meterWatch: AnyCancellable?
     private var restoreWork: DispatchWorkItem?
     private var screen: NSScreen = NSScreen.main ?? NSScreen.screens[0]
     private static let canvas = CGSize(width: 760, height: 560)
@@ -88,6 +90,13 @@ final class NotchController {
         }
         watchPointer()
         Activity.shared.start()
+        // The bars hear the song: a tap on Music/Spotify's own audio while it plays, off when it pauses.
+        meter.onLevels = { bands, dt in MusicLevels.shared.update(bands, dt: dt) }
+        meter.onState = { state in MusicLevels.shared.set(live: state == .live) }
+        meterWatch = model.$playing.map { $0?.playing == true ? $0?.app : nil }.removeDuplicates().sink { [weak self] app in
+            guard let self else { return }
+            if let app { self.meter.start(app: app) } else { self.meter.stop(); MusicLevels.shared.set(live: false) }
+        }
         // Music fades down while you talk and while Shua answers, and back up when it's done.
         duckWatch = model.$activity.removeDuplicates().sink { [weak self] activity in
             guard let self else { return }

@@ -61,8 +61,10 @@ struct Bars: View {
     var level: Float
     var music: Bool
     var tint: Color? = nil
+    @ObservedObject private var levels = MusicLevels.shared
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: activity == .idle && !music)) { context in
+        // Live music needs no clock of its own: the meter's own updates redraw the bars.
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: (activity == .idle && !music) || livePlaying)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { i in
@@ -79,9 +81,16 @@ struct Bars: View {
         case .listening: return 3 + CGFloat(level) * 13 * CGFloat(0.55 + 0.45 * Self.flow(i, t, speed: 4.2))
         case .speaking: return 4 + 10 * CGFloat(Self.flow(i, t, speed: 3.4))
         case .thinking: return 3 + 9 * CGFloat(max(0, sin(t * 5 - Double(i) * 0.7)))
-        case .idle: return music ? 3 + 10 * CGFloat(Self.flow(i, t, speed: 2.2)) : 3
+        case .idle:
+            guard music else { return 3 }
+            if livePlaying { return 3 + 13 * CGFloat(levels.bands[Self.order[i]]) }
+            return 3 + 10 * CGFloat(Self.flow(i, t, speed: 2.2))
         }
     }
+
+    private var livePlaying: Bool { activity == .idle && music && levels.live }
+    /// Bass in the middle, treble at the edges: the row breathes out from the centre like a speaker cone.
+    private static let order = [3, 1, 0, 2, 4]
 
     /// 0…1, smooth everywhere: two sine waves at unrelated speeds travelling across the bars, so the row ripples
     /// like a wave instead of every bar bouncing off the floor (abs(sin) has a hard corner at zero, which reads as a pulse).
@@ -104,7 +113,7 @@ struct NotchView: View {
             if musicEars, let p = m.playing {
                 // The beat, glowing out from under the notch in the song's colour.
                 TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
-                    let beat = Pulse.value(ctx.date.timeIntervalSinceReferenceDate)
+                    let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
                     shape.fill(p.tint)
                         .frame(width: size.width, height: size.height)
                         .blur(radius: 6 + 6 * beat)
@@ -129,8 +138,7 @@ struct NotchView: View {
                     }
                 }
                 .overlay(shape.stroke(Theme.rim, lineWidth: 1).opacity(m.mode == .rest ? 0 : 1))
-                .shadow(color: .black.opacity(m.mode == .rest ? 0 : 0.55), radius: 22, y: 10)
-                .shadow(color: Theme.deep.opacity(m.mode == .rest ? 0 : 0.14), radius: 26, y: 12)
+                .shadow(color: .black.opacity(m.mode == .rest ? 0 : 0.45), radius: 24, y: 10) // one soft neutral shadow
             VStack(spacing: 0) {
                 header
                     .frame(height: m.notch.height)
@@ -192,6 +200,7 @@ struct NotchView: View {
                     Bars(activity: m.activity, level: m.level, music: m.playing?.playing == true, tint: m.playing?.tint)
                 }
             }
+            .fixedSize() // the buttons keep their size; the status text on the left gives way first
             .transition(.opacity)
             .frame(width: resting ? NotchModel.ear : nil, alignment: .center)
             .frame(maxWidth: resting ? nil : .infinity, alignment: .trailing)
@@ -206,7 +215,7 @@ struct NotchView: View {
                 .symbolEffect(.bounce, options: .repeating)
         } else if musicEars, let p = m.playing {
             TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
-                let beat = Pulse.value(ctx.date.timeIntervalSinceReferenceDate)
+                let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
                 CoverArt(image: p.art, size: 22, radius: 6)
                     .scaleEffect(1 + beat * 0.07)
                     .shadow(color: p.tint.opacity(0.35 + 0.45 * beat), radius: 2 + 5 * beat)

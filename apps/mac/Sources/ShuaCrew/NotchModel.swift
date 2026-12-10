@@ -89,6 +89,9 @@ final class NotchModel: ObservableObject {
     var open: () -> Void = {}
 
     static let ear: CGFloat = 60
+    /// Each side of the camera when open: 24 padding + five 24 pt buttons with 2 pt gaps (128) + room to breathe.
+    /// The panel is sized from this, so the header's buttons can never be pushed under the notch.
+    static let openSide: CGFloat = 24 + 128 + 14
 
     /// The answer area's tallest: room for a card when Shua drew one, otherwise a few lines.
     var answerLimit: CGFloat { turns.last?.cards.isEmpty == false ? 330 : 190 }
@@ -109,7 +112,7 @@ final class NotchModel: ObservableObject {
             if !attachments.isEmpty { body += 34 }
             // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
             body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
-            return CGSize(width: max(notch.width + 250, 500), height: notch.height + body)
+            return CGSize(width: max(notch.width + 250, 500, notch.width - 16 + 2 * Self.openSide), height: notch.height + body)
         }
     }
 

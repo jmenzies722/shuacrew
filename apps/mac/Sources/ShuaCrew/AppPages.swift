@@ -174,7 +174,7 @@ struct HomePane: View {
 
     private let actions: [(String, String, Color, String)] = [
         ("sun.max.fill", "Brief me", .orange, "Give me a quick briefing: what's next on my calendar, anything due, and one headline that matters to me."),
-        ("eye.fill", "What's on screen", .teal, "What's on my screen right now, and is there anything I should do about it?"),
+        ("eye.fill", "My screen", .teal, "What's on my screen right now, and is there anything I should do about it?"),
         ("tray.full.fill", "Tidy Downloads", .blue, "Look at my Downloads folder and suggest what to tidy up. Don't delete anything yet."),
         ("timer", "Focus 25", .pink, "Start a 25 minute focus timer."),
         ("music.note", "Play something", .purple, "Play something good for focusing."),
@@ -202,7 +202,7 @@ struct HomePane: View {
                     Button { notch.submitInApp(a.3); SettingsNav.shared.page = .chats } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             Tile(symbol: a.0, color: a.2, size: 30)
-                            Text(a.1).font(Theme.font(13, .semibold)).foregroundStyle(.white)
+                            Text(a.1).font(Theme.font(13, .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)

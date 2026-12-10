@@ -106,8 +106,8 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1)
+            // Up under the title bar, so the window buttons sit inside the glass, as in Apple's own apps.
+            sidebar.ignoresSafeArea(.container, edges: .top)
             if page == .chats {
                 ChatsPane(notch: notch, history: ChatHistory.shared).transition(.opacity)
             } else {
@@ -138,8 +138,7 @@ struct SettingsView: View {
         ZStack {
             Frost(material: .hudWindow)
             Color(red: 0.02, green: 0.03, blue: 0.07).opacity(0.72)
-            RadialGradient(colors: [Theme.accent.opacity(0.22), .clear], center: .topLeading, startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Theme.deep.opacity(0.18), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 520)
+            RadialGradient(colors: [Theme.accent.opacity(0.16), .clear], center: .topLeading, startRadius: 0, endRadius: 560)
         }
         .ignoresSafeArea()
     }
@@ -173,8 +172,8 @@ struct SettingsView: View {
             .padding(12)
         }
         .padding(.horizontal, 10)
-        .frame(width: 220)
-        .background(Color.black.opacity(0.18))
+        .frame(width: 212)
+        .modifier(FloatingSidebar())
     }
 
     private func order(_ g: String) -> Int { ["", "Assistant", "Surfaces", "ShuaCrew"].firstIndex(of: g) ?? 9 }
@@ -249,7 +248,7 @@ struct SettingsView: View {
                         Text(String(format: "%.2f×", prefs.speechRate)).font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 44)
                     }
                     Row("Mute Shua", symbol: "speaker.slash.fill", color: .gray) { Toggle("", isOn: $notch.muted).labelsHidden().toggleStyle(.switch) }
-                    Row("Accurate dictation (Whisper, on this Mac)", symbol: "text.bubble.fill", color: .green) {
+                    Row("Whisper dictation", symbol: "text.bubble.fill", color: .green) {
                         Toggle("", isOn: Binding(get: { Whisper.enabled }, set: { Whisper.enabled = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
                     }
                 }
@@ -560,8 +559,9 @@ struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.055)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
     }
 }
 
@@ -593,7 +593,7 @@ struct Row<Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, 14).frame(minHeight: 46)
-        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.05)).frame(height: 1).padding(.leading, 50) }
+        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5).padding(.leading, 50) }
     }
 }
 
@@ -623,7 +623,6 @@ struct Choice: View {
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(selected ? 0.10 : 0.05)))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Theme.accent : .white.opacity(0.07), lineWidth: selected ? 1.5 : 1))
-            .shadow(color: Theme.accent.opacity(selected ? 0.25 : 0), radius: 12)
         }
         .buttonStyle(PressStyle())
     }
@@ -649,5 +648,21 @@ struct VoiceChip: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Theme.accent : .white.opacity(0.07), lineWidth: selected ? 1.5 : 1))
         }
         .buttonStyle(PressStyle()).help("Hear \(name)")
+    }
+}
+
+
+/// The sidebar as Apple draws it since macOS 26: a Liquid Glass panel floating a few points in from the window's edges,
+/// above the content. Earlier systems get the behind-window vibrancy that was there before.
+struct FloatingSidebar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .padding(.vertical, 2)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(8)
+        } else {
+            content.background(Color.black.opacity(0.18))
+        }
     }
 }

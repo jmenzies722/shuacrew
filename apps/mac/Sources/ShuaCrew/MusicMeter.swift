@@ -345,3 +345,35 @@ final class MusicBarsView: NSView {
 }
 
 private extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
+
+/// The live music levels for every set of bars (notch, peek, lock card), smoothed like a real meter: quick to rise on a
+/// hit, slow to fall. Only the bars observe this, so 60 updates a second redraw five capsules, not the whole notch.
+@MainActor final class MusicLevels: ObservableObject {
+    static let shared = MusicLevels()
+    @Published private(set) var bands: [Float] = [0, 0, 0, 0, 0]
+    /// True while the tap is hearing the song; otherwise the bars use their own wave.
+    @Published private(set) var live = false
+
+    func update(_ next: [Float], dt: Float) {
+        guard live else { return }
+        var out = bands
+        for i in 0..<min(out.count, next.count) {
+            let target = max(0, min(1, next[i])), current = out[i]
+            out[i] = current + (target - current) * (1 - exp(-max(0, dt * 1000) / (target > current ? 22 : 140)))
+        }
+        bands = out
+    }
+
+    /// 0…1 for glows and cover art: the song's real low end while the meter hears it, else a slow, soft breath
+    /// (a fixed fake beat read as flashing).
+    func pulse(_ t: TimeInterval) -> CGFloat {
+        if live { return CGFloat(min(1, bands[0] * 0.7 + bands[1] * 0.3)) }
+        return CGFloat(0.35 * (0.5 + 0.5 * sin(t * 1.3)))
+    }
+
+    func set(live: Bool) {
+        guard live != self.live else { return }
+        self.live = live
+        if !live { bands = [0, 0, 0, 0, 0] }
+    }
+}
