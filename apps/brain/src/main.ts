@@ -12,6 +12,7 @@ import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk"
 import { forget, memories, remember } from "./memory.ts";
 import { watchTexts } from "./imessage.ts";
 import { carrySession } from "./accounts.ts";
+import { backupBeforeWrite } from "./undo.ts";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { judge, judgeLocked } from "./policy.ts";
@@ -54,6 +55,8 @@ How you answer:
 - You are usually heard, not read. Answer in one to three short spoken sentences. No markdown, lists, headings or code blocks unless asked to write something out.
 - Act, don't describe. When asked to do something, do it, then say in a few words what you did. Ask only when a request is truly ambiguous.
 - Be honest: if something failed or you couldn't check it, say so. Never claim you did what you didn't.
+- "Undo that" or "put it back": call undo (once per change).
+- Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
 
 Research first:
 - Your training has a cutoff and the world has moved on. For anything that could have changed since (news, prices, scores, weather, releases and versions, laws, people's roles, products, APIs, "latest", "current", "best"), search the web with WebSearch and read the best source with WebFetch before answering, then answer from what you found and name the source in a few words. Don't answer those from memory, and don't say you can't know: look it up.
@@ -189,6 +192,8 @@ const mac = createSdkMcpServer({
     tool("remind", "Remind the owner of something later: a nudge in the notch, spoken aloud, at a time (at, ISO 8601 local time) or in some minutes (in_minutes).",
       { text: z.string(), in_minutes: z.number().optional(), at: z.string().optional() },
       guard(async (a) => text(String((await act("remind", a)).message ?? "Reminder set.")))),
+    tool("undo", "Undo Shua's most recent change on this Mac (a file it wrote or edited, the volume, an app it opened, dark mode, text it typed). Call once per thing to undo; it says what it reversed.", {},
+      guard(async () => text(String((await act("undo", {})).message ?? "Couldn't undo.")))),
     tool("location", "Where the Mac is right now: place name, address and coordinates.", {},
       guard(async () => text(String((await act("location", {})).message ?? "Location unavailable.")))),
     tool("message", "Send a text (iMessage, or SMS through their iPhone) to a contact by name, number or email. Waits for the owner's yes.",
@@ -263,7 +268,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -478,7 +483,14 @@ class Conversation {
               const args = (input.tool_input ?? {}) as Record<string, unknown>;
               const verdict = this.locked ? judgeLocked(input.tool_name, args) : judge(input.tool_name, args);
               log(`tool ${input.tool_name.replace(/^mcp__mac__/, "")} → ${verdict.kind}${this.locked ? " (locked)" : ""}`, JSON.stringify(args).slice(0, 160));
-              if (verdict.kind !== "deny") return {};
+              if (verdict.kind !== "deny") {
+                // Files Shua writes can be put back: copy what's there first and tell the app ("undo that").
+                if (/^(Write|Edit|MultiEdit)$/.test(input.tool_name) && typeof args.file_path === "string") {
+                  const backup = backupBeforeWrite(args.file_path);
+                  if (backup !== undefined) void act("undo_push", { path: args.file_path, backup }).catch(() => undefined);
+                }
+                return {};
+              }
               return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } };
             }],
           }],

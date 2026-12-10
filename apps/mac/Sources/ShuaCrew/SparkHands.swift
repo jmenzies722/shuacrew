@@ -505,8 +505,13 @@ enum SparkHands {
             return (try? p.run()) != nil ? (true, "Display sleeping") : (false, "Couldn't sleep the display.")
         case "volume", "volume_up", "volume_down":
             let what = a["what"] as? String
-            let level = (a["level"] as? Int) ?? (a["level"] as? Double).map { Int($0) } ?? 50
-            return volume(level: what == "volume" ? max(0, min(100, level)) : nil, delta: what == "volume_up" ? 12 : what == "volume_down" ? -12 : 0)
+            let level = (a["level"] as? Int) ?? (a["level"] as? Double).map { Int($0) }
+            // "volume" with no level is a question, not "set it to 50".
+            if what == "volume", level == nil {
+                let now = runResult("output volume of (get volume settings)") ?? "?"
+                return (true, "The volume is \(now)%\(AudioOutputs.current().map { " on \($0.name)" } ?? "")")
+            }
+            return volume(level: what == "volume" ? max(0, min(100, level ?? 50)) : nil, delta: what == "volume_up" ? 12 : what == "volume_down" ? -12 : 0)
         case "mute":
             let on = a["on"] as? Bool ?? true
             return run("set volume output muted \(on)") ? (true, on ? "Muted" : "Unmuted") : (false, "Couldn't change mute.")

@@ -50,6 +50,13 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   starts listening; looking away before speaking cancels. Each person teaches their look once in the notch
   (`teachLook`, saved as `shua.lookCalibration`). Camera off while locked/asleep, in call apps, or when another app has
   the mic.
+- Instant commands (`ShuaCrewCore/QuickCommand`, `QuickRunner`): music, volume, timers, open app, dark mode, time, date
+  and "undo that" run on the Mac in ms, without the brain; anything longer or compound goes to the brain. `SpeedLog`
+  feeds Settings → General → Speed. The screen is captured as soon as listening starts (`prefetchScreen`).
+- Ghost hands (`GhostHands`, `shua.ghostHands`): a ring glides to each click/scroll/typing spot first (overlay excluded
+  from captures); your own mouse move or key while Shua acts stops the turn and refuses hand actions for 4 s.
+- Undo Shua (`UndoLog`, brain `undo` tool + `undo.ts`): volume, apps opened, dark mode, typing (⌘Z) and files the brain
+  writes (backed up to ~/.shuacrew/undo first, pruned daily) can be reversed, newest first, for 30 minutes.
 - Hold right ⌥ to dictate into the focused field (`Dictation`, pasted, clipboard restored). `location`, `message`
   and `call` tools; texts and calls always wait for a yes. Payments go through Apple Pay only: no card is ever stored.
 - Accounts: if the main plan runs out of usage, the brain moves the turn to the backup login (`~/.claude-bwpro`,

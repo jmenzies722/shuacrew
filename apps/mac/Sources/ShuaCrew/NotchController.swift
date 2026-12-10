@@ -32,6 +32,11 @@ final class NotchController {
     private var meterWatch: AnyCancellable?
     private let proactive = Proactive()
     private let look = LookToTalk()
+    /// When the current brain question went, and whether its first word has arrived yet (for the speed log).
+    private var askedAt = Date()
+    private var firstWordSeen = true
+    /// The screen, captured as soon as you start talking, so the question doesn't wait for it when you finish.
+    private var prefetched: (at: Date, image: Task<String?, Never>)?
     private var lookTimer: Timer?
     /// The listening now was started by a glance (looking away before you speak cancels it).
     private var lookTurn = false
@@ -141,6 +146,15 @@ final class NotchController {
         bindKeys()
         watchMusic()
         setUpLook()
+        UndoLog.prune()
+        GhostHands.shared.onTakeover = { [weak self] in
+            guard let self else { return }
+            // You moved the mouse or typed while Shua was driving: stop it at once and say so.
+            guard self.model.activity != .idle else { return }
+            self.model.stop()
+            if let i = self.model.turns.indices.last { self.model.turns[i].steps.append("You took over") }
+            NSSound(named: "Pop")?.play()
+        }
         if ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil {
             voice.authorize { ok in if !ok { Log.line("speech or microphone not allowed yet") } }
         }
@@ -620,7 +634,7 @@ final class NotchController {
             self.model.heard = ""
             self.model.activity = .listening
             self.voice.listen(patience: 5)
-            if !self.voice.listening { self.model.activity = .idle }
+            if !self.voice.listening { self.model.activity = .idle } else { self.prefetchScreen() }
         }
     }
 
@@ -634,10 +648,51 @@ final class NotchController {
         model.heard = ""
         model.activity = .listening
         voice.listen()
-        if !voice.listening { model.activity = .idle }
+        if !voice.listening { model.activity = .idle } else { prefetchScreen() }
+    }
+
+    /// Start capturing the screen the moment you start talking: by the time you finish, it's ready.
+    private func prefetchScreen() {
+        guard model.eye, !model.locked else { prefetched = nil; return }
+        let actions = self.actions
+        prefetched = (Date(), Task { @MainActor in (await actions.act("look", [:]))["image"] as? String })
     }
 
     func ask(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
+        // Instant commands (music, volume, timers, opening an app…) run right here, with no trip to Claude.
+        if model.attachments.isEmpty, let quick = QuickCommand.parse(text), !model.locked || QuickRunner.allowedLocked(quick) {
+            let started = Date()
+            collapseTimer?.cancel()
+            voice.stopSpeaking()
+            Task { @MainActor in
+                guard let done = await QuickRunner.run(quick, timer: { [weak self] s, l in self?.startTimer(s, l) ?? "" }) else {
+                    Log.line("quick: \(quick) not handled, asking the brain")
+                    self.askBrain(text, spoken: spoken, panel: showPanel)
+                    return
+                }
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                Log.line("quick: \(quick) → \(done) in \(ms) ms")
+                SpeedLog.shared.add(quick: ms)
+                var turn = NotchModel.Turn(asked: text, spoken: spoken)
+                turn.reply = done; turn.done = true; turn.ms = ms; turn.onLock = self.model.locked
+                withAnimation(Theme.spring) { self.model.turns.append(turn) }
+                if self.model.turns.count > 30 { self.model.turns.removeFirst(self.model.turns.count - 30) }
+                self.model.activity = .idle
+                if Prefs.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+                if spoken && !self.model.muted && QuickRunner.speaks(quick) {
+                    self.spokenTurn = false // a quick answer doesn't start a conversation
+                    self.voice.speak(streaming: done + "\n"); self.voice.flush()
+                } else {
+                    if spoken { NSSound(named: "Tink")?.play() }
+                    self.scheduleCollapse()
+                }
+            }
+            return
+        }
+        askBrain(text, spoken: spoken, panel: showPanel)
+    }
+
+    private func askBrain(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
         collapseTimer?.cancel()
         voice.stopSpeaking()
         spokenTurn = spoken
@@ -657,9 +712,17 @@ final class NotchController {
         Task {
             var image: String?
             if looking {
-                let look = await actions.act("look", [:])
-                image = look["image"] as? String
+                if let early = self.prefetched, Date().timeIntervalSince(early.at) < 20 {
+                    image = await early.image.value
+                }
+                if image == nil {
+                    let look = await actions.act("look", [:])
+                    image = look["image"] as? String
+                }
             }
+            self.prefetched = nil
+            self.askedAt = Date()
+            self.firstWordSeen = false
             brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary(), selection: selection, files: files) { [weak self] event in self?.handle(event) }
         }
     }
@@ -671,6 +734,12 @@ final class NotchController {
         case .step:
             break
         case .delta(let text):
+            if !firstWordSeen {
+                firstWordSeen = true
+                let ms = Int(Date().timeIntervalSince(askedAt) * 1000)
+                SpeedLog.shared.add(firstWord: ms)
+                Log.line("speed: first word in \(ms) ms")
+            }
             model.turns[i].reply += text
             model.turns[i].step = nil
             if speak { voice.speak(streaming: text) } else if model.activity != .speaking { model.activity = .thinking("Answering") }
@@ -691,6 +760,7 @@ final class NotchController {
             model.turns[i].done = true
             model.turns[i].step = nil
             model.turns[i].ms = ms
+            SpeedLog.shared.add(answer: Int(Date().timeIntervalSince(askedAt) * 1000))
             ChatHistory.shared.add(model.turns[i])
             if speak { voice.flush() }
             if !voice.speaking { model.activity = .idle; scheduleCollapse(); keepTalking() }

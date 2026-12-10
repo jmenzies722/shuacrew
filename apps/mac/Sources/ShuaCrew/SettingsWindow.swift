@@ -213,6 +213,7 @@ struct SettingsView: View {
                 Row("Hold right ⌥ Option to dictate anywhere", symbol: "text.cursor", color: .green) { Toggle("", isOn: $prefs.dictate).labelsHidden().toggleStyle(.switch) }
                 Row("⌥ Space opens Shua", symbol: "keyboard", color: .gray) { Text("Always on").font(Theme.font(12)).foregroundStyle(.white.opacity(0.5)) }
             }
+            Section("Speed") { SpeedCard() }
             Section("Accent") {
                 Card {
                     HStack(spacing: 14) {
@@ -259,6 +260,10 @@ struct SettingsView: View {
                     }
                     Row("Auto-talk: keep listening after answers", symbol: "bubble.left.and.text.bubble.right.fill", color: .blue) { Toggle("", isOn: $prefs.autoTalk).labelsHidden().toggleStyle(.switch) }
                     Note("After Shua answers out loud it listens again by itself, so you can just keep talking. Say “yes” or “no” when it asks before doing something. Five quiet seconds end the conversation.")
+                    Row("Ghost hands: show where Shua clicks", symbol: "cursorarrow.motionlines", color: .purple) {
+                        Toggle("", isOn: Binding(get: { GhostHands.enabled }, set: { UserDefaults.standard.set($0, forKey: GhostHands.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(.switch)
+                    }
+                    Note("A glowing ring glides to each spot before Shua clicks, scrolls or types. Move the mouse or press a key and you're back in control: Shua stops at once. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {
                         if LookToTalk.calibration != nil {
                             Button("Teach my look again") { notch.calibrateLook() }.buttonStyle(PillStyle(primary: false))
@@ -826,5 +831,22 @@ enum TextsAccess {
     static var granted: Bool { FileHandle(forReadingAtPath: NSHomeDirectory() + "/Library/Messages/chat.db") != nil }
     static func open() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    }
+}
+
+/// How fast Shua has been lately (the median of the last 40 of each).
+struct SpeedCard: View {
+    @ObservedObject private var speed = SpeedLog.shared
+    var body: some View {
+        Card {
+            Row("Instant commands", symbol: "bolt.fill", color: .yellow) { value(speed.quick) }
+            Row("Shua's first word", symbol: "text.bubble.fill", color: .blue) { value(speed.firstWord) }
+            Row("Finished answer", symbol: "checkmark.circle.fill", color: .green) { value(speed.answer) }
+            Note("Music, volume, timers, opening apps, dark mode and the time run on the Mac itself, without asking Claude. Everything else goes to Shua's brain; the screen is captured while you're still talking, so it doesn't wait for that.")
+        }
+    }
+    private func value(_ list: [Int]) -> some View {
+        Text(list.isEmpty ? "No data yet" : SpeedLog.show(SpeedLog.median(list)) + "  ·  \(list.count) asked")
+            .font(Theme.font(12, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6))
     }
 }

@@ -160,22 +160,39 @@ final class ActionServer {
         case "location":
             let r = await Location.shared.describe()
             return ["ok": r.ok, "message": r.message]
+        case "click", "type", "key", "scroll" where GhostHands.shared.refusing:
+            return ["ok": false, "message": "The owner just took back control of the mouse and keyboard. Stop using your hands; say in one sentence where you got to and ask whether to carry on."]
         case "click": return await click(a)
         case "type":
             await focus()
-            let r = SparkHands.act(["type": "type", "text": a["text"] ?? ""], screen: screen)
+            let app = SparkHands.target
+            let r = await GhostHands.shared.act(at: Self.caret(), "Typing") { SparkHands.act(["type": "type", "text": a["text"] ?? ""], screen: screen) }
+            if r.ok, let app, let bundle = app.bundleIdentifier { UndoLog.shared.record(.typed(bundle: bundle, name: app.localizedName ?? "the app"), "typed in \(app.localizedName ?? "the app")") }
             return ["ok": r.ok, "message": r.message]
         case "key":
             await focus()
-            let r = SparkHands.act(["type": "key", "keys": a["keys"] ?? ""], screen: screen)
+            let keys = a["keys"] as? String ?? ""
+            let r = await GhostHands.shared.act(at: nil, keys) { SparkHands.act(["type": "key", "keys": keys], screen: screen) }
             return ["ok": r.ok, "message": r.message]
         case "scroll":
             let lines = Double(a["amount"] as? Double ?? 5)
             let direction = a["direction"] as? String ?? "down"
             let wheel = Int32(max(1, min(30, lines))) * (direction == "up" || direction == "left" ? 1 : -1)
             let horizontal = direction == "left" || direction == "right"
-            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: horizontal ? 0 : wheel, wheel2: horizontal ? wheel : 0, wheel3: 0)?.post(tap: .cghidEventTap)
+            let here = CGEvent(source: nil)?.location
+            await GhostHands.shared.act(at: here, "Scrolling \(direction)") {
+                CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: horizontal ? 0 : wheel, wheel2: horizontal ? wheel : 0, wheel3: 0)?.post(tap: .cghidEventTap)
+            }
             return ["ok": true, "message": "Scrolled \(direction)"]
+        case "undo":
+            return ["ok": true, "message": await UndoLog.shared.undo()]
+        case "undo_push":
+            // The brain backed up a file before writing it: "undo that" can put it back.
+            guard let path = a["path"] as? String, path.hasPrefix(NSHomeDirectory() + "/") || path.hasPrefix("/tmp/") || path.hasPrefix("/private/") else { return ["ok": false, "message": "No path."] }
+            let backup = a["backup"] as? String
+            if let backup, !backup.hasPrefix(UndoLog.folder + "/") { return ["ok": false, "message": "Backups live in ~/.shuacrew/undo."] }
+            UndoLog.shared.record(.file(path: path, backup: backup), "\(backup == nil ? "created" : "changed") \((path as NSString).lastPathComponent)")
+            return ["ok": true, "message": "Noted."]
         case "media":
             var m: [String: Any] = ["command": Self.mediaCommand(a["action"] as? String ?? "toggle", hasQuery: a["query"] != nil)]
             if let q = a["query"] { m["query"] = q }
@@ -184,13 +201,20 @@ final class ActionServer {
                 guard let now = SparkHands.nowPlaying() else { return ["ok": true, "message": "Nothing is playing."] }
                 return ["ok": true, "message": "\(now["playing"] as? Bool == true ? "Playing" : "Paused"): \(now["title"] ?? "") by \(now["artist"] ?? "") (\(now["app"] ?? ""))"]
             }
+            let volumeBefore = (m["command"] as? String ?? "").hasPrefix("volume") ? UndoLog.currentVolume() : nil
             let r = await Task.detached { SparkHands.media(m) }.value
+            if r.ok, let volumeBefore { UndoLog.shared.record(.volume(previous: volumeBefore), "changed the volume") }
             return ["ok": r.ok, "message": r.message]
         case "system":
             var s: [String: Any] = ["what": a["action"] ?? ""]
             if let v = a["value"] as? String { s["on"] = ["on", "true", "yes", "1"].contains(v.lowercased()) }
             if let v = a["value"] as? Double { s["level"] = Int(v.rounded()); s["on"] = v != 0 }
+            let what = s["what"] as? String ?? ""
+            let volumeBefore = what.hasPrefix("volume") && (what != "volume" || s["level"] != nil) ? UndoLog.currentVolume() : nil
+            let darkBefore = what == "dark_mode" ? UndoLog.darkModeOn : nil
             let r = SparkHands.system(s)
+            if r.ok, let volumeBefore { UndoLog.shared.record(.volume(previous: volumeBefore), "changed the volume") }
+            if r.ok, let darkBefore { UndoLog.shared.record(.darkMode(previous: darkBefore), "switched the appearance") }
             return ["ok": r.ok, "message": r.message]
         default:
             return ["ok": false, "message": "Unknown action \(name)."]
@@ -278,16 +302,36 @@ final class ActionServer {
         if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, a["x"] == nil {
             guard AXIsProcessTrusted() else { SparkHands.askForAccess(); return ["ok": false, "message": "Shua needs Accessibility access to click: Privacy & Security → Accessibility → ShuaCrew."] }
             guard let found = SparkPress.find(label) else { return ["ok": false, "message": "Couldn't find “\(label)” on screen. Look first, then click by x/y."] }
-            if !right, count == 1, SparkPress.press(found) { return ["ok": true, "message": "Pressed “\(found.name)”"] }
-            SparkHands.click(at: found.center, right: right, count: count)
-            return ["ok": true, "message": "Clicked “\(found.name)”"]
+            let pressed = await GhostHands.shared.act(at: found.center, found.name) { () -> Bool in
+                if !right, count == 1, SparkPress.press(found) { return true }
+                SparkHands.click(at: found.center, right: right, count: count)
+                return false
+            }
+            return ["ok": true, "message": pressed ? "Pressed “\(found.name)”" : "Clicked “\(found.name)”"]
         }
         guard let x = a["x"] as? Double, let y = a["y"] as? Double else { return ["ok": false, "message": "Give a label, or x and y from the last look."] }
         guard let look = lastLook else { return ["ok": false, "message": "Look at the screen first, so x/y mean something."] }
         var args: [String: Any] = ["type": "click", "x": x / look.width, "y": y / look.height, "double": count == 2]
         if right { args["button"] = "right" }
         if let label = a["label"] { args["label"] = label }
-        let r = SparkHands.act(args, screen: look.screen)
+        let spot = SparkHands.eventPoint(x: x / look.width, y: y / look.height, on: look.screen)
+        let r = await GhostHands.shared.act(at: spot, (a["label"] as? String) ?? "Clicking") { SparkHands.act(args, screen: look.screen) }
         return ["ok": r.ok, "message": r.message]
+    }
+
+    /// Where typing will land: the focused text field's caret area, if the app says.
+    static func caret() -> CGPoint? {
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let el = focused else { return nil }
+        let element = el as! AXUIElement
+        var pos: CFTypeRef?, size: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &pos) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success else { return nil }
+        var p = CGPoint.zero, s = CGSize.zero
+        AXValueGetValue(pos as! AXValue, .cgPoint, &p)
+        AXValueGetValue(size as! AXValue, .cgSize, &s)
+        guard s.width > 0, s.height > 0, s.height < 400 else { return CGPoint(x: p.x + 20, y: p.y + 14) }
+        return CGPoint(x: p.x + min(s.width / 2, 120), y: p.y + s.height / 2)
     }
 }
