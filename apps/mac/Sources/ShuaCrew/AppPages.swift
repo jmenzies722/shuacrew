@@ -204,6 +204,7 @@ struct HomePane: View {
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, 14).padding(.vertical, 12)
         }
     }
 

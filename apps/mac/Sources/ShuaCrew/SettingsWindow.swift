@@ -226,25 +226,19 @@ struct SettingsView: View {
 
     private var backdrop: some View { Theme.backdrop.ignoresSafeArea() }
 
-    private var sidebar: some View {
+    private var pageList: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Spacer().frame(height: 40)
-            if !compact {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
-                TextField("Search", text: $nav.search).textFieldStyle(.plain).font(Theme.font(12.5))
-                if !nav.search.isEmpty { Button { nav.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4)) }.buttonStyle(.plain) }
-            }
-            .padding(.horizontal, 9).frame(height: 28)
-            .glass(9, level: .inset)
-            .padding(.horizontal, 2).padding(.bottom, 6)
-            }
             ForEach(Array(Dictionary(grouping: SettingsPage.allCases.filter { nav.matches($0) }, by: \.group).sorted { order($0.key) < order($1.key) }), id: \.key) { group, pages in
                 if !group.isEmpty && compact { Color.white.opacity(0.08).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 6) }
                 if !group.isEmpty && !compact {
                     Text(group).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.4)).padding(.leading, 12).padding(.top, 12).padding(.bottom, 3)
                 }
-                ForEach(pages) { p in
+                ForEach(pages) { p in pageRow(p) }
+            }
+        }
+    }
+
+    private func pageRow(_ p: SettingsPage) -> some View {
                     Button { nav.page = p } label: {
                         HStack(spacing: 10) {
                             Tile(symbol: p.symbol, color: p.color, size: 22)
@@ -264,8 +258,23 @@ struct SettingsView: View {
                     }
                     .buttonStyle(PressStyle())
                     .onHover { h in withAnimation(Theme.hover) { if h { hovered = p } else if hovered == p { hovered = nil } } }
-                }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Spacer().frame(height: 40)
+            if !compact {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
+                TextField("Search", text: $nav.search).textFieldStyle(.plain).font(Theme.font(12.5))
+                if !nav.search.isEmpty { Button { nav.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4)) }.buttonStyle(.plain) }
             }
+            .padding(.horizontal, 9).frame(height: 28)
+            .glass(9, level: .inset)
+            .padding(.horizontal, 2).padding(.bottom, 6)
+            }
+            // The pages scroll when the window is short, so the account row below is never cut off.
+            ScrollView(.vertical, showsIndicators: false) { pageList }
             Spacer()
             HStack(spacing: 8) {
                 ShuaFace(activity: notch.activity, level: notch.level, size: 18)
@@ -365,9 +374,8 @@ struct SettingsView: View {
                     }
                     if Sounds.enabled {
                         Row("Sound", symbol: "music.quarternote.3", color: .purple) {
-                            Picker("", selection: Binding(get: { SparkSounds.shared.pack }, set: { SparkSounds.shared.pack = $0; notch.objectWillChange.send(); Sounds.play(.listen) })) {
-                                ForEach(EarconSynth.Pack.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                            }.labelsHidden().frame(width: 120)
+                            GlassMenu(selection: Binding(get: { SparkSounds.shared.pack }, set: { SparkSounds.shared.pack = $0; notch.objectWillChange.send(); Sounds.play(.listen) }),
+                                      options: EarconSynth.Pack.allCases.map { ($0, $0.rawValue.capitalized) })
                         }
                     }
                     Row("\u{201C}Hey Shua\u{201D}", symbol: "ear.fill", color: .purple) { Toggle("", isOn: $prefs.heyShua).labelsHidden().toggleStyle(GlassSwitch()) }
@@ -408,7 +416,7 @@ struct SettingsView: View {
                     Row("Coach: evening drill and Sunday report", symbol: "graduationcap.fill", color: .indigo) { Toggle("", isOn: $prefs.coachNudges).labelsHidden().toggleStyle(GlassSwitch()) }
                     Row("Heads-up before meetings", symbol: "calendar.badge.clock", color: .red) {
                         if prefs.meetingAlerts {
-                            Picker("", selection: $prefs.meetingLead) { ForEach([1, 2, 5, 10, 15], id: \.self) { Text("\($0) min").tag($0) } }.labelsHidden().frame(width: 90)
+                            GlassMenu(selection: $prefs.meetingLead, options: [1, 2, 5, 10, 15].map { ($0, "\($0) min") })
                         }
                         Toggle("", isOn: $prefs.meetingAlerts).labelsHidden().toggleStyle(GlassSwitch())
                     }
@@ -818,23 +826,22 @@ struct Tile: View {
     var symbol: String
     var color: Color
     var size: CGFloat
-    /// A tile of black glass with its colour in the glyph: lit from above, the colour glowing up from below, a
-    /// hairline rim brighter at the top.
+    /// A solid, saturated tile with a white glyph, like the icons in System Settings: the colour is the tile, lit
+    /// a little from the top, with a hairline highlight. (It was black glass with a coloured glow from below, which
+    /// read as muddy at sidebar size.)
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-        let glyph = Self.mix(color, .white, 0.32)
+        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
         ZStack {
-            shape.fill(Color.black.opacity(0.55))
-            shape.fill(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom))
-            shape.fill(RadialGradient(colors: [color.opacity(0.55), color.opacity(0.08), .clear], center: .bottom, startRadius: 0, endRadius: size * 0.85))
+            LinearGradient(colors: [Self.mix(color, .white, 0.24), color, Self.mix(color, .black, 0.2)], startPoint: .top, endPoint: .bottom)
             Image(systemName: symbol)
-                .font(.system(size: size * 0.48, weight: .semibold))
-                .foregroundStyle(LinearGradient(colors: [.white, glyph], startPoint: .top, endPoint: .bottom))
-                .shadow(color: color.opacity(0.7), radius: size * 0.12)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.22), radius: size * 0.03, y: size * 0.03)
         }
         .frame(width: size, height: size)
-        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.34), .white.opacity(0.07), color.opacity(0.35)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
-        .shadow(color: .black.opacity(0.35), radius: size * 0.08, y: size * 0.05)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.3), radius: size * 0.07, y: size * 0.04)
     }
 
     static func mix(_ a: Color, _ b: Color, _ t: CGFloat) -> Color {
@@ -1136,7 +1143,7 @@ struct PowerPane: View {
             Section("Models") {
                 Card {
                     Row("Background tasks and builds", symbol: "hammer.fill", color: .blue) {
-                        Picker("", selection: $taskModel) { ForEach(Prefs.Brain.allCases) { Text($0.name).tag($0.rawValue) } }.labelsHidden().frame(width: 140)
+                        GlassMenu(selection: $taskModel, options: Prefs.Brain.allCases.map { ($0.rawValue, $0.name) })
                     }
                     Row("How hard Shua thinks in chat", symbol: "brain", color: .pink) {
                         GlassSegments(selection: $effort, options: [("low", "Low"), ("medium", "Medium"), ("high", "High")]).frame(width: 210)

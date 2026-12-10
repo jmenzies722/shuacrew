@@ -259,3 +259,6 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `island` 0.3/0.78). Keeping the open panel alive while closed was tried and dropped (it was laid out during every
   other move). Still heavy: building the player card with lyrics for a peek (30–78 ms). Music playing changes every
   number: compare runs taken in the same state.
+- Settings look (2026-12-10): `Tile` is a solid, saturated tile with a white glyph (System Settings style), not black
+  glass with a glow; the sidebar's pages scroll (`pageList`, `pageRow`) so the "Shua is ready" row is never cut off;
+  `GlassMenu` (GlassKit) replaces system pop-up buttons; Home's "Try saying" card has its own padding (`Card` has none).

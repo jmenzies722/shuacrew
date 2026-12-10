@@ -614,7 +614,7 @@ struct PeekCard: View {
                 }
                 .lineLimit(1).fixedSize()
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Capsule().fill(Color.white.opacity(0.09)))
+                .glassCapsule(interactive: true)
             }
             .buttonStyle(PressStyle())
             Button(action: m.talk) {
