@@ -90,3 +90,21 @@ test("web search can be loaded and used while locked, nothing else can", () => {
   assert.equal(judgeLocked("ToolSearch", { query: "select:Bash" }).kind, "deny");
   assert.equal(judgeLocked("WebFetch", { url: "https://weather.gov" }).kind, "allow");
 });
+
+test("claude.ai connectors: reads run on their own", () => {
+  for (const t of ["mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Google_Calendar__list_events", "mcp__claude_ai_Notion__notion_fetch", "mcp__claude_ai_Linear__get_issue", "mcp__claude_ai_Google_Drive_69d1f5ff__read_file_content"]) {
+    assert.equal(judge(t, {}).kind, "allow", t);
+  }
+});
+
+test("claude.ai connectors: sends, changes and deletes wait for a yes", () => {
+  for (const t of ["mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__trash_thread", "mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Vercel__create_deployment", "mcp__claude_ai_Supabase__execute_sql", "mcp__claude_ai_Linear__save_issue", "mcp__claude_ai_Gmail__update_draft", "mcp__claude_ai_Notion__get_and_delete_page"]) {
+    assert.equal(judge(t, {}).kind, "confirm", t);
+  }
+  const v = judge("mcp__claude_ai_Gmail__send_message", {});
+  assert.equal(v.kind === "confirm" && v.reason, "send message in Gmail");
+});
+
+test("claude.ai connectors are off while the Mac is locked", () => {
+  assert.equal(judgeLocked("mcp__claude_ai_Gmail__search_threads", {}).kind, "deny");
+});

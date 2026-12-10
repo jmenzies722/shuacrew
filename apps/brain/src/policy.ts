@@ -45,7 +45,25 @@ function match(rules: Array<[RegExp, string]>, text: string): string | undefined
   return undefined;
 }
 
+/** A claude.ai connector tool (Gmail, Calendar, Notion, Linear, Drive, Vercel…): mcp__claude_ai_<Server>__<action>. */
+const CONNECTOR = /^mcp__claude_ai_(.+?)__(.+)$/;
+/** Connector actions that only look: these run on their own. Everything else (send, create, update, delete, deploy,
+ *  pay, run SQL…) can reach people or change real data, so it waits for a yes. */
+const LOOKS = /^(get|list|search|read|fetch|query|find|view|describe|retrieve|count|aggregate|lookup|preview|check|whoami|me$|my_|download|export|show|status|inspect|resolve_|suggest_time)/i;
+
+export function connectorVerdict(tool: string): Verdict | undefined {
+  const m = CONNECTOR.exec(tool);
+  if (!m) return undefined;
+  const server = m[1].replace(/_/g, " ").replace(/\s+[0-9a-f]{8}$/i, "");
+  // Some servers prefix their own name (Notion: notion-fetch); judge the verb after it.
+  const action = m[2].replace(new RegExp(`^${m[1].split("_")[0]}[-_]`, "i"), "");
+  if (LOOKS.test(action) && !/(^|_)(send|delete|create|update|write|pay|transfer|deploy|execute|apply|merge|publish|trash|spam)(_|$)/i.test(action)) return { kind: "allow" };
+  return { kind: "confirm", reason: `${action.replace(/_/g, " ")} in ${server}` };
+}
+
 export function judge(tool: string, input: Record<string, unknown>): Verdict {
+  const connector = connectorVerdict(tool);
+  if (connector) return connector;
   const name = tool.replace(/^mcp__mac__/, "");
   if (name === "Bash" || name === "shell") {
     const command = String(input.command ?? "");

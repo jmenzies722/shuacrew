@@ -44,6 +44,7 @@ function installedApps(): string[] {
 }
 
 const BASE = `You are Shua, the assistant that lives in the notch of ${process.env.USER ?? "the owner"}'s Mac. You can see the screen and do anything on this Mac: open and drive apps, click, type, run shell commands, AppleScript and Shortcuts, read and write files, search the web.
+You also have the owner's own connected apps (Gmail, Google Calendar, Google Drive, Notion, Linear, Vercel, Supabase, Shopify, Lucid, Expedia, Indeed and more), loaded on demand with ToolSearch (search for the app's name). When a question touches their mail, schedule, documents, tasks, projects, money or trips, look it up there instead of guessing. Reading runs on its own; anything that sends, changes or deletes waits for their yes in the notch. While the Mac is locked these apps are off.
 
 How you answer:
 - You are usually heard, not read. Answer in one to three short spoken sentences. No markdown, lists, headings or code blocks unless asked to write something out.
@@ -257,6 +258,10 @@ class Conversation {
     if (this.dir !== CLAUDE_DIR && Date.now() > this.backupUntil) { this.dir = CLAUDE_DIR; log("back on the main account"); }
     env.CLAUDE_CONFIG_DIR = this.dir;
     delete env.ANTHROPIC_API_KEY; // the person's Claude plan, never a stray key
+    // Connectors join in the background: the conversation is ready in seconds and each app arrives when it connects,
+    // instead of every question waiting on the slowest of ~36 servers.
+    env.MCP_CONNECTION_NONBLOCKING = "true";
+    env.MCP_TIMEOUT ??= "15000";
     this.q = query({
       prompt: prompt(),
       options: {
@@ -265,7 +270,9 @@ class Conversation {
         thinking: { type: "adaptive" },
         systemPrompt: system(),
         settingSources: [],
-        strictMcpConfig: true,
+        // Your claude.ai connectors (Gmail, Calendar, Notion, Linear, Drive…) load from the login itself; policy.ts
+        // lets reads run and holds every write for a yes. Only the login's own connectors: no settings files.
+        strictMcpConfig: false,
         mcpServers: { mac },
         includePartialMessages: true,
         permissionMode: "default",
@@ -324,7 +331,8 @@ class Conversation {
       if (ev.type === "content_block_start" && (ev.content_block.type === "tool_use" || ev.content_block.type === "mcp_tool_use")) {
         const raw = String((ev.content_block as { name?: string }).name ?? "");
         const short = raw.replace(/^mcp__mac__/, "");
-        turn.send({ type: "tool", name: short, label: FRIENDLY[short] ?? "Working" });
+        const connector = /^mcp__claude_ai_(.+?)__/.exec(raw)?.[1].replace(/_/g, " ").replace(/\s+[0-9a-f]{8}$/i, "");
+        turn.send({ type: "tool", name: short, label: FRIENDLY[short] ?? (connector ? `Checking ${connector}` : "Working") });
       }
       if (ev.type === "message_start") turn.send({ type: "step" });
     }
@@ -346,7 +354,7 @@ class Conversation {
     if (verdict.kind === "allow") return { behavior: "allow", updatedInput: input };
     if (verdict.kind === "deny") return { behavior: "deny", message: verdict.reason };
     const id = Math.random().toString(36).slice(2, 10);
-    const detail = String(input.command ?? input.script ?? input.file_path ?? input.keys ?? input.action ?? "").slice(0, 400);
+    const detail = String(input.command ?? input.script ?? input.file_path ?? input.keys ?? input.action ?? ([input.to, input.subject ?? input.summary ?? input.title].filter(Boolean).join(" · ") || "")).slice(0, 400);
     this.turn?.send({ type: "confirm", id, reason: verdict.reason, detail });
     const ok = await new Promise<boolean>((resolve) => {
       this.confirms.set(id, resolve);
