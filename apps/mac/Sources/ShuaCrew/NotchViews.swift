@@ -813,12 +813,26 @@ struct OpenPanel: View {
             ForEach(m.activities.suffix(2).reversed()) { a in
                 ActivityRow(a: a) { m.endActivity(a.id) }.transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            InputBar(m: m)
+            // In its own island: the panel moves the island, and the text field inside never moves within it, so
+            // AppKit doesn't redraw the field on every frame of the panel growing.
+            Island { InputBar(m: m).environment(\.colorScheme, .dark) }.frame(height: 42)
         }
         .padding(.top, 8)
         .padding(.bottom, 14)
         .frame(maxHeight: .infinity, alignment: .top)
     }
+}
+
+/// A SwiftUI view in its own AppKit host. The parent moves the host as one layer; nothing inside is laid out or
+/// redrawn because of the move. For content with AppKit controls (text fields) that sits on a moving edge.
+struct Island<Content: View>: NSViewRepresentable {
+    @ViewBuilder var content: () -> Content
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let v = NSHostingView(rootView: content())
+        v.sizingOptions = []
+        return v
+    }
+    func updateNSView(_ v: NSHostingView<Content>, context: Context) { v.rootView = content() }
 }
 
 /// Music while you talk to Shua: one slim row, the controls still in reach.

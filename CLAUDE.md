@@ -144,3 +144,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   back); never while a confirm, the clipboard list or dropped files are up. No peek while a mouse button is down or
   within 1 s of a keystroke, and the peek delay is at least 0.28 s. `SHUACREW_FRAMES_CARDS=<n>` repeats the card
   spring-in for profiling.
+- Liquid resize (2026-12-10): the input bar lives in an `Island` (its own NSHostingView). A SwiftUI TextField placed
+  directly in the panel was redrawn by AppKit on every frame the panel grew (it rides the bottom edge), and each redraw
+  waited on the window server. Anything with an AppKit control on a moving edge goes in an `Island`.
+
