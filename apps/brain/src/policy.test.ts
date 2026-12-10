@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { judge } from "./policy.ts";
+import { judge, judgeLocked } from "./policy.ts";
 
 test("everyday commands run without asking", () => {
   for (const command of ["ls ~/Downloads", "open -a Safari", "git status", "mdfind 'kind:pdf invoice'", "say hi", "date"]) {
@@ -51,4 +51,15 @@ test("Shua never opens a terminal window; it runs commands itself", () => {
   assert.equal(judge("mcp__mac__open", { target: "Safari" }).kind, "allow");
   assert.equal(judge("mcp__mac__applescript", { script: 'tell application "Music" to play' }).kind, "allow");
   assert.equal(judge("Bash", { command: "open -a Safari https://apple.com" }).kind, "allow");
+});
+
+test("on the lock screen Shua answers and runs music and volume, nothing else", () => {
+  assert.equal(judgeLocked("mcp__mac__media", { action: "next" }).kind, "allow");
+  assert.equal(judgeLocked("mcp__mac__system", { action: "volume", value: 40 }).kind, "allow");
+  assert.equal(judgeLocked("WebSearch", { query: "weather" }).kind, "allow");
+  for (const [tool, input] of [["Bash", { command: "ls" }], ["Read", { file_path: "/etc/hosts" }], ["mcp__mac__look", {}],
+    ["mcp__mac__open", { target: "Safari" }], ["mcp__mac__applescript", { script: 'tell application "Music" to play' }],
+    ["mcp__mac__system", { action: "wifi", value: "off" }], ["mcp__mac__click", { label: "OK" }], ["Write", { file_path: "/tmp/x" }]] as const) {
+    assert.equal(judgeLocked(tool, input as Record<string, unknown>).kind, "deny", tool);
+  }
 });

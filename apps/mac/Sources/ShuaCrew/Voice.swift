@@ -24,6 +24,13 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     var held = false
 
     private let synth = AVSpeechSynthesizer()
+    /// The natural voice; the Mac's own speech only covers for it while it's warming up or if it isn't installed.
+    let neural = NeuralVoice()
+    /// Off: always the Mac voice.
+    static var natural: Bool {
+        get { UserDefaults.standard.object(forKey: "shua.naturalVoice") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "shua.naturalVoice") }
+    }
     private var pending = ""
     private var queued = 0
     var muted = UserDefaults.standard.bool(forKey: "shua.muted")
@@ -31,6 +38,16 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     override init() {
         super.init()
         synth.delegate = self
+        neural.onBusy = { [weak self] _ in self?.updateSpeaking() }
+        if Self.natural { neural.start() }
+    }
+
+    private var wasSpeaking = false
+    private func updateSpeaking() {
+        let now = speaking
+        guard now != wasSpeaking else { return }
+        wasSpeaking = now
+        onSpeaking?(now)
     }
 
     // MARK: listening
@@ -160,28 +177,42 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        if Self.natural && neural.ready {
+            neural.say(clean)
+            return
+        }
         let u = AVSpeechUtterance(string: clean)
         u.voice = voice
         u.rate = 0.53
         u.prefersAssistiveTechnologySettings = false
         queued += 1
-        if queued == 1 { onSpeaking?(true) }
+        updateSpeaking()
         synth.speak(u)
     }
 
     func stopSpeaking() {
         pending = ""
+        neural.hush()
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        if queued > 0 { queued = 0; onSpeaking?(false) }
+        queued = 0
+        updateSpeaking()
     }
 
-    var speaking: Bool { queued > 0 }
+    var speaking: Bool { queued > 0 || neural.busy }
+
+    /// A short line in the chosen voice, to hear it.
+    func sample() {
+        stopSpeaking()
+        let saved = muted; muted = false
+        say("Hey, I'm Shua. This is how I sound.")
+        muted = saved
+    }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
             guard self.queued > 0 else { return }
             self.queued -= 1
-            if self.queued == 0 { self.onSpeaking?(false) }
+            self.updateSpeaking()
         }
     }
 }

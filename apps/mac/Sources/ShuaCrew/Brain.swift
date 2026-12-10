@@ -128,12 +128,16 @@ final class Brain {
     }
 
     /// Ask Shua. Events arrive on the main actor as they stream; a new ask cancels the one before it.
-    func ask(_ text: String, image: String? = nil, voice: Bool = false, onEvent: @escaping @MainActor (Event) -> Void) {
+    func ask(_ text: String, image: String? = nil, voice: Bool = false, locked: Bool = false, onEvent: @escaping @MainActor (Event) -> Void) {
         current?.cancel()
         let front = NSWorkspace.shared.frontmostApplication
         var body: [String: Any] = ["text": text, "voice": voice]
-        if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier { body["app"] = front.localizedName ?? "" }
-        if let image { body["image"] = image }
+        if locked {
+            body["locked"] = true // no screen, no front app: Shua answers, searches, and runs music and volume only
+        } else {
+            if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier { body["app"] = front.localizedName ?? "" }
+            if let image { body["image"] = image }
+        }
         current = Task { [weak self] in
             guard let self else { return }
             await self.untilReady()

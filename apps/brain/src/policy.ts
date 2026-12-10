@@ -87,3 +87,14 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
   }
   return { kind: "allow" };
 }
+
+/**
+ * While the Mac is locked, anyone standing at it can talk to Shua. So Shua may answer, look things up on the web and
+ * run the music and volume, and nothing else: no files, commands, apps, screen, clicks, messages or settings.
+ */
+export function judgeLocked(tool: string, input: Record<string, unknown>): Verdict {
+  const name = tool.replace(/^mcp__mac__/, "");
+  if (name === "media" || name === "WebSearch") return { kind: "allow" };
+  if (name === "system" && /^(volume|mute)$/.test(String(input.action ?? ""))) return { kind: "allow" };
+  return { kind: "deny", reason: "The Mac is locked, so Shua can only answer, look things up, and control music and volume. Say that, and that it can do the rest once the Mac is unlocked." };
+}

@@ -112,7 +112,11 @@ final class NotchController {
         }) { monitors.append(l) }
     }
 
+    /// Snapshots hold the notch still: the pointer and clicks don't change its state while they run.
+    var frozen = false
+
     private func pointerMoved() {
+        if frozen { return }
         let p = NSEvent.mouseLocation
         let inside = shapeRect(margin: model.mode == .rest ? 6 : 2).contains(p)
         panel.ignoresMouseEvents = !inside
@@ -140,7 +144,7 @@ final class NotchController {
     }
 
     private func clickedOutside() {
-        guard model.mode == .open, !shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
+        guard !frozen, model.mode == .open, !shapeRect(margin: 4).contains(NSEvent.mouseLocation) else { return }
         if model.turns.last?.confirm != nil { return } // a question is waiting for you: keep it on screen
         close()
     }
@@ -300,7 +304,7 @@ final class NotchController {
         if voice.listening { voice.finish(); return }
         if model.activity == .speaking { voice.stopSpeaking(); return }
         collapseTimer?.cancel()
-        if model.mode == .rest { set(.peek) }
+        if model.mode == .rest && !model.locked { set(.peek) }
         model.heard = ""
         model.activity = .listening
         voice.listen()
@@ -311,10 +315,13 @@ final class NotchController {
         collapseTimer?.cancel()
         voice.stopSpeaking()
         spokenTurn = spoken
-        if model.mode != .open { openPanel() }
-        let looking = model.eye
+        let locked = model.locked
+        if model.mode != .open && !locked { openPanel() }
+        let looking = model.eye && !locked
         withAnimation(Theme.spring) {
-            model.turns.append(NotchModel.Turn(asked: text, spoken: spoken, looked: looking))
+            var turn = NotchModel.Turn(asked: text, spoken: spoken, looked: looking)
+            turn.onLock = locked
+            model.turns.append(turn)
             if model.turns.count > 30 { model.turns.removeFirst(model.turns.count - 30) }
         }
         model.activity = .thinking(looking ? "Looking at your screen" : "Thinking")
@@ -324,7 +331,7 @@ final class NotchController {
                 let look = await actions.act("look", [:])
                 image = look["image"] as? String
             }
-            brain.ask(text, image: image, voice: spoken) { [weak self] event in self?.handle(event) }
+            brain.ask(text, image: image, voice: spoken, locked: locked) { [weak self] event in self?.handle(event) }
         }
     }
 
@@ -404,7 +411,7 @@ final class NotchController {
             }
             var playing = NotchModel.Playing(title: title, artist: artist, app: now["app"] as? String ?? "",
                                              playing: now["playing"] as? Bool ?? false, art: art)
-            playing.tint = sameTrack && model.playing?.art != nil ? model.playing!.tint : art.map(Theme.tint(of:)) ?? Theme.amber
+            playing.tint = sameTrack && model.playing?.art != nil ? model.playing!.tint : art.map(Theme.tint(of:)) ?? Theme.accent
             playing.position = now["position"] as? Double ?? 0
             playing.duration = now["duration"] as? Double ?? 0
             if !sameTrack { model.loved = false }
@@ -420,13 +427,31 @@ final class NotchController {
             let item = ClosureItem(title: title, key: key, action)
             menu.addItem(item)
         }
-        add("Talk to Shua   ⌃⌥Space") { [weak self] in self?.talk() }
+        add("Talk to Shua   hold ⌃⌥") { [weak self] in self?.talk() }
         add("Type to Shua   ⌥Space") { [weak self] in self?.openPanel() }
         add("New conversation") { [weak self] in self?.model.newChat() }
         menu.addItem(.separator())
         let muted = ClosureItem(title: "Speak replies", key: "") { [weak self] in self?.model.muted.toggle() }
         muted.state = model.muted ? .off : .on
         menu.addItem(muted)
+        let voices = NSMenu()
+        for v in NeuralVoice.voices {
+            let item = ClosureItem(title: "\(v.name)  ·  \(v.note)", key: "") { [weak self] in
+                guard let self else { return }
+                NeuralVoice.speaker = v.id
+                if !Voice.natural { Voice.natural = true; if !self.voice.neural.ready { self.voice.neural.start() } }
+                self.voice.sample()
+            }
+            item.state = Voice.natural && NeuralVoice.speaker == v.id ? .on : .off
+            voices.addItem(item)
+        }
+        voices.addItem(.separator())
+        let basic = ClosureItem(title: "Mac voice (basic)", key: "") { [weak self] in Voice.natural = false; self?.voice.sample() }
+        basic.state = Voice.natural ? .off : .on
+        voices.addItem(basic)
+        let voiceItem = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
+        voiceItem.submenu = voices
+        menu.addItem(voiceItem)
         let eye = ClosureItem(title: "Always include my screen", key: "") { [weak self] in self?.model.eye.toggle() }
         eye.state = model.eye ? .on : .off
         menu.addItem(eye)

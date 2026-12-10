@@ -18,8 +18,8 @@ struct ShuaFace: View {
         ZStack {
             Capsule()
                 .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.07)], startPoint: .top, endPoint: .bottom))
-                .overlay(Capsule().strokeBorder(Theme.amber.opacity(activity == .idle ? 0.18 : 0.55), lineWidth: 0.8))
-                .shadow(color: Theme.ember.opacity(activity == .idle ? 0 : 0.55), radius: activity == .idle ? 0 : 6)
+                .overlay(Capsule().strokeBorder(Theme.accent.opacity(activity == .idle ? 0.18 : 0.55), lineWidth: 0.8))
+                .shadow(color: Theme.deep.opacity(activity == .idle ? 0 : 0.55), radius: activity == .idle ? 0 : 6)
             HStack(spacing: size * 0.2) {
                 eye(open)
                 eye(open)
@@ -42,7 +42,7 @@ struct ShuaFace: View {
         Capsule()
             .fill(Theme.glow)
             .frame(width: size * 0.22, height: blink ? size * 0.04 : size * 0.26 * open)
-            .shadow(color: Theme.amber.opacity(0.9), radius: 3)
+            .shadow(color: Theme.accent.opacity(0.9), radius: 3)
             .animation(.easeOut(duration: 0.09), value: blink)
             .animation(.easeOut(duration: 0.08), value: open)
     }
@@ -92,8 +92,8 @@ struct NotchView: View {
         let size = m.size
         let shape = NotchShape(top: m.mode == .rest ? 6 : 12, bottom: m.bottomRadius)
         ZStack(alignment: .top) {
-            shape
-                .fill(Color.black)
+            Glass(frosted: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1))
+                .clipShape(shape)
                 .overlay {
                     // The cover's colour, glowing up softly from below while music shows.
                     if m.mode != .rest, let p = m.playing {
@@ -103,8 +103,9 @@ struct NotchView: View {
                             .transition(.opacity)
                     }
                 }
-                .overlay(shape.stroke(Color.white.opacity(m.mode == .rest ? 0 : 0.06), lineWidth: 1))
+                .overlay(shape.stroke(Theme.rim, lineWidth: 1).opacity(m.mode == .rest ? 0 : 1))
                 .shadow(color: .black.opacity(m.mode == .rest ? 0 : 0.55), radius: 22, y: 10)
+                .shadow(color: Theme.deep.opacity(m.mode == .rest ? 0 : 0.14), radius: 26, y: 12)
             VStack(spacing: 0) {
                 header
                     .frame(height: m.notch.height)
@@ -166,6 +167,43 @@ struct NotchView: View {
         }
         .padding(.top, 1)
     }
+}
+
+/// Dark frosted glass: the desktop blurred behind it, smoked nearly black, with a cool blue sheen. The strip level with
+/// the camera stays solid black so the shape still melts into the hardware notch.
+struct Glass: View {
+    var frosted: Bool
+    var solidTop: CGFloat
+    var body: some View {
+        ZStack {
+            Color.black
+            if frosted {
+                Frost().transition(.opacity)
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: min(0.9, solidTop)),
+                    .init(color: .black.opacity(0.66), location: min(0.95, solidTop + 0.22)),
+                    .init(color: Color(red: 0.01, green: 0.02, blue: 0.06).opacity(0.80), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Theme.deep.opacity(0.20), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 340)
+                RadialGradient(colors: [Theme.accent.opacity(0.08), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
+            }
+        }
+    }
+}
+
+/// The system's behind-window blur.
+struct Frost: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = material
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.appearance = NSAppearance(named: .darkAqua)
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 /// Buttons that give under your finger: a quick squash and spring back.
@@ -262,7 +300,7 @@ struct PeekCard: View {
             Spacer(minLength: 8)
             Button(action: m.open) {
                 HStack(spacing: 8) {
-                    Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.amber)
+                    Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
                     Text("Ask Shua").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.ink)
                     Text("⌥Space").font(Theme.font(10.5, .medium)).foregroundStyle(Theme.dim)
                 }
@@ -274,7 +312,7 @@ struct PeekCard: View {
             Button(action: m.talk) {
                 Image(systemName: "waveform").font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
                     .frame(width: 34, height: 34).background(Circle().fill(Theme.glow))
-                    .shadow(color: Theme.ember.opacity(0.5), radius: 8)
+                    .shadow(color: Theme.deep.opacity(0.5), radius: 8)
             }
             .buttonStyle(PressStyle()).help("Talk (or hold ⌃⌥)")
         }
@@ -420,7 +458,7 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.amber)
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.accent)
                 Text(text).font(Theme.font(12, .medium)).foregroundStyle(Theme.ink.opacity(0.9)).lineLimit(1)
             }
             .padding(.horizontal, 11).frame(height: 28)
@@ -466,8 +504,8 @@ struct TurnView: View {
             HStack {
                 Spacer(minLength: 60)
                 HStack(spacing: 6) {
-                    if turn.spoken { Image(systemName: "waveform").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.amber) }
-                    if turn.looked { Image(systemName: "eye.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.amber) }
+                    if turn.spoken { Image(systemName: "waveform").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent) }
+                    if turn.looked { Image(systemName: "eye.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent) }
                     Text(turn.asked).font(Theme.font(13, .medium)).foregroundStyle(Theme.ink).textSelection(.enabled)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
@@ -498,12 +536,12 @@ struct FlowSteps: View {
             ForEach(Array(steps.suffix(4).enumerated()), id: \.offset) { i, step in
                 let live = step == active && i == min(steps.count, 4) - 1
                 HStack(spacing: 5) {
-                    if live { ProgressView().controlSize(.mini).tint(Theme.amber) }
-                    else { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.amber.opacity(0.85)) }
+                    if live { ProgressView().controlSize(.mini).tint(Theme.accent) }
+                    else { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.accent.opacity(0.85)) }
                     Text(step).font(Theme.font(11, .medium)).foregroundStyle(live ? Theme.ink : Theme.dim).lineLimit(1)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Capsule().fill(live ? Theme.amber.opacity(0.14) : Theme.faint))
+                .background(Capsule().fill(live ? Theme.accent.opacity(0.14) : Theme.faint))
             }
         }
     }
@@ -515,7 +553,7 @@ struct Thinking: View {
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { i in
-                    Circle().fill(Theme.amber).frame(width: 6, height: 6)
+                    Circle().fill(Theme.accent).frame(width: 6, height: 6)
                         .opacity(0.3 + 0.7 * max(0, sin(t * 5 - Double(i) * 0.8)))
                 }
             }
@@ -530,7 +568,7 @@ struct ConfirmCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.amber)
+                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.accent)
                 Text("Shua wants to \(confirm.reason)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
             }
             if !confirm.detail.isEmpty {
@@ -546,8 +584,8 @@ struct ConfirmCard: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.amber.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.amber.opacity(0.45), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.accent.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.accent.opacity(0.45), lineWidth: 1))
     }
 }
 
@@ -572,7 +610,7 @@ struct InputBar: View {
             Button { m.eye.toggle() } label: {
                 Image(systemName: m.eye ? "eye.fill" : "eye.slash")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(m.eye ? Theme.amber : Theme.dim)
+                    .foregroundStyle(m.eye ? Theme.accent : Theme.dim)
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
@@ -603,7 +641,7 @@ struct InputBar: View {
                 ZStack {
                     Circle().fill(m.activity == .listening ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Color.white.opacity(0.12)))
                     if m.activity == .listening {
-                        Circle().strokeBorder(Theme.amber.opacity(0.6), lineWidth: 2).scaleEffect(1 + CGFloat(m.level) * 0.45)
+                        Circle().strokeBorder(Theme.accent.opacity(0.6), lineWidth: 2).scaleEffect(1 + CGFloat(m.level) * 0.45)
                     }
                     Image(systemName: m.activity == .listening ? "waveform" : "mic.fill")
                         .font(.system(size: 12.5, weight: .bold))
@@ -622,7 +660,7 @@ struct InputBar: View {
         }
         .padding(.leading, 6).padding(.trailing, 6).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(focused ? Theme.amber.opacity(0.35) : Theme.line, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(focused ? Theme.accent.opacity(0.35) : Theme.line, lineWidth: 1))
         .animation(Theme.spring, value: m.input.isEmpty)
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focused = true } }
         .onChange(of: m.mode) { _, mode in if mode == .open { focused = true } }

@@ -14,6 +14,10 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   in-process `mac` tools that call the action server, plus Bash/Read/Write/Edit/Web tools. `policy.ts` decides what runs
   on its own, what waits for a yes in the notch, and what is refused. The app spawns it as a child, so it shares the
   app's macOS permissions.
+- `apps/speech/kokoro_worker.py`: Shua's natural voice (Kokoro-82M on MLX), spawned by `NeuralVoice` with the runtime
+  and model already installed in `~/.shuacrew/speech/installed`; falls back to the Mac voice if they're missing.
+- Lock screen: questions asked there run in the brain's locked mode (`judgeLocked`, enforced in a PreToolUse hook for
+  every tool): answers, web search, music and volume only.
 - Claude account: `~/.shuacrew/claude-accounts/2` (the owner's personal plan) via `CLAUDE_CONFIG_DIR`; model
   `claude-opus-5-5` at effort `low` (override with the `shua.model` default or `SHUA_MODEL`).
 

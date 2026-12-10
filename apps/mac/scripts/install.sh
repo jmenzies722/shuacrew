@@ -26,6 +26,10 @@ mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp "$BIN" "$STAGE/Contents/MacOS/ShuaCrew"
 cp Resources/AppIcon.icns "$STAGE/Contents/Resources/"
 
+# Shua's voice: the Kokoro worker script (its Python runtime and model live in ~/.shuacrew/speech/installed).
+mkdir -p "$STAGE/Contents/Resources/speech"
+cp "$ROOT/apps/speech/kokoro_worker.py" "$STAGE/Contents/Resources/speech/"
+
 # The brain: source plus a flat, self-contained node_modules (no links back into this checkout).
 BRAIN="$STAGE/Contents/Resources/brain"
 (cd "$ROOT" && pnpm --filter @shuacrew/brain deploy --prod --legacy --config.node-linker=hoisted "$BRAIN" >/dev/null)

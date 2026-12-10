@@ -20,13 +20,15 @@ final class NotchModel: ObservableObject {
         var failed: String?
         var done = false
         var ms: Int?
+        /// Asked from the lock screen (the lock card shows it; Shua could only answer, search, and run music then).
+        var onLock = false
     }
     struct Playing: Equatable {
         var title: String, artist: String, app: String
         var playing: Bool
         var art: NSImage?
         /// The cover's average colour, brightened: tints the bars, the scrubber and the glow behind the card.
-        var tint: Color = Theme.amber
+        var tint: Color = Theme.accent
         var position: Double = 0
         var duration: Double = 0
         /// When `position` was read; the elapsed time runs on from here while it plays.
@@ -55,6 +57,8 @@ final class NotchModel: ObservableObject {
     /// Height of the conversation's content, measured by the view; the open panel grows to fit it, up to a cap.
     @Published var talkHeight: CGFloat = 0
     @Published var loved = false
+    /// The Mac is locked: questions go to Shua in its locked mode, and the lock card is where they show.
+    @Published var locked = false
 
     // Calls into the controller.
     var submit: (String) -> Void = { _ in }
@@ -103,9 +107,12 @@ final class NotchModel: ObservableObject {
 // MARK: - Look
 
 enum Theme {
-    static let amber = Color(red: 1.0, green: 0.71, blue: 0.28)
-    static let ember = Color(red: 1.0, green: 0.48, blue: 0.10)
-    static let glow = LinearGradient(colors: [amber, ember], startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// Electric blue on black: the accent (eyes, glows, buttons) and its deeper indigo partner.
+    static let accent = Color(red: 0.40, green: 0.70, blue: 1.0)
+    static let deep = Color(red: 0.25, green: 0.36, blue: 1.0)
+    static let glow = LinearGradient(colors: [accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// The glass edge: light catching the top, fading to a blue hint at the bottom.
+    static let rim = LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.05), accent.opacity(0.22)], startPoint: .top, endPoint: .bottom)
     static let ink = Color.white
     static let dim = Color.white.opacity(0.55)
     static let faint = Color.white.opacity(0.08)
@@ -122,17 +129,17 @@ enum Theme {
     /// The average colour of an image, lifted so it reads on black.
     static func tint(of image: NSImage) -> Color {
         var rect = NSRect(origin: .zero, size: image.size)
-        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return amber }
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return accent }
         var px = [UInt8](repeating: 0, count: 4)
         guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return amber }
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return accent }
         ctx.interpolationQuality = .medium
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let c = NSColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
         var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
-        // Grey covers (black-and-white art) keep Shua's amber; colour covers get their own hue, bright and rich.
-        if sat < 0.12 { return amber }
+        // Grey covers (black-and-white art) keep Shua's blue; colour covers get their own hue, bright and rich.
+        if sat < 0.12 { return accent }
         return Color(nsColor: NSColor(hue: h, saturation: min(1, max(0.45, sat * 1.25)), brightness: max(0.85, b), alpha: 1))
     }
 }

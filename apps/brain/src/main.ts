@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { judge } from "./policy.ts";
+import { judge, judgeLocked } from "./policy.ts";
 
 const PORT = Number(process.env.SHUA_PORT ?? 7460);
 const TOKEN = process.env.SHUA_TOKEN ?? "";
@@ -159,6 +159,8 @@ class Conversation {
   private wake?: () => void;
   private q?: Query;
   private turn?: Turn;
+  /** This turn came from the lock screen: only answers, web search, music and volume. */
+  private locked = false;
   private session = "";
   private confirms = new Map<string, (ok: boolean) => void>();
   private ready = false;
@@ -195,6 +197,20 @@ class Conversation {
         env,
         disallowedTools: ["Task", "Agent", "TodoWrite", "NotebookEdit", "ExitPlanMode", "AskUserQuestion"],
         canUseTool: (name, input) => this.permit(name, input),
+        // Every tool passes here first, including ones the CLI would approve on its own (Read, Glob…): refusals (the
+        // lock screen, terminal windows, disk wipes) hold for all of them, and every call is logged.
+        hooks: {
+          PreToolUse: [{
+            hooks: [async (input) => {
+              if (input.hook_event_name !== "PreToolUse") return {};
+              const args = (input.tool_input ?? {}) as Record<string, unknown>;
+              const verdict = this.locked ? judgeLocked(input.tool_name, args) : judge(input.tool_name, args);
+              log(`tool ${input.tool_name.replace(/^mcp__mac__/, "")} → ${verdict.kind}${this.locked ? " (locked)" : ""}`, JSON.stringify(args).slice(0, 160));
+              if (verdict.kind !== "deny") return {};
+              return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } };
+            }],
+          }],
+        },
       },
     });
     void this.pump(this.q);
@@ -242,8 +258,7 @@ class Conversation {
   }
 
   private async permit(name: string, input: Record<string, unknown>): Promise<PermissionResult> {
-    const verdict = judge(name, input);
-    log(`tool ${name.replace(/^mcp__mac__/, "")} → ${verdict.kind}`, JSON.stringify(input).slice(0, 160));
+    const verdict = this.locked ? judgeLocked(name, input) : judge(name, input);
     if (verdict.kind === "allow") return { behavior: "allow", updatedInput: input };
     if (verdict.kind === "deny") return { behavior: "deny", message: verdict.reason };
     const id = Math.random().toString(36).slice(2, 10);
@@ -267,9 +282,10 @@ class Conversation {
   get busy() { return !!this.turn; }
   get warm() { return this.ready; }
 
-  ask(content: SDKUserMessage["message"]["content"], turn: Turn) {
+  ask(content: SDKUserMessage["message"]["content"], turn: Turn, locked = false) {
     if (!this.q) this.start();
     this.turn = turn;
+    this.locked = locked;
     this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: this.session });
     this.wake?.();
   }
@@ -326,9 +342,12 @@ const server = http.createServer(async (req, res) => {
       const said = String(b.text ?? "").trim();
       if (!said) return json(400, { ok: false, message: "empty" });
       if (brain.busy) await brain.stop();
-      const context = [`[${stamp()}`, b.app ? ` · front app: ${b.app}` : "", b.window ? ` · window: ${b.window}` : "", b.voice ? " · spoken" : "", "]"].join("");
+      const locked = b.locked === true;
+      const context = locked
+        ? `[${stamp()} · spoken on the LOCK SCREEN: the Mac is locked, so you may only answer, search the web, and control music and volume]`
+        : [`[${stamp()}`, b.app ? ` · front app: ${b.app}` : "", b.window ? ` · window: ${b.window}` : "", b.voice ? " · spoken" : "", "]"].join("");
       const content: Array<Record<string, unknown>> = [];
-      if (typeof b.image === "string" && b.image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.image } });
+      if (!locked && typeof b.image === "string" && b.image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.image } });
       content.push({ type: "text", text: `${context}\n${said}` });
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const t0 = Date.now();
@@ -341,7 +360,7 @@ const server = http.createServer(async (req, res) => {
       };
       const done = () => { if (open) { open = false; res.end(); log(`turn ${Date.now() - t0} ms`); } };
       req.on("close", () => { open = false; });
-      brain.ask(content as SDKUserMessage["message"]["content"], { send, done });
+      brain.ask(content as SDKUserMessage["message"]["content"], { send, done }, locked);
       return;
     }
     json(404, { ok: false });

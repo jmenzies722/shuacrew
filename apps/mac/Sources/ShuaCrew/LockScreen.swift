@@ -3,12 +3,12 @@ import EventKit
 import IOKit.ps
 import SwiftUI
 
-/// A card on the lock screen: what's playing (with controls), your next event, and the battery.
+/// A card on the lock screen: what's playing (cover, scrubber, controls), Shua to talk to, your next event, the battery.
 ///
 /// macOS has no public API for drawing over the lock screen. Like other notch apps, this moves one small window into
 /// a SkyLight space with a level above the lock screen (private API, looked up at runtime, so if a macOS update
-/// removes it the card simply doesn't appear). The card is read-only apart from the music buttons: nothing on it can
-/// open the Mac, reach files, or talk to Shua while you're locked.
+/// removes it the card simply doesn't appear). Shua listens from here, but in its locked mode: it can answer, search
+/// the web, and run music and volume, nothing that reaches your files, apps, screen or messages.
 @MainActor
 final class LockScreen {
     private let notch: NotchModel
@@ -35,10 +35,12 @@ final class LockScreen {
 
     private func locked() {
         guard Self.enabled else { return }
+        notch.locked = true
         refresh()
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
-        let size = CGSize(width: 380, height: 150)
-        let frame = NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.minY + screen.frame.height * 0.5 - size.height / 2, width: size.width, height: size.height)
+        // A tall transparent canvas; the card sits at its top and grows down as Shua answers.
+        let size = CGSize(width: LockCard.width + 40, height: 440)
+        let frame = NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.minY + screen.frame.height * 0.66 - size.height, width: size.width, height: size.height)
         let p = panel ?? makePanel()
         p.setFrame(frame, display: true)
         p.orderFrontRegardless()
@@ -51,6 +53,7 @@ final class LockScreen {
     }
 
     private func unlocked() {
+        notch.locked = false
         panel?.orderOut(nil)
     }
 
@@ -61,10 +64,7 @@ final class LockScreen {
         p.backgroundColor = .clear
         p.hasShadow = false
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        let host = NSHostingView(rootView: LockCard(model: model, notch: notch) { [weak self] command in
-            Task.detached { _ = SparkHands.media(["command": command]) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.refresh() }
-        })
+        let host = NSHostingView(rootView: LockCard(model: model, notch: notch))
         host.sizingOptions = []
         p.contentView = host
         panel = p
@@ -84,59 +84,138 @@ final class LockModel: ObservableObject {
 }
 
 struct LockCard: View {
+    static let width: CGFloat = 400
     @ObservedObject var model: LockModel
     @ObservedObject var notch: NotchModel
-    var media: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
-            if let p = notch.playing {
-                HStack(spacing: 12) {
-                    Group {
-                        if let art = p.art { Image(nsImage: art).resizable().aspectRatio(contentMode: .fill) }
-                        else { ZStack { Theme.faint; Image(systemName: "music.note").foregroundStyle(Theme.dim) } }
-                    }
-                    .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.title).font(Theme.font(14, .semibold)).foregroundStyle(.white).lineLimit(1)
-                        Text(p.artist).font(Theme.font(12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Control(symbol: "backward.fill", size: 14, help: "Previous") { media("previous") }
-                    Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 19, width: 38, help: p.playing ? "Pause" : "Play") { media("toggle") }
-                    Control(symbol: "forward.fill", size: 14, help: "Next") { media("next") }
-                }
-            }
-            HStack(spacing: 10) {
-                ShuaFace(activity: .idle, level: 0, size: 15)
-                if let next = model.next {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(next.title).font(Theme.font(13, .semibold)).foregroundStyle(.white).lineLimit(1)
-                        Text(next.when, format: .relative(presentation: .named)).font(Theme.font(11)).foregroundStyle(.white.opacity(0.6))
-                    }
-                } else {
-                    Text("Nothing else on your calendar today").font(Theme.font(12.5, .medium)).foregroundStyle(.white.opacity(0.75))
+        VStack(spacing: 16) {
+            if let p = notch.playing { player(p) }
+            ask
+            footer
+        }
+        .padding(20)
+        .frame(width: Self.width)
+        .background(glass)
+        .environment(\.colorScheme, .dark)
+        .animation(Theme.spring, value: notch.turns.last?.reply)
+        .animation(Theme.spring, value: notch.activity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 4)
+    }
+
+    private var glass: some View {
+        let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+        return ZStack {
+            Frost(material: .hudWindow)
+            Color(red: 0.01, green: 0.02, blue: 0.06).opacity(0.62)
+            RadialGradient(colors: [(notch.playing?.tint ?? Theme.accent).opacity(0.30), .clear], center: .topLeading, startRadius: 0, endRadius: 320)
+            RadialGradient(colors: [Theme.deep.opacity(0.28), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 300)
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.rim, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
+    }
+
+    private func player(_ p: NotchModel.Playing) -> some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                CoverArt(image: p.art, size: 68, radius: 15)
+                    .shadow(color: p.tint.opacity(0.55), radius: 16, y: 4)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(p.title).font(Theme.font(16, .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(p.artist).font(Theme.font(13, .medium)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
+                    Label(p.app, systemImage: p.app == "Spotify" ? "dot.radiowaves.left.and.right" : "music.note")
+                        .font(Theme.font(10.5, .semibold)).foregroundStyle(p.tint.opacity(0.9))
                 }
                 Spacer(minLength: 0)
-                if let b = model.battery {
-                    HStack(spacing: 4) {
-                        Image(systemName: b.charging ? "battery.100percent.bolt" : b.percent > 60 ? "battery.75percent" : b.percent > 25 ? "battery.50percent" : "battery.25percent")
-                        Text("\(b.percent)%").monospacedDigit()
-                    }
-                    .font(Theme.font(12, .medium)).foregroundStyle(b.percent <= 20 && !b.charging ? Color.orange : .white.opacity(0.8))
+                if p.app == "Music" {
+                    Control(symbol: notch.loved ? "heart.fill" : "heart", size: 15, tint: notch.loved ? p.tint : .white.opacity(0.6), help: "Favourite") { notch.media("love") }
                 }
             }
+            Scrubber(p: p, seek: notch.seek)
+            HStack(spacing: 30) {
+                Control(symbol: "backward.fill", size: 18, width: 40, help: "Previous") { notch.media("previous") }
+                Button { notch.media("toggle") } label: {
+                    Image(systemName: p.playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(.white)
+                        .frame(width: 56, height: 56)
+                        .background(Circle().fill(Color.white.opacity(0.12)))
+                        .overlay(Circle().strokeBorder(Theme.rim, lineWidth: 1))
+                }
+                .buttonStyle(PressStyle())
+                Control(symbol: "forward.fill", size: 18, width: 40, help: "Next") { notch.media("next") }
+            }
         }
-        .padding(16)
-        .frame(width: 380)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(.black.opacity(0.62))
-                .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-        .environment(\.colorScheme, .dark)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Talk to Shua from the lock screen: what it heard, what it's doing, and its answer, right here.
+    private var ask: some View {
+        let turn = notch.turns.last.flatMap { $0.onLock ? $0 : nil }
+        let listening = notch.activity == .listening
+        let thinking: Bool = { if case .thinking = notch.activity { return true } else { return false } }()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ShuaFace(activity: notch.activity, level: notch.level, size: 22)
+                Group {
+                    if listening {
+                        Text(notch.heard.isEmpty ? "Listening…" : notch.heard).foregroundStyle(notch.heard.isEmpty ? .white.opacity(0.6) : .white)
+                    } else if thinking {
+                        Text(turn?.asked ?? "Thinking…").foregroundStyle(.white.opacity(0.75))
+                    } else if let turn, !turn.reply.isEmpty {
+                        Text(turn.asked).foregroundStyle(.white.opacity(0.6))
+                    } else {
+                        Text("Ask Shua anything").foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                .font(Theme.font(13.5, .medium)).lineLimit(1).truncationMode(.head)
+                Spacer(minLength: 6)
+                Button(action: notch.talk) {
+                    Image(systemName: listening ? "waveform" : "mic.fill")
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        .symbolEffect(.variableColor.iterative, isActive: listening)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(Theme.glow))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+                        .shadow(color: Theme.accent.opacity(0.6), radius: listening ? 14 : 8)
+                        .scaleEffect(listening ? 1 + CGFloat(notch.level) * 0.18 : 1)
+                }
+                .buttonStyle(PressStyle()).help(listening ? "Done" : "Talk to Shua")
+            }
+            if let turn, !turn.reply.isEmpty {
+                Text(LocalizedStringKey(turn.reply)).font(Theme.font(14)).foregroundStyle(.white.opacity(0.94))
+                    .lineSpacing(2).lineLimit(6).fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if thinking {
+                Thinking().transition(.opacity)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "calendar").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+            if let next = model.next {
+                Text(next.title).font(Theme.font(12, .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(next.when, format: .relative(presentation: .named)).font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.6))
+            } else {
+                Text("Nothing else today").font(Theme.font(12, .medium)).foregroundStyle(.white.opacity(0.7))
+            }
+            Spacer(minLength: 0)
+            if let b = model.battery {
+                HStack(spacing: 4) {
+                    Image(systemName: b.charging ? "battery.100percent.bolt" : b.percent > 60 ? "battery.75percent" : b.percent > 25 ? "battery.50percent" : "battery.25percent")
+                    Text("\(b.percent)%").monospacedDigit()
+                }
+                .font(Theme.font(12, .medium)).foregroundStyle(b.percent <= 20 && !b.charging ? Color.orange : .white.opacity(0.8))
+            }
+        }
+        .padding(.horizontal, 4)
     }
 }
 
