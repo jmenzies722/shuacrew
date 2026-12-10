@@ -112,6 +112,9 @@ extension Snapshots {
         let heard = await notch.waveCheck()
         Log.line("wave rehearsal: speaking state seen \(heard.spoke), loudest voice level \(String(format: "%.2f", heard.loudest)), ear showed bars \(heard.live)")
         await snap(notch, "\(base)-speaking-real.png")
+        await notch.micCheck()
+        Log.line(await notch.rehearseEars())
+        Log.line(await notch.rehearseMinimal { name in await snap(notch, "\(base)-\(name).png") })
         m.activity = .idle
         // The clipboard history (whatever you've copied since launch; memory only).
         m.turns = []

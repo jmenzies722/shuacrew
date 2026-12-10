@@ -6,6 +6,10 @@ public enum WorkAware {
     /// Why the panel is opening. Only something you did to the notch itself may take the keyboard.
     public enum Opening: Sendable { case youOpenedIt, spokenAsk, nudge, confirm, card }
 
+    /// Whether asking opens the chat. Typed asks always do (you opened it). A spoken ask stays in the notch (just the
+    /// wave) when "keep it minimal" is on, unless Shua's voice is muted: then the chat is the only way to get the answer.
+    public static func opensChat(spoken: Bool, minimal: Bool, muted: Bool) -> Bool { !(spoken && minimal && !muted) }
+
     public static func takesKeyboard(_ why: Opening, enabled: Bool) -> Bool { !enabled || why == .youOpenedIt }
 
     /// The pointer has rested on the notch: is that a wish to peek? Not while a button is down (you're dragging a
