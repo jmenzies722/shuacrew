@@ -103,6 +103,17 @@ final class FrameMeter: NSObject {
         withAnimation(Theme.spring) { m.mode = .rest }
         await pause(1200)
         row("Settle and close", meter.stop())
+        // Nothing moving: what it costs for a finished answer to sit open, and for the notch to sit at rest.
+        withAnimation(Theme.spring) { m.mode = .open }
+        await pause(1500)
+        meter.start()
+        await pause(4000)
+        row("Finished answer, sitting open", meter.stop())
+        withAnimation(Theme.spring) { m.mode = .rest }
+        await pause(1500)
+        meter.start()
+        await pause(4000)
+        row("At rest", meter.stop())
         // Settings open on Home with the notch at rest: what it costs just to have the window up.
         _ = SettingsWindow.shared.snapshotWindow(.home)
         await pause(1500)

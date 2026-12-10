@@ -51,9 +51,11 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(Color.black.opacity(level == .inset ? 0.24 : 0.14))
-                    shape.fill(LinearGradient(colors: [.white.opacity(top), .white.opacity(bottom)], startPoint: .top, endPoint: .bottom))
+                    // Gradients are drawn as plain layers and clipped, never as a gradient-filled shape: a filled shape is
+                    // painted by the processor again at every size, which is every frame while an answer streams in.
+                    LinearGradient(colors: [.white.opacity(top), .white.opacity(bottom)], startPoint: .top, endPoint: .bottom).clipShape(shape)
                     if let tint {
-                        shape.fill(RadialGradient(colors: [tint.opacity(selected ? 0.30 : 0.18), .clear], center: .topLeading, startRadius: 0, endRadius: 260))
+                        RadialGradient(colors: [tint.opacity(selected ? 0.30 : 0.18), .clear], center: .topLeading, startRadius: 0, endRadius: 260).clipShape(shape)
                     }
                     if interactive && hover {
                         GeometryReader { g in
@@ -67,10 +69,11 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
                 .shadow(color: .black.opacity(level == .floating ? 0.38 : 0), radius: 12, y: 5)
             }
             .overlay {
-                shape.strokeBorder(selected
-                    ? AnyShapeStyle(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                    : AnyShapeStyle(LinearGradient(colors: [.white.opacity(hover ? 0.42 : 0.30), .white.opacity(0.12), (tint ?? .white).opacity(tint == nil ? 0.08 : 0.22)], startPoint: .top, endPoint: .bottom)),
-                    lineWidth: selected ? 1.2 : 0.6)
+                (selected
+                    ? LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                    : LinearGradient(colors: [.white.opacity(hover ? 0.42 : 0.30), .white.opacity(0.12), (tint ?? .white).opacity(tint == nil ? 0.08 : 0.22)], startPoint: .top, endPoint: .bottom))
+                    .mask(shape.strokeBorder(lineWidth: selected ? 1.2 : 0.6))
+                    .allowsHitTesting(false)
             }
             .shadow(color: selected ? Theme.accent.opacity(0.28) : .clear, radius: 9)
             .modifier(PointerLight(on: interactive, hover: $hover, point: $point))
@@ -390,10 +393,10 @@ struct Bubble: ViewModifier {
                 .background {
                     ZStack {
                         shape.fill(Color.black.opacity(0.25))
-                        shape.fill(LinearGradient(colors: [Theme.accent.opacity(0.42), Theme.deep.opacity(0.30)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        LinearGradient(colors: [Theme.accent.opacity(0.42), Theme.deep.opacity(0.30)], startPoint: .topLeading, endPoint: .bottomTrailing).clipShape(shape)
                     }
                 }
-                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), Theme.accent.opacity(0.25)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
+                .overlay(LinearGradient(colors: [.white.opacity(0.32), Theme.accent.opacity(0.25)], startPoint: .top, endPoint: .bottom).mask(shape.strokeBorder(lineWidth: 0.6)).allowsHitTesting(false))
         } else {
             content.modifier(GlassSurface(shape: shape, tint: nil, level: .raised))
         }

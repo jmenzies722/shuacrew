@@ -187,12 +187,16 @@ struct NotchView: View {
                 .overlay {
                     // Song-coloured edge: the cover's colour traces the notch's outline and pulses with the beat.
                     if prefs.glowFromArtwork, m.activity == .idle, let p = m.playing, p.playing, m.mode != .listen {
-                        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
-                            let beat = MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate)
-                            shape.stroke(LinearGradient(colors: [p.tint.opacity(0.15), p.tint, p.tint.opacity(0.15)], startPoint: .leading, endPoint: .trailing),
-                                         lineWidth: m.mode == .rest ? 1.1 + 0.8 * beat : 1.2)
-                                .opacity(m.mode == .rest ? 0.35 + 0.6 * beat : 0.55)
-                                .shadow(color: p.tint.opacity(0.6 * beat), radius: 4 * beat)
+                        // The line and its glow are each drawn once; the beat only changes how bright they are. (A line whose
+                        // width and shadow follow the beat is repainted by the processor 30 times a second, all day.)
+                        let line = LinearGradient(colors: [p.tint.opacity(0.15), p.tint, p.tint.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
+                            .mask(shape.stroke(lineWidth: m.mode == .rest ? 1.5 : 1.2))
+                        TimelineView(.animation(minimumInterval: 1 / 30, paused: m.mode != .rest)) { ctx in
+                            let beat = m.mode == .rest ? MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate) : 0
+                            ZStack {
+                                line.opacity(m.mode == .rest ? 0.35 + 0.6 * beat : 0.55)
+                                if m.mode == .rest { line.blur(radius: 3).opacity(0.7 * beat) }
+                            }
                         }
                         // The light lives on the lower edge only: it fades out on the way up, so the notch still
                         // reads as one black piece hanging from the top of the screen, never an outlined box.
@@ -1385,6 +1389,7 @@ struct StreamingText: View {
         private var shown = 0.0
         private var last = 0.0
         @Published var settled = true
+        private var settling = false
         private static let fade = 0.32
         /// The fade runs in a few steps, not one per letter: every see-through run of letters costs a full blend when
         /// the text is drawn, so settled text is opaque and at most this many runs are mid-fade.
@@ -1400,7 +1405,7 @@ struct StreamingText: View {
         func update(_ raw: String, done: Bool, animate: Bool) {
             self.raw = raw; rawDone = done; dirty = true
             if !animate { parse(force: true); shown = Double(chars.count); shownAt = Array(repeating: 0, count: chars.count) }
-            settled = false
+            if settled { settled = false }
         }
 
         /// While words pour in, parsing 20 times a second is plenty: the reveal trails the text by more than that.
@@ -1482,7 +1487,9 @@ struct StreamingText: View {
             }
             kept = kept.filter { $0.key < paras.count }
             if visible >= chars.count, let lastShown = shownAt.last, now - lastShown > Self.fade {
-                DispatchQueue.main.async { self.settled = true }
+                // Only when it changes: publishing "settled" again redraws this view, which lands back here, and the
+                // loop pins a processor core for as long as a finished answer exists.
+                if !settling { settling = true; DispatchQueue.main.async { self.settling = false; if !self.settled { self.settled = true } } }
             }
             return pieces
         }
