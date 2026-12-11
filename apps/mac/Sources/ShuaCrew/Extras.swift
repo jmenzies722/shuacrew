@@ -6,7 +6,9 @@ struct LiveTimer: Equatable {
     var label: String
     var end: Date
     var total: TimeInterval
-    func left(at now: Date) -> TimeInterval { max(0, end.timeIntervalSince(now)) }
+    /// Paused: this much is left, and the clock stands still.
+    var pausedLeft: TimeInterval? = nil
+    func left(at now: Date) -> TimeInterval { pausedLeft ?? max(0, end.timeIntervalSince(now)) }
     func progress(at now: Date) -> Double { total > 0 ? 1 - left(at: now) / total : 1 }
     static func clock(_ seconds: TimeInterval) -> String {
         let s = Int(seconds.rounded(.up))

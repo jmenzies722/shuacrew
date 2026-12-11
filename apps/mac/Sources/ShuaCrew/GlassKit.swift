@@ -198,7 +198,7 @@ struct GlassSwitch: ToggleStyle {
                     .onChanged { _ in if !pressed { pressed = true } }
                     .onEnded { v in
                         pressed = false
-                        if abs(v.translation.width) < 30 && abs(v.translation.height) < 30 { configuration.isOn.toggle() }
+                        if abs(v.translation.width) < 30 && abs(v.translation.height) < 30 { configuration.isOn.toggle(); Feedback.toggle(configuration.isOn) }
                     })
             }
             .opacity(enabled ? 1 : 0.45)
@@ -342,6 +342,9 @@ struct GlassSlider<V: BinaryFloatingPoint>: View {
                 .onChanged { v in
                     dragging = true
                     let f = min(max((v.location.x - knob / 2) / span, 0), 1)
+                    // A tick you feel at every tenth, and at each end.
+                    let was = Double((value - range.lowerBound) / (range.upperBound - range.lowerBound))
+                    if Int(was * 10 + 0.0001) != Int(Double(f) * 10 + 0.0001) { Feedback.detent() }
                     value = range.lowerBound + V(f) * (range.upperBound - range.lowerBound)
                 }
                 .onEnded { _ in dragging = false })
@@ -368,7 +371,7 @@ struct GlassSegments<T: Hashable>: View {
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, o in
                 let on = o.value == selection
-                Button { withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { selection = o.value } } label: {
+                Button { if !on { Feedback.tap() }; withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { selection = o.value } } label: {
                     Text(o.name).font(Theme.font(12, on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.dim)
                         .lineLimit(1).frame(maxWidth: .infinity).frame(height: 24)
                         .background { if on { Color.clear.glassCapsule(tint: Theme.accent, selected: true).matchedGeometryEffect(id: "on", in: space) } }

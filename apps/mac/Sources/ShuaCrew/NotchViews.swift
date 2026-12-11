@@ -469,6 +469,8 @@ struct PressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.90 : 1)
             .brightness(configuration.isPressed ? -0.06 : 0)
             .animation(Theme.snappy, value: configuration.isPressed)
+            // Every button in Shua gives the same small tap under your finger as it goes down.
+            .onChange(of: configuration.isPressed) { _, down in if down { Feedback.press() } }
     }
 }
 
@@ -567,8 +569,14 @@ struct PeekCard: View {
             }
             else {
                 VStack(spacing: 6) {
-                    ForEach(m.activities.suffix(3).reversed()) { a in ActivityRow(a: a, end: { m.endActivity(a.id) }, tap: a.ask.map { q in { m.endActivity(a.id); m.submit(q) } }) }
+                    if let t = m.timer { TimerRow(timer: t, pause: m.pauseTimer, adjust: m.adjustTimer, scrub: m.scrubTimer, stop: m.cancelTimer) }
+                    ForEach(m.activities.suffix(3).reversed()) { a in
+                        ActivityRow(a: a, end: { m.endActivity(a.id) }, tap: a.ask.map { q in { m.endActivity(a.id); m.submit(q) } } ?? (a.path == nil ? nil : { m.openActivity(a, false) }),
+                                    reveal: a.path == nil ? nil : { m.openActivity(a, true) })
+                    }
                     if let p = m.playing { music(p) } else { idle }
+                    // The tiles land a beat after the peek itself: built with it, they cost its first frame ~25 ms.
+                    if m.shelfShown { LateShelf(m: m).padding(.top, 4) }
                 }
             }
         }
@@ -755,14 +763,8 @@ struct QuickActions: View {
                 }
                 .padding(.horizontal, 2)
             }
+            .frame(height: 30)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
-            if let t = m.timer {
-                Button(action: m.cancelTimer) {
-                    HStack(spacing: 5) { TimerRing(timer: t, size: 12); TimerText(timer: t, size: 11.5) }
-                        .padding(.horizontal, 9).frame(height: 28).background(Capsule().fill(Theme.accent.opacity(0.16)))
-                }
-                .buttonStyle(PressStyle()).help("\(t.label): click to cancel")
-            }
             Spacer(minLength: 0)
         }
     }
@@ -1030,6 +1032,7 @@ struct TurnView: View {
                 HStack(spacing: 6) {
                     if turn.spoken { Image(systemName: "waveform").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent) }
                     if turn.looked { Image(systemName: "eye.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent) }
+                    if turn.steered { Image(systemName: "arrow.triangle.turn.up.right.diamond.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent).help("Changed what Shua was doing") }
                     Text(turn.asked).font(Theme.font(13, .medium)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)

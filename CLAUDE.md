@@ -262,3 +262,19 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
 - Settings look (2026-12-10): `Tile` is a solid, saturated tile with a white glyph (System Settings style), not black
   glass with a glow; the sidebar's pages scroll (`pageList`, `pageRow`) so the "Shua is ready" row is never cut off;
   `GlassMenu` (GlassKit) replaces system pop-up buttons; Home's "Try saying" card has its own padding (`Card` has none).
+- Touch everything (2026-12-10, `Touch.swift`, `ShuaCrewCore/Touch.swift`): `Feedback` is the one place for small
+  touch feedback (press/tap/toggle/detent/land/refuse: a haptic plus a quiet tick; silent in snapshot runs);
+  `PressStyle`, `GlassSwitch`, `GlassSlider` (a tick each tenth) and `GlassSegments` call it, so new controls get it
+  for free. The timer is a `TimerRow` in the peek: pause (`LiveTimer.pausedLeft`), ±1 min, drag sideways to set
+  (`TimerScrub`, snapped steps), stop; `NotchController.armTimer` reschedules the end from `timer.end`. Pinned tiles
+  (`Shelf`, `ShelfTile`, `shua.shelf`, four at most, Settings → Notch): up next, weather (Open-Meteo, only if location
+  is already allowed), focus, today, streak, timer; `LateShelf` builds them 0.26 s after the peek lands (built with
+  it they cost its first frame ~25 ms); `SHUACREW_SHELF` overrides the choice in test runs. Downloads rows open the
+  file or show it in Finder (`LiveActivity.path`); a download can't be paused from here (the browser owns it). Lock
+  card `LockControls` (`shua.lockControls`): focus, timer, play/next, voice: all local, nothing goes to the brain.
+  Steering (`Steer.kind`): said or typed while a turn is using tools, "stop" ends it and anything else stops the turn
+  and re-asks with a note to carry on with the change (`steer` in the `/ask` body); background tasks can't be steered.
+  `SHUACREW_SNAPSHOT_STOP=touch` ends the design run after the touch states (~40 s). The `fit-*.png` pictures can't
+  draw scrolling rows (the chips look missing there): judge those from `notch-*.png`.
+- Never import `apps/brain/src/main.ts` to check it (it starts a real brain that reads the Messages thread): use
+  `node --experimental-strip-types --check`.

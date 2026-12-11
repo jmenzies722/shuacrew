@@ -201,6 +201,22 @@ enum Snapshots {
         await shot(notch, "\(base)-peek.png")
         m.playing = nil; await pause(700)
         await shot(notch, "\(base)-peek-idle.png")
+        // Touch: a timer you can pause and set, the pinned tiles, the lock card's quick controls.
+        _ = notch.startTimer(600, "Tea"); await pause(900)
+        await shot(notch, "\(base)-touch-timer.png")
+        notch.pauseTimer(); await pause(1200)
+        let held = m.timer?.left(at: Date()) ?? 0
+        await pause(1200)
+        let still = m.timer?.left(at: Date()) ?? -1
+        await shot(notch, "\(base)-touch-timer-paused.png")
+        notch.setTimer(left: TimerScrub.left(start: held, points: 56)); let scrubbed = m.timer?.left(at: Date()) ?? 0
+        notch.pauseTimer(); await pause(1100)
+        let running = m.timer?.left(at: Date()) ?? 0
+        Log.line("touch rehearsal: paused at \(Int(held)) s, 2.4 s later \(Int(still)) s (\(held == still ? "held" : "MOVED")); dragged 56 pt → \(Int(scrubbed)) s; resumed, 1.1 s later \(String(format: "%.1f", running)) s (\(running < scrubbed && running > scrubbed - 2 ? "counting" : "WRONG")); tiles \(ShelfTile.parse(Prefs.shared.shelf).map(\.rawValue).joined(separator: ","))")
+        m.locked = true; await lockShot(m, to: "\(base)-touch-lock.png"); m.locked = false
+        _ = notch.startTimer(0, nil); await pause(500)
+        // The touch states alone, for a quick look.
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_STOP"] == "touch" { await shot(notch, "\(base)-touch-after.png"); Log.line("design snapshots written (touch only)"); exit(0) }
         withAnimation(Theme.spring) { m.mode = .open }; await pause(900)
         await shot(notch, "\(base)-open.png")
         // A mock answer, streamed the way the brain streams it: steps, sources, words, then cards.

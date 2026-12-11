@@ -1080,8 +1080,12 @@ const server = http.createServer(async (req, res) => {
       if (!locked && typeof b.image === "string" && b.image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.image } });
       const recent = !locked && typeof b.recent === "string" && b.recent ? `\n[what they've been doing lately: ${b.recent.slice(0, 1500)}]` : "";
       const selection = !locked && typeof b.selection === "string" && b.selection.trim() ? `\n[text they have selected in ${b.app || "the front app"}: """${b.selection.slice(0, 4000)}"""]` : "";
+      // Said while you were still working on something: the turn was stopped to hear it. Carry on with that job, adjusted.
+      const steer = !locked && typeof b.steer === "string" && b.steer.trim()
+        ? `\n[They said this while you were still working on: "${b.steer.slice(0, 300)}". It is a change to that job, not a new one. Keep what is already done, do not start over or repeat finished steps, apply the change, and finish the job. Say in a few words what you changed.]`
+        : "";
       const files = !locked && Array.isArray(b.files) && b.files.length ? `\n[files they dropped on the notch: ${b.files.map(String).join(", ")}]` : "";
-      content.push({ type: "text", text: `${context}${recent}${selection}${files}\n${said}` });
+      content.push({ type: "text", text: `${context}${recent}${selection}${files}${steer}\n${said}` });
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const t0 = Date.now();
       let first = 0;

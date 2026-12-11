@@ -21,6 +21,8 @@ struct LiveActivity: Identifiable, Equatable {
     var updated = Date()
     /// Tapping the row asks Shua this.
     var ask: String? = nil
+    /// The file this is about (a download): tapping opens it once it's there, the folder button shows it in Finder.
+    var path: String? = nil
 }
 
 @MainActor
@@ -75,13 +77,13 @@ final class LiveDownloads {
                 if total > done { detail += " · " + Self.eta(Double(total - done) / speed) + " left" }
             }
             let short = progress.map { "\(Int($0 * 100))%" } ?? ByteCountFormatter.string(fromByteCount: done, countStyle: .file).replacingOccurrences(of: " ", with: "")
-            onChange(LiveActivity(id: "download:" + name, symbol: "arrow.down.circle.fill", title: final, detail: detail, short: short, progress: progress, tint: .blue))
+            onChange(LiveActivity(id: "download:" + name, symbol: "arrow.down.circle.fill", title: final, detail: detail, short: short, progress: progress, tint: .blue, path: url.path))
         }
         for gone in Set(known.keys).subtracting(seen) {
             known[gone] = nil
             let final = (gone as NSString).deletingPathExtension
             if fm.fileExists(atPath: folder.appendingPathComponent(final).path) {
-                onChange(LiveActivity(id: "download:" + gone, symbol: "checkmark.circle.fill", title: final, detail: "Downloaded", short: "Done", progress: 1, tint: .green, finished: true))
+                onChange(LiveActivity(id: "download:" + gone, symbol: "checkmark.circle.fill", title: final, detail: "Downloaded · tap to open", short: "Done", progress: 1, tint: .green, finished: true, path: folder.appendingPathComponent(final).path))
             } else {
                 onEnd("download:" + gone) // cancelled
             }
@@ -127,6 +129,7 @@ struct ActivityRow: View {
     var a: LiveActivity
     var end: () -> Void
     var tap: (() -> Void)? = nil
+    var reveal: (() -> Void)? = nil
     var body: some View {
         HStack(spacing: 9) {
             ActivityGlyph(a: a, size: 22)
@@ -136,13 +139,24 @@ struct ActivityRow: View {
             }
             Spacer(minLength: 4)
             Text(a.short).font(Theme.font(12, .semibold)).foregroundStyle(a.tint).monospacedDigit().contentTransition(.numericText())
+            if let reveal {
+                Button { Feedback.tap(); reveal() } label: { Image(systemName: "folder.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(a.tint).frame(width: 22, height: 22).glassCircle(interactive: true) }
+                    .buttonStyle(PressStyle()).help("Show in Finder")
+            }
             Button(action: end) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim) }
                 .buttonStyle(.plain).help("Stop showing this")
         }
         .padding(.horizontal, 9).frame(height: 36)
-        .glass(12, tint: a.tint)
+        .overlay(alignment: .bottomLeading) {
+            // How far along it is, as a line of light along the bottom edge.
+            if let p = a.progress, !a.finished {
+                GeometryReader { g in Capsule().fill(a.tint).frame(width: max(4, (g.size.width - 20) * p), height: 2).offset(x: 10, y: g.size.height - 3) }
+                    .allowsHitTesting(false)
+            }
+        }
+        .glass(12, tint: a.tint, interactive: tap != nil)
         .contentShape(Rectangle())
-        .onTapGesture { tap?() }
+        .onTapGesture { if let tap { Feedback.tap(); tap() } }
     }
 }
 

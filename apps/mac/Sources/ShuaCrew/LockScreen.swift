@@ -190,6 +190,7 @@ struct LockCard: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
+            if !listening && !thinking && Prefs.shared.lockControls { LockControls(notch: notch).transition(.opacity) }
             if !listening && !thinking && !(notch.showLyrics && notch.playing != nil) {
                 // No keyboard on the lock screen: one tap asks, and Shua answers out loud.
                 HStack(spacing: 6) {
@@ -200,7 +201,7 @@ struct LockCard: View {
                                 Text(a.1).font(Theme.font(11.5, .semibold)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
                             }
                             .padding(.horizontal, 9).frame(height: 26)
-                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                            .glassCapsule(interactive: true)
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -370,5 +371,43 @@ enum MacProfileNet {
             if getnameinfo(i.ifa_addr, socklen_t(i.ifa_addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 { addr = String(cString: host) }
         }
         return addr
+    }
+}
+
+/// Quick controls on the lock card, like the ones on an iPhone's Lock Screen: all of them run on the Mac itself
+/// (no question to Shua), and none of them opens, shows or changes anything a locked Mac shouldn't.
+struct LockControls: View {
+    @ObservedObject var notch: NotchModel
+    var body: some View {
+        HStack(spacing: 8) {
+            if let t = notch.timer {
+                control(t.pausedLeft == nil ? "pause.fill" : "play.fill", t.pausedLeft == nil ? "Pause" : "Go on", .orange, on: t.pausedLeft != nil) { notch.pauseTimer() }
+                control("plus", "1 min", .orange) { notch.adjustTimer(60) }
+                control("xmark", "Stop", .orange) { notch.cancelTimer() }
+            } else {
+                control("timer", "Focus 25", .orange) { notch.startTimer(25 * 60, "Focus") }
+                control("hourglass", "5 min", .green) { notch.startTimer(5 * 60, nil) }
+            }
+            control(notch.playing?.playing == true ? "pause.fill" : "play.fill", notch.playing?.playing == true ? "Pause" : "Play", .pink) { notch.media("toggle") }
+            control("forward.fill", "Next", .pink) { notch.media("next") }
+            control(notch.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", notch.muted ? "Voice off" : "Voice on", .blue, on: !notch.muted) { notch.muted.toggle() }
+        }
+        .frame(maxWidth: .infinity)
+        .animation(Theme.snappy, value: notch.timer == nil)
+    }
+
+    private func control(_ symbol: String, _ name: String, _ tint: Color, on: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button { Feedback.tap(); action() } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? .white : tint)
+                    .frame(width: 40, height: 40)
+                    .glassCircle(tint: tint, level: on ? .floating : .raised, interactive: true)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(name).font(Theme.font(10, .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
     }
 }
