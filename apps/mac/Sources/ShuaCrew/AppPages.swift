@@ -9,44 +9,37 @@ struct ChatsPane: View {
     @ObservedObject var notch: NotchModel
     @ObservedObject var history: ChatHistory
     @State private var query = ""
+    @State private var searching = false
     @State private var input = ""
     @FocusState private var typing: Bool
+    @FocusState private var finding: Bool
 
-    /// The exchange in progress (not in the history until it finishes).
-    private var live: NotchModel.Turn? { notch.turns.last.flatMap { $0.done ? nil : $0 } }
+    /// The reading column: the same width the notch gives an answer, so a line reads the same in both places.
+    static let column: CGFloat = 760
+
+    /// The latest exchange is drawn by the notch's own view, live: steps, sources, a plan, a confirm, the answer's
+    /// buttons. It is the same thing you'd see by pulling the notch down.
+    private var live: NotchModel.Turn? { query.isEmpty ? notch.turns.last : nil }
+    /// Once that exchange is finished it is in the history too: don't show it twice.
+    private var shownLive: UUID? {
+        guard let t = live, t.done, let last = history.items.last, last.asked == t.asked, last.reply == t.reply else { return nil }
+        return last.id
+    }
+    private var busy: Bool { if case .thinking = notch.activity { return true } else { return false } }
+    private var ideas: [(symbol: String, text: String)] { Tips.chips(day: Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Tile(symbol: "bubble.left.and.bubble.right.fill", color: .green, size: 26)
-                Text("Chats").font(Theme.font(20, .bold))
-                Spacer()
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
-                    TextField("Search", text: $query).textFieldStyle(.plain).font(Theme.font(12.5))
-                }
-                .padding(.horizontal, 10).frame(width: 200, height: 30)
-                .glassCapsule(level: .inset)
-                Menu {
-                    Button("Clear all chats", role: .destructive) { history.clear() }
-                } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15)) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            }
-            .padding(.horizontal, 26).padding(.top, 40).padding(.bottom, 12)
-
+            header
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        let days = history.days(matching: query)
-                        if days.isEmpty && live == nil {
-                            empty
-                        }
+                    LazyVStack(alignment: .leading, spacing: 26) {
+                        let days = history.days(matching: query).reversed().map { (day: $0.day, items: $0.items.filter { $0.id != shownLive }) }.filter { !$0.items.isEmpty }
+                        if days.isEmpty && live == nil { empty }
                         ForEach(days, id: \.day) { day in
-                            Text(dayTitle(day.day)).font(Theme.font(11.5, .semibold)).foregroundStyle(.white.opacity(0.4))
-                                .frame(maxWidth: .infinity).padding(.top, 6)
+                            DayMark(title: dayTitle(day.day))
                             ForEach(day.items) { item in
-                                ChatBubble(asked: item.asked, reply: item.reply, date: item.date, steps: item.steps, spoken: item.spoken,
-                                           looked: item.looked, onLock: item.onLock, failed: item.failed, working: false, cards: item.cards ?? [], notch: notch)
+                                ChatBubble(item: item, notch: notch)
                                     .contextMenu {
                                         Button("Copy answer") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(item.reply, forType: .string) }
                                         Button("Ask again") { notch.submitInApp(item.asked) }
@@ -54,51 +47,160 @@ struct ChatsPane: View {
                                     }
                             }
                         }
-                        if let t = live, query.isEmpty {
-                            ChatBubble(asked: t.asked, reply: t.reply, date: Date(), steps: t.steps, spoken: t.spoken, looked: t.looked,
-                                       onLock: t.onLock, failed: t.failed, working: true, cards: t.cards, notch: notch)
+                        if let t = live {
+                            if days.last.map({ !Calendar.current.isDateInToday($0.day) }) ?? true { DayMark(title: "Now") }
+                            TurnView(turn: t, m: notch, inApp: true)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(.horizontal, 26).padding(.bottom, 12)
+                    .frame(maxWidth: Self.column).frame(maxWidth: .infinity)
+                    .padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 14)
                 }
                 .scrollIndicators(.never)
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: history.items.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: live?.reply) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                .onChange(of: live?.cards.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: live?.id) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
             }
+            foot
+        }
+        .background(ChatBackdrop().ignoresSafeArea())
+        .onAppear { typing = true }
+    }
 
-            HStack(spacing: 8) {
-                ShuaFace(activity: notch.activity, level: notch.level, size: 18)
-                TextField("", text: $input, prompt: Text("Message Shua").foregroundStyle(.white.opacity(0.4)))
-                    .textFieldStyle(.plain).font(Theme.font(14)).focused($typing)
-                    .onSubmit(send)
-                Button(action: notch.talk) {
-                    Image(systemName: notch.activity == .listening ? "waveform" : "mic.fill").font(.system(size: 12.5, weight: .bold))
-                        .frame(width: 30, height: 30).glassCircle(interactive: true)
-                }.buttonStyle(PressStyle()).help("Talk")
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 12.5, weight: .bold)).foregroundStyle(.black)
-                        .frame(width: 30, height: 30).background(Circle().fill(Theme.glow))
-                }.buttonStyle(PressStyle()).disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
+    /// The notch's top row, in the window: the face and what Shua is doing on the left, round glass buttons on the right.
+    private var header: some View {
+        HStack(spacing: 8) {
+            ShuaFace(activity: notch.activity, level: notch.level, size: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Chats").font(Theme.font(17, .bold)).foregroundStyle(Theme.ink)
+                Text(status).font(Theme.font(11, .medium)).foregroundStyle(Theme.dim.opacity(0.75)).lineLimit(1).contentTransition(.opacity)
             }
-            .padding(.leading, 12).padding(.trailing, 7).padding(.vertical, 7)
+            .padding(.leading, 4)
+            if notch.activity == .speaking || notch.activity == .listening { Bars(activity: notch.activity, level: notch.level, music: false).frame(width: 22, height: 14).transition(.opacity) }
+            Spacer(minLength: 10)
+            if searching {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.dim)
+                    TextField("", text: $query, prompt: Text("Search your chats").foregroundStyle(.white.opacity(0.4)))
+                        .textFieldStyle(.plain).font(Theme.font(12.5)).focused($finding)
+                        .onExitCommand { closeSearch() }
+                    if !query.isEmpty { Text("\(history.days(matching: query).reduce(0) { $0 + $1.items.count })").font(Theme.font(10.5, .semibold)).monospacedDigit().foregroundStyle(Theme.dim) }
+                }
+                .padding(.horizontal, 10).frame(width: 220, height: 26)
+                .glassCapsule(level: .inset)
+                .transition(.liquid)
+            }
+            IconButton(symbol: searching ? "xmark" : "magnifyingglass", help: searching ? "Close search" : "Search your chats", tint: searching ? Theme.accent : Theme.dim) {
+                if searching { closeSearch() } else { withAnimation(Theme.snappy) { searching = true }; finding = true }
+            }
+            IconButton(symbol: notch.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: notch.muted ? "Turn Shua's voice on" : "Mute Shua's voice", tint: notch.muted ? Theme.dim : Theme.accent) { notch.muted.toggle() }
+            IconButton(symbol: "square.and.pencil", help: "New conversation") { notch.newChat(); typing = true }
+            IconButton(symbol: "ellipsis", help: "More") { more() }
+        }
+        .frame(maxWidth: Self.column).frame(maxWidth: .infinity)
+        .padding(.horizontal, 26).padding(.top, 38).padding(.bottom, 10)
+        .animation(Theme.snappy, value: notch.activity)
+    }
+
+    private var status: String {
+        switch notch.activity {
+        case .listening: return notch.heard.isEmpty ? "Listening…" : notch.heard
+        case .thinking(let what): return what.isEmpty ? "Thinking…" : what
+        case .speaking: return "Talk over me to cut in"
+        case .idle:
+            if !query.isEmpty { return "Searching \(history.items.count) exchanges" }
+            return history.items.isEmpty ? "Type here, or hold ⌃⌥ and talk" : "Same Shua as the notch · \(history.items.count) kept on this Mac"
+        }
+    }
+
+    /// The notch's foot, with a field: chips for an idea, the talk button, the field, stop while Shua works, send.
+    private var foot: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if input.isEmpty && notch.activity == .idle && query.isEmpty {
+                FitRow(spacing: 6) {
+                    ForEach(ideas, id: \.text) { idea in Chip(symbol: idea.symbol, text: idea.text) { notch.submitInApp(idea.text) } }
+                }
+                .transition(.opacity)
+            }
+            HStack(spacing: 8) {
+                let listening = notch.activity == .listening
+                Button(action: notch.talk) {
+                    Image(systemName: listening ? "waveform" : "mic.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(listening ? .black : Theme.accent)
+                        .symbolEffect(.variableColor.iterative, isActive: listening)
+                        .frame(width: 30, height: 30)
+                        .background { if listening { Circle().fill(Theme.glow) } else { Color.clear.glassCircle(interactive: true) } }
+                }
+                .buttonStyle(PressStyle()).help(listening ? "Done" : "Talk (or hold ⌃⌥)")
+                TextField("", text: $input, prompt: Text(prompt).foregroundStyle(.white.opacity(0.4)))
+                    .textFieldStyle(.plain).font(Theme.font(14)).foregroundStyle(Theme.ink).focused($typing)
+                    .onSubmit(send)
+                if busy || notch.activity == .speaking {
+                    Button(action: notch.stop) {
+                        Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink).frame(width: 28, height: 28).glassCircle(tint: .red, interactive: true)
+                    }.buttonStyle(PressStyle()).help("Stop").transition(.liquid)
+                }
+                let ready = !input.trimmingCharacters(in: .whitespaces).isEmpty
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 12.5, weight: .bold)).foregroundStyle(ready ? .black : Theme.dim)
+                        .frame(width: 30, height: 30)
+                        .background { if ready { Circle().fill(Theme.glow) } else { Color.clear.glassCircle() } }
+                }.buttonStyle(PressStyle()).disabled(!ready).help("Send (Return)")
+            }
+            .padding(.horizontal, 7).padding(.vertical, 7)
             .glass(22, level: .inset)
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.accent.opacity(typing ? 0.5 : 0), lineWidth: 1)
                 .shadow(color: Theme.accent.opacity(typing ? 0.55 : 0), radius: 6).allowsHitTesting(false))
             .animation(Theme.hover, value: typing)
-            .padding(.horizontal, 22).padding(.bottom, 18).padding(.top, 6)
         }
-        .onAppear { typing = true }
+        .frame(maxWidth: Self.column).frame(maxWidth: .infinity)
+        .padding(.horizontal, 26).padding(.bottom, 18).padding(.top, 8)
+        .animation(Theme.snappy, value: notch.activity)
+        .animation(Theme.snappy, value: input.isEmpty)
+    }
+
+    private var prompt: String {
+        if notch.activity == .listening { return notch.heard.isEmpty ? "Listening…" : notch.heard }
+        if busy { return "Type a change, or \"stop\"" }
+        return notch.turns.isEmpty ? "Message Shua" : "Reply, or ask something new"
     }
 
     private var empty: some View {
         VStack(spacing: 10) {
             ShuaFace(activity: .idle, level: 0, size: 34)
-            Text(query.isEmpty ? "No chats yet" : "Nothing matches “\(query)”").font(Theme.font(15, .semibold))
-            Text("Everything you ask Shua, in the notch, by voice or on the lock screen, shows up here.").font(Theme.font(12)).foregroundStyle(.white.opacity(0.5))
+            Text(query.isEmpty ? "Nothing here yet" : "Nothing matches “\(query)”").font(Theme.font(15, .semibold)).foregroundStyle(Theme.ink)
+            Text(query.isEmpty ? "Whatever you ask Shua, in the notch, by voice or on the lock screen, is kept here." : "Try fewer words, or a word from the answer.")
+                .font(Theme.font(12)).foregroundStyle(Theme.dim.opacity(0.75))
         }
-        .frame(maxWidth: .infinity).padding(.top, 120)
+        .frame(maxWidth: .infinity).padding(.top, 110)
+    }
+
+    private func closeSearch() {
+        withAnimation(Theme.snappy) { searching = false; query = "" }
+        typing = true
+    }
+
+    /// A native menu from a glass button, as in the notch (a SwiftUI Menu would restyle its label).
+    private func more() {
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .darkAqua)
+        func item(_ title: String, _ symbol: String, _ run: @escaping () -> Void) {
+            let i = ClosureItem(title: title, key: "", run)
+            i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(i)
+        }
+        item("Notch Settings…", "gearshape") { SettingsNav.shared.page = .notch }
+        menu.addItem(.separator())
+        item("Clear All Chats…", "trash") {
+            let alert = NSAlert()
+            alert.messageText = "Clear all chats?"
+            alert.informativeText = "This removes \(history.items.count) kept exchanges from this Mac. It can't be undone."
+            alert.addButton(withTitle: "Clear"); alert.addButton(withTitle: "Cancel")
+            alert.buttons.first?.hasDestructiveAction = true
+            if alert.runModal() == .alertFirstButtonReturn { history.clear() }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: NSEvent.mouseLocation.x - 8, y: NSEvent.mouseLocation.y - 14), in: nil)
     }
 
     private func send() {
@@ -115,53 +217,63 @@ struct ChatsPane: View {
     }
 }
 
+/// The window's light, borrowed from the notch: true black at the top easing into the glass, the deep colour pooled
+/// bottom right, a breath of the accent top left. Drawn once; nothing here animates.
+struct ChatBackdrop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(stops: [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.0), location: 0.2)], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [Theme.deep.opacity(0.26), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 520)
+            RadialGradient(colors: [Theme.accent.opacity(0.07), .clear], center: .topLeading, startRadius: 0, endRadius: 320)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A day's heading: a hairline either side of a small glass pill.
+struct DayMark: View {
+    var title: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(.white.opacity(0.07)).frame(height: 1)
+            Text(title).font(Theme.font(10.5, .semibold)).foregroundStyle(Theme.dim.opacity(0.8))
+                .padding(.horizontal, 10).frame(height: 20).glassCapsule(level: .inset).fixedSize()
+            Rectangle().fill(.white.opacity(0.07)).frame(height: 1)
+        }
+        .padding(.top, 2)
+    }
+}
+
+/// One kept exchange, laid out as the notch lays out the live one: what you said as a quiet line, then Shua's answer
+/// on glass the full width of the column, then its cards.
 struct ChatBubble: View {
-    var asked: String
-    var reply: String
-    var date: Date
-    var steps: [String]
-    var spoken: Bool
-    var looked: Bool
-    var onLock: Bool
-    var failed: String?
-    var working: Bool
-    var cards: [AnswerCard] = []
-    var notch: NotchModel?
+    var item: ChatHistory.Item
+    var notch: NotchModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Spacer(minLength: 120)
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(asked).font(Theme.font(13.5, .medium)).textSelection(.enabled)
-                        .padding(.horizontal, 13).padding(.vertical, 8)
-                        .bubble(mine: true)
-                    HStack(spacing: 5) {
-                        if onLock { Image(systemName: "lock.fill") }
-                        if spoken { Image(systemName: "waveform") }
-                        if looked { Image(systemName: "eye.fill") }
-                        Text(date, format: .dateTime.hour().minute())
-                    }
-                    .font(Theme.font(10, .medium)).foregroundStyle(.white.opacity(0.35))
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: item.onLock ? "lock.fill" : item.spoken ? "waveform" : "text.cursor").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
+                Text(item.asked).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.dim).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if item.looked { Image(systemName: "eye.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white.opacity(0.35)).help("Shua saw your screen") }
+                if let t = item.tier { TierTag(tier: t) }
+                Text(item.date, format: .dateTime.hour().minute()).font(Theme.font(10.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.35))
             }
-            HStack(alignment: .top, spacing: 10) {
-                ShuaFace(activity: working ? .thinking("") : .idle, level: 0, size: 16).padding(.top, 3)
-                VStack(alignment: .leading, spacing: 6) {
-                    if !steps.isEmpty { FlowSteps(steps: steps, active: working ? steps.last : nil) }
-                    if !reply.isEmpty {
-                        StreamingText(text: reply, done: !working).padding(.horizontal, 13).padding(.vertical, 10).bubble(mine: false)
-                    } else if working {
-                        Thinking().padding(.horizontal, 13).padding(.vertical, 7).bubble(mine: false)
-                    }
-                    if let failed { Label(failed, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(.orange) }
-                    if let notch {
-                        ForEach(cards) { card in
-                            AnswerCardView(card: card, handlers: CardHandlers(ask: notch.submitInApp, timer: { s, l in notch.startTimer(s, l) })).frame(maxWidth: 460, alignment: .leading)
-                        }
-                    }
-                }
-                Spacer(minLength: 60)
+            .padding(.horizontal, 4)
+            if !item.steps.isEmpty { FlowSteps(steps: item.steps, active: nil) }
+            if let sources = item.sources, !sources.isEmpty { SourceTrail(sources: sources) }
+            if !item.reply.isEmpty {
+                StreamingText(text: item.reply, done: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 15).padding(.vertical, 12)
+                    .bubble(mine: false)
+            }
+            if let failed = item.failed {
+                Label(failed, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(item.cards ?? []) { card in
+                AnswerCardView(card: card, handlers: CardHandlers(ask: notch.submitInApp, timer: { s, l in notch.startTimer(s, l) }))
             }
         }
     }

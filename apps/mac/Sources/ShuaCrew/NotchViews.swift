@@ -1022,13 +1022,16 @@ struct Conversation: View {
 struct TurnView: View {
     var turn: NotchModel.Turn
     @ObservedObject var m: NotchModel
+    /// In the app's Chats page: always the quiet line, and follow-ups stay in the window instead of opening the notch.
+    var inApp = false
+    private var ask: (String) -> Void { inApp ? m.submitInApp : m.submit }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if turn.asked.isEmpty {
                 // Shua spoke first (a reminder, a meeting, a finished task).
                 Label("Shua", systemImage: "bell.fill").font(Theme.font(12, .semibold)).foregroundStyle(Theme.accent)
             } else {
-            if !Prefs.shared.notchChat {
+            if inApp || !Prefs.shared.notchChat {
                 // Talk-only notch: what you said is a quiet line above the answer, not a chat bubble.
                 HStack(spacing: 6) {
                     Image(systemName: turn.steered ? "arrow.triangle.turn.up.right.diamond.fill" : turn.spoken ? "waveform" : "text.cursor").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
@@ -1070,7 +1073,7 @@ struct TurnView: View {
                         .padding(.horizontal, 15).padding(.vertical, 12)
                         .bubble(mine: false)
                     if turn.done && turn.failed == nil && turn.confirm == nil && !m.locked {
-                        AnswerActions(reply: turn.reply, ask: m.submit).transition(.opacity)
+                        AnswerActions(reply: turn.reply, ask: ask).transition(.opacity)
                     }
                 }
                 .transition(.liquid)
@@ -1082,7 +1085,7 @@ struct TurnView: View {
                 .transition(.liquid)
             }
             ForEach(turn.cards) { card in
-                AnswerCardView(card: card, handlers: CardHandlers(ask: m.submit, timer: { s, l in m.startTimer(s, l) }))
+                AnswerCardView(card: card, handlers: CardHandlers(ask: ask, timer: { s, l in m.startTimer(s, l) }))
                     .transition(.liquid)
             }
             if let p = turn.plan { PlanCardView(m: m, plan: p, title: turn.planTitle, locked: turn.planLocked, at: turn.progress?.step).transition(.liquid) }
