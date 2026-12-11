@@ -614,10 +614,10 @@ struct PeekCard: View {
                 }
             }
             Spacer(minLength: 8)
-            Button(action: m.open) {
+            Button(action: { Prefs.shared.notchChat ? m.open() : m.openChat() }) {
                 HStack(spacing: 8) {
-                    Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
-                    Text("Ask Shua").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    Image(systemName: Prefs.shared.notchChat ? "sparkle" : "keyboard").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
+                    Text(Prefs.shared.notchChat ? "Ask Shua" : "Type").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
                     Text("⌥Space").font(Theme.font(11, .medium)).foregroundStyle(Theme.dim)
                 }
                 .lineLimit(1).fixedSize()
@@ -887,7 +887,8 @@ struct OpenPanel: View {
             }
             // In its own island: the panel moves the island, and the text field inside never moves within it, so
             // AppKit doesn't redraw the field on every frame of the panel growing.
-            Island { InputBar(m: m).environment(\.colorScheme, .dark) }.frame(height: 42)
+            if Prefs.shared.notchChat { Island { InputBar(m: m).environment(\.colorScheme, .dark) }.frame(height: 42) }
+            else { NotchFooter(m: m).frame(height: NotchFooter.height) }
         }
         .padding(.top, 8)
         .padding(.bottom, 14)
@@ -1027,6 +1028,17 @@ struct TurnView: View {
                 // Shua spoke first (a reminder, a meeting, a finished task).
                 Label("Shua", systemImage: "bell.fill").font(Theme.font(12, .semibold)).foregroundStyle(Theme.accent)
             } else {
+            if !Prefs.shared.notchChat {
+                // Talk-only notch: what you said is a quiet line above the answer, not a chat bubble.
+                HStack(spacing: 6) {
+                    Image(systemName: turn.steered ? "arrow.triangle.turn.up.right.diamond.fill" : turn.spoken ? "waveform" : "text.cursor").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
+                    Text(turn.asked).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.dim).lineLimit(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    if let t = turn.tier { TierTag(tier: t) }
+                }
+                .padding(.horizontal, 4).padding(.top, 2)
+                .liquidIn()
+            } else {
             HStack {
                 Spacer(minLength: 44)
                 HStack(spacing: 6) {
@@ -1038,6 +1050,7 @@ struct TurnView: View {
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .bubble(mine: true)
                 .liquidIn()
+            }
             }
             }
             if !turn.steps.isEmpty || turn.progress != nil {
@@ -1642,5 +1655,60 @@ struct PopIn: ViewModifier {
             .blur(radius: shown ? 0 : 6)
             .opacity(shown ? 1 : 0)
             .onAppear { withAnimation(.spring(response: 0.42, dampingFraction: 0.62).delay(delay)) { shown = true } }
+    }
+}
+
+/// The foot of the talk-only notch: no field and no bar, just what Shua is doing, a small talk button, and one
+/// button to the chat window for anything you'd rather type or read back.
+struct NotchFooter: View {
+    @ObservedObject var m: NotchModel
+    static let height: CGFloat = 30
+    var body: some View {
+        let listening = m.activity == .listening
+        let busy: Bool = { if case .thinking = m.activity { return true } else { return false } }()
+        HStack(spacing: 8) {
+            Button(action: m.talk) {
+                Image(systemName: listening ? "waveform" : "mic.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(listening ? .black : Theme.accent)
+                    .symbolEffect(.variableColor.iterative, isActive: listening)
+                    .frame(width: 30, height: 30)
+                    .background { if listening { Circle().fill(Theme.glow) } else { Color.clear.glassCircle(interactive: true) } }
+            }
+            .buttonStyle(PressStyle()).help(listening ? "Done" : "Talk (or hold ⌃⌥)")
+            Group {
+                if listening { Text(m.heard.isEmpty ? "Listening…" : m.heard).foregroundStyle(Theme.ink) }
+                else if busy { Text("Say a change, or \"stop\"").foregroundStyle(Theme.dim) }
+                else if m.activity == .speaking { Text("Talk over me to cut in").foregroundStyle(Theme.dim) }
+                else { Text(m.turns.isEmpty ? "Hold ⌃⌥ and talk" : "Hold ⌃⌥ to reply").foregroundStyle(Theme.dim) }
+            }
+            .font(Theme.font(12, .medium)).lineLimit(1).truncationMode(.head)
+            Spacer(minLength: 6)
+            if busy || m.activity == .speaking {
+                Button(action: m.stop) {
+                    Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink).frame(width: 28, height: 28).glassCircle(tint: .red, interactive: true)
+                }.buttonStyle(PressStyle()).help("Stop").transition(.liquid)
+            }
+            Button(action: m.openChat) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.and.text.bubble.right.fill").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.accent)
+                    Text("Chat").font(Theme.font(12, .semibold)).foregroundStyle(Theme.ink)
+                    Image(systemName: "arrow.up.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.dim)
+                }
+                .padding(.horizontal, 11).frame(height: 28).glassCapsule(tint: Theme.accent, interactive: true)
+            }.buttonStyle(PressStyle()).help("Open the chat window to type, read back and do more (⌥Space)")
+        }
+        .padding(.horizontal, 2)
+        .animation(Theme.snappy, value: busy)
+    }
+}
+
+/// Auto mode's pick for an ask, as a small tag: Quick, or Deep (ordinary work shows nothing).
+struct TierTag: View {
+    var tier: String
+    var body: some View {
+        if tier == "quick" || tier == "deep" {
+            Label(tier == "deep" ? "Deep" : "Quick", systemImage: tier == "deep" ? "brain" : "bolt.fill")
+                .font(Theme.font(10, .semibold)).foregroundStyle(tier == "deep" ? Color.purple : Color.yellow)
+                .padding(.horizontal, 6).frame(height: 17).glassCapsule(tint: tier == "deep" ? .purple : .yellow)
+        }
     }
 }

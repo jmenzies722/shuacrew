@@ -20,6 +20,8 @@ final class Brain {
         case opinion(id: String, risk: String, note: String)
         /// A rule Shua took from a "no".
         case lesson(String)
+        /// Auto mode's pick for this ask: quick, work or deep, and the model answering.
+        case route(tier: String, model: String)
         case done(ms: Int?, ttft: Int?)
         case error(String)
     }
@@ -76,6 +78,12 @@ final class Brain {
         if let model = UserDefaults.standard.string(forKey: "shua.model"), !model.isEmpty { env["SHUA_MODEL"] = model }
         if let model = UserDefaults.standard.string(forKey: "shua.taskModel"), !model.isEmpty { env["SHUA_TASK_MODEL"] = model }
         if let effort = UserDefaults.standard.string(forKey: "shua.effort"), ["low", "medium", "high"].contains(effort) { env["SHUA_EFFORT"] = effort }
+        env["SHUA_AUTO"] = (UserDefaults.standard.object(forKey: "shua.auto") as? Bool ?? true) ? "1" : "0"
+        if let deep = UserDefaults.standard.string(forKey: "shua.deepModel"), !deep.isEmpty { env["SHUA_DEEP_MODEL"] = deep }
+        if let fast = UserDefaults.standard.string(forKey: "shua.fastModel"), !fast.isEmpty { env["SHUA_FAST_MODEL"] = fast }
+        env["SHUA_OTHER_ACCOUNTS"] = (UserDefaults.standard.object(forKey: "shua.otherAccounts") as? Bool ?? true) ? "1" : "0"
+        // Test runs don't go looking through the other accounts unless told to.
+        if env["SHUACREW_NOTCH_SNAPSHOT"] != nil, env["SHUA_ACCOUNT_PROBE"] == nil { env["SHUA_ACCOUNT_PROBE"] = "0" }
         if Accounts.useBackup, !Accounts.backups.isEmpty {
             env["SHUA_CLAUDE_BACKUP_DIR"] = Accounts.backups[0].dir
             env["SHUA_CLAUDE_BACKUP_DIRS"] = Accounts.backups.map(\.dir).joined(separator: ":")
@@ -185,6 +193,7 @@ final class Brain {
                     case "plan": onEvent(.plan(id: e["id"] as? String ?? "", title: e["title"] as? String ?? "", steps: e["steps"] as? [String] ?? []))
                     case "opinion": onEvent(.opinion(id: e["id"] as? String ?? "", risk: e["risk"] as? String ?? "low", note: e["note"] as? String ?? ""))
                     case "lesson": onEvent(.lesson(e["say"] as? String ?? e["rule"] as? String ?? ""))
+                    case "route": onEvent(.route(tier: e["tier"] as? String ?? "work", model: e["model"] as? String ?? ""))
                     case "done": onEvent(.done(ms: e["ms"] as? Int, ttft: e["ttft"] as? Int))
                     case "error": onEvent(.error(e["message"] as? String ?? "Something went wrong."))
                     default: break

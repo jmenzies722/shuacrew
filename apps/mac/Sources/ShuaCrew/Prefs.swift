@@ -109,6 +109,14 @@ final class Prefs: ObservableObject {
     /// Quick controls (focus, timer, music, voice) on the lock card.
     @Published var lockControls: Bool { didSet { save("lockControls", lockControls) } }
     @Published var minimalVoice: Bool { didSet { save("minimalVoice", minimalVoice) } }
+    /// A typing field inside the notch. Off: the notch is for talking, and typing happens in the chat window (⌥Space).
+    @Published var notchChat: Bool { didSet { save("notchChat", notchChat) } }
+    /// Auto mode: each ask gets the model and effort it deserves (quick, work, deep).
+    @Published var autoMode: Bool { didSet { save("auto", autoMode); onBrainChange() } }
+    /// The model for deep asks in auto mode ("" = the chat model, thinking harder).
+    @Published var deepModel: String { didSet { save("deepModel", deepModel); onBrainChange() } }
+    /// Look things up through your other Claude accounts' connectors.
+    @Published var otherAccounts: Bool { didSet { save("otherAccounts", otherAccounts); onBrainChange() } }
     @Published var notchLook: NotchLook { didSet { save("notchLook", notchLook.rawValue) } }
     @Published var notchSize: NotchSize { didSet { save("notchSize", notchSize.rawValue) } }
     @Published var notchShadow: Bool { didSet { save("notchShadow", notchShadow) } }
@@ -171,6 +179,10 @@ final class Prefs: ObservableObject {
         hoverToPeek = bool("hoverToPeek", true)
         outOfWay = bool("outOfWay", true)
         minimalVoice = bool("minimalVoice", true)
+        notchChat = bool("notchChat", false)
+        autoMode = bool("auto", true)
+        deepModel = UserDefaults.standard.string(forKey: "shua.deepModel") ?? ""
+        otherAccounts = bool("otherAccounts", true)
         lockControls = bool("lockControls", true)
         shelf = UserDefaults.standard.string(forKey: "shua.shelf") ?? ShelfTile.save(ShelfTile.standard)
         moods = bool("moods", true)

@@ -108,6 +108,9 @@ public enum Tips {
         ("Put yourself on the right", "ShuaCrew beside the app you're in", "rectangle.righthalf.inset.filled"),
         ("Guest mode", "Nothing seen, remembered or saved until you turn it off", "person.fill.questionmark"),
         ("Undo that", "Reverses the last thing Shua did", "arrow.uturn.backward"),
+        ("Check my other account's Notion", "Looks things up through your other Claude accounts", "person.2.fill"),
+        ("Think hard about this plan", "Auto mode gives hard asks more thought", "brain"),
+        ("…say a change while Shua works", "It adjusts the job; \"stop\" ends it", "arrow.triangle.turn.up.right.diamond.fill"),
     ]
     /// Chips for the empty notch: the two everyday ones, then four that change with the day so the rest get seen.
     public static func chips(day: Int) -> [(symbol: String, text: String)] {
