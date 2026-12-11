@@ -429,6 +429,15 @@ enum Snapshots {
         await pause(900)
         for _ in 1...3 { if await capture(wide, "\(base)-app-wide.png") { break }; await pause(400) }
         Log.line("app rehearsal: related pages \(SettingsPage.related(to: m.turns.last?.asked ?? "").map(\.rawValue)); window resizable \(NSApp.windows.contains { $0.styleMask.contains(.resizable) && $0.collectionBehavior.contains(.fullScreenAllowsTiling) })")
+        // Chats with the latest exchange live, drawn by the notch's own view: the two should read as one surface.
+        var chatTurn = NotchModel.Turn(asked: "Compare SQLite and Postgres for a single-user Mac app", reply: "**SQLite**, for one person on one Mac.\n\n- No server to run or update: the database is one file\n- Fast enough for millions of rows\n- Move to Postgres only when several machines must write at once", done: true)
+        chatTurn.tier = "deep"; chatTurn.spoken = true
+        chatTurn.steps = ["Searching the web", "Reading a page"]
+        chatTurn.sources = [.init(kind: .search, value: "sqlite vs postgres desktop app"), .init(kind: .page, value: "https://sqlite.org/whentouse.html", title: "When to use SQLite")]
+        m.turns = [chatTurn]; m.activity = .idle
+        let chat = SettingsWindow.shared.snapshotWindow(.chats)
+        await pause(900)
+        for _ in 1...3 { if await capture(chat, "\(base)-chats-live.png") { break }; await pause(400) }
         m.turns = []
         // The new glances, with made-up values (your battery, calendar and week are not photographed).
         SettingsWindow.shared.hide()

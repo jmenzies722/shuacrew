@@ -224,8 +224,8 @@ struct HoverGlow: ViewModifier {
 }
 
 /// Where an answer came from, as it's found: what Shua searched for and each page it opened.
-struct Source: Equatable, Identifiable, Hashable {
-    enum Kind: String { case search, page }
+struct Source: Equatable, Identifiable, Hashable, Codable {
+    enum Kind: String, Codable { case search, page }
     var kind: Kind
     /// The search words, or the page's address.
     var value: String

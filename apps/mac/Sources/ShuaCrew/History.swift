@@ -19,6 +19,9 @@ final class ChatHistory: ObservableObject {
         var failed: String?
         var ms: Int?
         var cards: [AnswerCard]?
+        /// What Shua searched and read, and auto mode's pick: kept so Chats shows an old answer as the notch showed it.
+        var sources: [Source]?
+        var tier: String?
     }
 
     @Published private(set) var items: [Item] = []
@@ -35,7 +38,8 @@ final class ChatHistory: ObservableObject {
         // A test run (snapshots, the benchmark) asks real questions, but they aren't yours: they stay out of Chats.
         guard !turn.asked.isEmpty, ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] == nil else { return }
         items.append(Item(asked: turn.asked, reply: turn.reply, date: Date(), steps: turn.steps, spoken: turn.spoken, looked: turn.looked,
-                          onLock: turn.onLock, failed: turn.failed, ms: turn.ms, cards: turn.cards.isEmpty ? nil : turn.cards))
+                          onLock: turn.onLock, failed: turn.failed, ms: turn.ms, cards: turn.cards.isEmpty ? nil : turn.cards,
+                          sources: turn.sources.isEmpty ? nil : turn.sources, tier: turn.tier))
         if items.count > Self.keep { items.removeFirst(items.count - Self.keep) }
         save()
     }

@@ -293,3 +293,10 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   bubble; ⌥Space, the peek's Type pill and the menu open the Chats page (`model.openChat`). Settings → Notch → "Type
   in the notch" brings the field back. Two-finger swipes only count on the notch panel itself (they used to fire from
   scrolling the app window). The `show` tool's reply tells the model not to repeat itself after a card.
+- Chats matches the notch (2026-12-10, `AppPages.swift`): the Chats page is built from the notch's own pieces in one
+  reading column (`ChatsPane.column`, 760). The latest exchange is the notch's `TurnView(inApp: true)` (quiet question
+  line, steps, sources, plan/confirm, `AnswerActions`; follow-ups use `submitInApp` so they stay in the window) and is
+  hidden from the history list while it is the same one (`shownLive`). Kept exchanges (`ChatBubble(item:)`) use the
+  same layout; `ChatHistory.Item` now keeps `sources` and `tier`. Header: face, live status, round glass buttons
+  (search, mute, new conversation, a native menu; Clear All Chats asks first). Foot: `Tips.chips`, talk button,
+  field, stop, send. `ChatBackdrop` is the notch's light, drawn once. Design run: `notch-chats-live.png`.
