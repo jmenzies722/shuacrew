@@ -56,44 +56,99 @@ final class Ears {
         request.requiresOnDeviceRecognition = true
         request.contextualStrings = ["Shua", "Hey Shua"]
         self.request = request
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { Log.line("ears: no mic input"); mode = .off; return }
-        input.removeTap(onBus: 0)
+        // Talking over Shua: the system's echo canceller takes what the speakers are playing out of the mic, so
+        // Shua's own voice mostly never reaches the recognizer (the word check is the second line, not the first:
+        // the recognizer garbles a voice coming out of a speaker). It has its own engine, opened off the main
+        // thread: switching the canceller on takes about a second, which would freeze the notch as an answer starts.
+        let cancel = mode == .barge && ProcessInfo.processInfo.environment["SHUACREW_EARS_AEC"] != "0"
+        let engine = cancel ? overEngine : self.engine
+        active = engine
         // Waiting for the name, only sound reaches the recognizer (with the half second before it), so a quiet room
         // costs nothing. Talking over Shua needs every buffer: Shua's own voice is the thing to tell apart.
-        let gate: WakeAudioGate? = mode == .wake ? WakeAudioGate() : nil
-        let recorder = mode == .wake ? SpeechRecorder(input: format) : nil
-        self.recorder = recorder; greeted = false; checking = false
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-            if let gate { for b in gate.admit(buffer) { request.append(b); recorder?.append(b) } } else { request.append(buffer) }
-            let level = Self.rms(buffer)
-            Task { @MainActor in if self?.capturing == true { self?.onLevel(level) } }
-        }
-        do { engine.prepare(); try engine.start() } catch {
-            Log.line("ears: mic failed: \(error.localizedDescription)")
-            input.removeTap(onBus: 0); self.request = nil; mode = .off
-            return
-        }
+        let wake = mode == .wake
         session += 1
         let id = session
+        let opening = Date()
+        buffers = 0; loudest = 0; micFormat = ""; echoCancelled = false
+        recorder = nil; greeted = false; checking = false
         began = Date(); lastChange = Date(); mine = ""; dryHit = nil; lastHeard = ""
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let over = (result?.isFinal ?? false) || error != nil
-            Task { @MainActor in
-                guard let self, self.session == id else { return }
-                if let text { self.heard(text) }
-                if over { self.sessionEnded() }
+
+        let open: () -> Opened = { [weak self] in
+            let input = engine.inputNode
+            if input.isVoiceProcessingEnabled != cancel {
+                do { try input.setVoiceProcessingEnabled(cancel) } catch { Log.line("ears: echo cancelling unavailable: \(error.localizedDescription)") }
             }
+            // Other sound (music, Shua's own voice) is left at its own volume.
+            if input.isVoiceProcessingEnabled { input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min) }
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0 else { return Opened(problem: "no mic input") }
+            input.removeTap(onBus: 0)
+            let gate: WakeAudioGate? = wake ? WakeAudioGate() : nil
+            let recorder = wake ? SpeechRecorder(input: format) : nil
+            // With cancelling on the mic arrives as several channels (the cleaned voice first, then the raw mics):
+            // the recognizer is given the first alone.
+            let mono = format.channelCount > 1 ? AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1) : nil
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { raw, _ in
+                let buffer = mono.flatMap { Self.first(raw, as: $0) } ?? raw
+                if let gate { for b in gate.admit(buffer) { request.append(b); recorder?.append(b) } } else { request.append(buffer) }
+                let level = Self.rms(buffer)
+                Task { @MainActor in
+                    guard let self, self.session == id else { return }
+                    self.buffers += 1; if level > self.loudest { self.loudest = level }
+                    if self.capturing { self.onLevel(level) }
+                }
+            }
+            do { engine.prepare(); try engine.start() } catch {
+                input.removeTap(onBus: 0)
+                return Opened(problem: "mic failed: \(error.localizedDescription)")
+            }
+            return Opened(cancelled: input.isVoiceProcessingEnabled, format: "\(Int(format.sampleRate)) Hz, \(format.channelCount) ch", recorder: recorder)
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+        let opened: (Opened) -> Void = { [weak self] o in
+            guard let self, self.session == id else {
+                // Closed again before it finished opening.
+                if o.problem == nil { Self.audio.async { engine.inputNode.removeTap(onBus: 0); engine.stop() } }
+                return
+            }
+            if let problem = o.problem { Log.line("ears: \(problem)"); self.request = nil; self.mode = .off; return }
+            self.echoCancelled = o.cancelled; self.micFormat = o.format; self.recorder = o.recorder
+            if cancel { Log.line("ears: open over Shua's answer in \(Int(Date().timeIntervalSince(opening) * 1000)) ms, echo cancelling \(o.cancelled ? "on" : "off")") }
+            self.began = Date(); self.lastChange = Date()
+            self.task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                let text = result?.bestTranscription.formattedString
+                let over = (result?.isFinal ?? false) || error != nil
+                Task { @MainActor in
+                    guard let self, self.session == id else { return }
+                    if let text { self.heard(text) }
+                    if over { self.sessionEnded() }
+                }
+            }
+            self.timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+        }
+        if cancel { Self.audio.async { let o = open(); DispatchQueue.main.async { opened(o) } } } else { opened(open()) }
     }
+
+    private struct Opened {
+        var problem: String?
+        var cancelled = false
+        var format = ""
+        var recorder: SpeechRecorder?
+    }
+    /// The talking-over mic, with the echo canceller: opened and closed on this queue, in order, never on the main thread.
+    private static let audio = DispatchQueue(label: "shua.ears.audio")
+    private let overEngine = AVAudioEngine()
+    private lazy var active: AVAudioEngine = engine
 
     /// Snapshot runs only: note what would have been taken for you, and do nothing about it.
     var dry = false
     private(set) var dryHit: String?
     private(set) var lastHeard = ""
+    /// Whether the mic is open with the system's echo canceller on (talking-over mode).
+    private(set) var echoCancelled = false
+    /// This session's mic: how many buffers arrived, the loudest (after any cancelling), and its format.
+    private(set) var buffers = 0
+    private(set) var loudest: Float = 0
+    private(set) var micFormat = ""
 
     /// A Bluetooth mic (AirPods) drops the headphones to call quality for as long as it is open, so the ears never
     /// open one: the talk keys still work there.
@@ -164,14 +219,25 @@ final class Ears {
     private func stop() {
         session += 1
         timer?.invalidate(); timer = nil
-        if task != nil || engine.isRunning {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+        let e = active
+        if e === overEngine {
+            Self.audio.async { e.inputNode.removeTap(onBus: 0); e.stop() }
+        } else if task != nil || e.isRunning {
+            e.inputNode.removeTap(onBus: 0)
+            e.stop()
         }
         request?.endAudio(); task?.cancel()
         request = nil; task = nil
         if capturing { onLevel(0) }
         capturing = false; mine = ""; recorder = nil; greeted = false; checking = false
+    }
+
+    /// The first channel of a many-channel buffer, as a buffer of its own.
+    nonisolated private static func first(_ buffer: AVAudioPCMBuffer, as format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard let from = buffer.floatChannelData?[0], let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength), let to = out.floatChannelData?[0] else { return nil }
+        out.frameLength = buffer.frameLength
+        to.update(from: from, count: Int(buffer.frameLength))
+        return out
     }
 
     nonisolated private static func rms(_ buffer: AVAudioPCMBuffer) -> Float {

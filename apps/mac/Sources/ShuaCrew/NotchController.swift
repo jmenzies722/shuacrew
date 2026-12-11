@@ -574,7 +574,9 @@ final class NotchController {
         return true
     }
 
-    var micOurs: Bool { voice.listening || dictating }
+    /// Shua itself has the mic open: listening, dictating, or its ears (talking over, "Hey Shua"). Without the
+    /// ears here, every spoken answer looked like a call to meeting mode whenever a call app was merely open.
+    var micOurs: Bool { voice.listening || dictating || ears.mode != .off }
 
     /// Guest mode: the screen isn't sent, nothing is remembered or kept, and the conversation starts clean both ways.
     @discardableResult func setGuest(_ on: Bool) -> String {
@@ -763,6 +765,16 @@ final class NotchController {
     /// The listening now open was started by auto-talk, right after Shua spoke: its own voice may still be in the room.
     private var autoListening = false
     private var echoRetries = 0
+    /// When each recent answer was talked over. Three in a row inside a minute is not a person, it is Shua hearing
+    /// itself and answering itself: the ears stay shut during answers until you use the talk keys or a minute passes.
+    private var talkOvers: [Date] = []
+    private var earsRested = false
+    private func talkedOverTooOften() -> Bool {
+        talkOvers.removeAll { Date().timeIntervalSince($0) > 60 }
+        let rest = talkOvers.count >= 3
+        if rest != earsRested { earsRested = rest; Log.line(rest ? "ears: three talk-overs in a minute, not listening over answers for now" : "ears: listening over answers again") }
+        return rest
+    }
 
     /// Snapshot runs only. "Hey Shua": three phrases are synthesised to sound files (never played) and read by the
     /// same on-device recognizer. Talking over: Shua says two sentences aloud with its ears open, and nothing may be
@@ -770,7 +782,7 @@ final class NotchController {
     func rehearseEars() async -> String {
         var wake: [String] = []
         let dir = FileManager.default.temporaryDirectory
-        let phrases = ProcessInfo.processInfo.environment["SHUACREW_WAKE_PHRASES"]?.components(separatedBy: "|") ?? ["Hey Shua, what time is it", "Hey Shua", "Hey Shua, set a timer for five minutes"]
+        let phrases = ProcessInfo.processInfo.environment["SHUACREW_EARS_ONLY"] != nil ? [] : ProcessInfo.processInfo.environment["SHUACREW_WAKE_PHRASES"]?.components(separatedBy: "|") ?? ["Hey Shua, what time is it", "Hey Shua", "Hey Shua, set a timer for five minutes"]
         for (i, phrase) in phrases.enumerated() {
             let file = dir.appendingPathComponent("shua-wake-\(i).aiff")
             let say = Process(); say.executableURL = URL(fileURLWithPath: "/usr/bin/say"); say.arguments = ["-o", file.path] + (phrase.hasPrefix("@") ? ["-v", String(phrase.dropFirst().prefix { $0 != ":" }), String(phrase.drop { $0 != ":" }.dropFirst())] : [phrase])
@@ -780,7 +792,7 @@ final class NotchController {
             try? FileManager.default.removeItem(at: file)
             wake.append("\u{201C}\(read)\u{201D} → \(HeyShua.match(read).map { "\u{201C}\($0)\u{201D}" } ?? "missed")")
         }
-        let line = "Tomorrow starts cool and climbs to fifty five by the afternoon. No rain is expected, so you can leave the umbrella at home."
+        let line = ProcessInfo.processInfo.environment["SHUACREW_EARS_LINE"] ?? "Tomorrow starts cool and climbs to fifty five by the afternoon. No rain is expected, so you can leave the umbrella at home."
         earsRehearsing = true; ears.dry = true
         let was = ears.spoken; ears.spoken = { line }
         ears.set(.barge)
@@ -793,8 +805,10 @@ final class NotchController {
         }
         try? await Task.sleep(for: .milliseconds(700))
         let heard = ears.lastHeard, hit = ears.dryHit
+        let micBuffers = ears.buffers, micLoudest = ears.loudest
+        let cancelling = ears.echoCancelled
         ears.set(.off); ears.dry = false; ears.spoken = was; earsRehearsing = false
-        return "ears rehearsal: hey shua \(wake.joined(separator: "; ")). Talking over: ears open \(opened) (bluetooth mic \(Ears.micIsBluetooth())), Shua spoke \(spoke), mic heard \u{201C}\(heard)\u{201D}, taken for you: \(hit ?? "nothing"), echo filter would drop it \(BargeIn.echo(heard: heard, spoken: line))"
+        return "ears rehearsal: hey shua \(wake.joined(separator: "; ")). Talking over: ears open \(opened) (bluetooth mic \(Ears.micIsBluetooth())), echo cancelling \(cancelling), mic \(ears.micFormat) \(micBuffers) buffers loudest \(String(format: "%.3f", micLoudest)), Shua spoke \(spoke), mic heard \u{201C}\(heard)\u{201D}, taken for you: \(hit ?? "nothing"), echo filter would drop it \(BargeIn.echo(heard: heard, spoken: line))"
     }
 
     /// Which way Shua's ears are turned right now. Never while the usual listening has the mic, while locked or in
@@ -804,7 +818,7 @@ final class NotchController {
         let test = ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] != nil
         var want = Ears.Mode.off
         if !test, !Ears.micIsBluetooth(), !voice.listening, !model.locked, !model.guest, !model.muted || Prefs.shared.heyShua {
-            if voice.speaking, spokenTurn, Prefs.shared.bargeIn, !model.muted { want = .barge }
+            if voice.speaking, spokenTurn, Prefs.shared.bargeIn, !model.muted, !talkedOverTooOften() { want = .barge }
             else if Prefs.shared.heyShua, !voice.speaking, model.activity == .idle, model.dictating == nil { want = .wake }
         }
         ears.set(want)
@@ -1034,7 +1048,7 @@ final class NotchController {
     private func updateLook() {
         if lessonRunning { return }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        let inCall = LookToTalk.callApps.contains(front) || LookToTalk.micInUseElsewhere(ourselves: voice.listening || dictating)
+        let inCall = LookToTalk.callApps.contains(front) || LookToTalk.micInUseElsewhere(ourselves: micOurs)
         let wanted = LookToTalk.enabled && LookToTalk.calibration != nil && !model.locked && CGDisplayIsAsleep(CGMainDisplayID()) == 0 && !inCall
         if wanted && !look.running { Task { if let problem = await look.start() { Log.line("look to talk: \(problem)") } } }
         if !wanted && look.running { look.stop() }
@@ -1329,6 +1343,16 @@ final class NotchController {
                 return
             }
             if let c = self.model.turns.last?.confirm, let yes = SpokenAnswer.yesOrNo(words) { self.model.answer(c.id, yes); return }
+            if mode == .barge {
+                // What was gathered is, on a second look, Shua's own sentence: nothing was asked.
+                if let said = self.model.turns.last?.reply, BargeIn.echo(heard: words, spoken: said) {
+                    Log.line("ears: dropped Shua's own voice after a talk-over (\(words.split(separator: " ").count) words)")
+                    self.talkOvers.append(Date())
+                    self.endListenIsland(); self.scheduleCollapse()
+                    return
+                }
+                self.talkOvers.append(Date())
+            }
             Sounds.play(.heard)
             self.ask(words, spoken: true)
         }
@@ -1488,6 +1512,7 @@ final class NotchController {
         model.heard = ""
         ears.set(.off) // one listener on the mic at a time
         autoListening = false; echoRetries = 0
+        talkOvers = []
         startListenIsland()
         model.activity = .listening
         voice.listen()

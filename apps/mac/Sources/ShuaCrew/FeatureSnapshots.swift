@@ -6,6 +6,13 @@ import SwiftUI
 extension Snapshots {
     static func features(_ notch: NotchController, _ base: String) async {
         let m = notch.model
+        // SHUACREW_EARS_ONLY=1: just the talking-over rehearsal (Shua says SHUACREW_EARS_LINE aloud with its ears open).
+        if ProcessInfo.processInfo.environment["SHUACREW_EARS_ONLY"] != nil {
+            try? await Task.sleep(for: .seconds(6))
+            Log.line(await notch.rehearseEars())
+            Log.line("ears only: done")
+            exit(0)
+        }
         // Your voice for the wave: a made-up level that rises and falls like speech.
         let fake = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { _ in
             let t = Date.timeIntervalSinceReferenceDate

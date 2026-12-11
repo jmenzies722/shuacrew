@@ -300,3 +300,15 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   same layout; `ChatHistory.Item` now keeps `sources` and `tier`. Header: face, live status, round glass buttons
   (search, mute, new conversation, a native menu; Clear All Chats asks first). Foot: `Tips.chips`, talk button,
   field, stop, send. `ChatBackdrop` is the notch's light, drawn once. Design run: `notch-chats-live.png`.
+- Shua hearing itself (2026-12-10): the talking-over listener took Shua's own voice for the owner six times in a row
+  ("$8.96" is heard as "eight dollars and 96", an address as "JNZ 722": words that aren't in the written answer; and
+  a voice out of a speaker is garbled badly enough that no word check is reliable). Three layers now. (1) `Ears` in
+  `.barge` mode opens its own engine (`overEngine`) with the system echo canceller (`setVoiceProcessingEnabled`,
+  ducking set to minimum), on the `shua.ears.audio` queue because switching it on takes 1.4–1.9 s (so the first two
+  seconds of an answer can't be talked over); the mic then has 9 channels and the recognizer gets the first.
+  `SHUACREW_EARS_AEC=0` turns it off. (2) `BargeIn.voiced`/`own`: numbers, money, addresses, sound-alikes and near
+  misses count as Shua's; filler words never prove it's you (`novel` needs three words in a row with two that mean
+  something). (3) A finished talk-over that is Shua's own sentence is dropped, and three talk-overs in a minute rest
+  the ears until the talk keys are used. `micOurs` includes the ears (a spoken answer used to start meeting mode when
+  a call app was open). `SHUACREW_EARS_ONLY=1` (with the feature run) says `SHUACREW_EARS_LINE` aloud and logs what
+  the mic heard; it speaks out loud on the owner's Mac, so run it sparingly.

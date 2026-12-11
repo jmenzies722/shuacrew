@@ -105,6 +105,18 @@ import Testing
         #expect(BargeIn.novel(heard: "tomorrow starts cool wait what about Saturday", spoken: spoken) == "wait what about Saturday")
         #expect(BargeIn.novel(heard: "stop", spoken: spoken) == nil)                                           // too short to be sure
         #expect(BargeIn.novel(heard: "okay stop please", spoken: spoken) == "okay stop please")
+        // 2026-12-10: Shua said an amount and an address; the recognizer heard them its own way and took them for you.
+        let money = "Yes, $8.96: your Cash App Borrow payment, set for 8 AM tomorrow. Did you want a reminder, or was there more to that?"
+        #expect(BargeIn.novel(heard: "eight dollars and 96", spoken: money) == nil)
+        #expect(BargeIn.novel(heard: "yes eight dollars and ninety six your cash app borrow payment", spoken: money) == nil)
+        #expect(BargeIn.novel(heard: "Write eight dollars and 96", spoken: "Right, $8.96, due tomorrow at 8 AM.") == nil)
+        let mail = "Yes, I can search your Gmail (jmenzies722@gmail.com). What should I look for?"
+        #expect(BargeIn.novel(heard: "JNZ 722@gmail.com which should I", spoken: mail) == nil)
+        #expect(BargeIn.novel(heard: "you're eight dollars and", spoken: money) == nil)
+        #expect(BargeIn.novel(heard: "which should I", spoken: mail) == nil)                                   // filler alone is never you
+        #expect(BargeIn.novel(heard: "For JNZ 722 look for anything that needs my attention", spoken: mail)?.hasSuffix("anything that needs my attention") == true)
+        #expect(BargeIn.novel(heard: "set for 8 AM tomorrow no cancel that payment", spoken: money)?.contains("cancel that") == true)
+        #expect(BargeIn.echo(heard: "eight dollars and 96", spoken: "Right, $8.96, due tomorrow at 8 AM. Say remind me and I'll nudge you at 7:30."))
     }
 
     @Test func ownVoiceIsNotAQuestion() {
