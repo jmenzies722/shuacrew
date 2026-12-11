@@ -11,14 +11,14 @@ import { join } from "node:path";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { forget, memories, remember } from "./memory.ts";
 import { watchTexts } from "./imessage.ts";
-import { carrySession } from "./accounts.ts";
+import { accountLines, carrySession, connectorAccounts, findAccount, type Account } from "./accounts.ts";
 import { backupBeforeWrite } from "./undo.ts";
 import { learn } from "./learning.ts";
 import * as craft from "./craft.ts";
 import type { PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { judge, judgeLocked } from "./policy.ts";
-import { pickModel } from "./route.ts";
+import { connectorVerdict, judge, judgeLocked } from "./policy.ts";
+import { pickRoute, type Effort } from "./route.ts";
 import { describe as describeJob, loadJobs, pickResumable, saveJobs, type Job } from "./tasks.ts";
 import { card as weatherCard, forecast, summary as weatherSummary } from "./weather.ts";
 
@@ -32,6 +32,12 @@ const MODEL = process.env.SHUA_MODEL ?? "claude-opus-5-5";
 // (each model keeps its own prompt cache, so the switch re-reads the conversation). Worth it only under Opus.
 const FAST_MODEL = process.env.SHUA_FAST_MODEL && process.env.SHUA_FAST_MODEL !== "off" ? process.env.SHUA_FAST_MODEL : undefined;
 const EFFORT = (process.env.SHUA_EFFORT ?? "low") as "low" | "medium" | "high";
+/** Auto mode: each ask gets the model and effort it deserves (route.ts): quick, work or deep. */
+const AUTO = process.env.SHUA_AUTO === "1";
+/** The model for deep asks in auto mode; unset, the main model at high effort. */
+const DEEP_MODEL = process.env.SHUA_DEEP_MODEL && process.env.SHUA_DEEP_MODEL !== "off" ? process.env.SHUA_DEEP_MODEL : undefined;
+/** Look things up through the owner's other Claude logins (never the work one). */
+const OTHER_ACCOUNTS = process.env.SHUA_OTHER_ACCOUNTS !== "0";
 const AUTO_LEARN = process.env.SHUA_AUTO_LEARN !== "0";
 const CLAUDE = process.env.SHUA_CLAUDE_BIN ?? join(homedir(), ".local/bin/claude");
 const CLAUDE_DIR = process.env.SHUA_CLAUDE_DIR ?? join(homedir(), ".shuacrew/claude-accounts/2");
@@ -159,6 +165,8 @@ function system(): string {
   if (taught.length) out += `\n\nSkills the owner taught you by doing them once (run with skill op run): ${taught.map((x) => x.name).join(", ")}.`;
   if (known.length) out += `\n\nWhat you remember about the owner (from earlier conversations; most recent last):\n${known.map((m) => `- ${m}`).join("\n")}`;
   if (profile) out += `\n\nWhat you know about this Mac and its owner (learned on this Mac; use it, keep it private):\n${profile}`;
+  const others = otherAccounts();
+  if (others.length) out += `\n\nThe owner's other Claude accounts. Each has its own connectors, which you reach with the account tool (it can look things up there, never send or change). When they name one ("my ${others[0].name} Notion"), or the connectors you have here don't hold what they asked for, ask the right account and say which account the answer came from:\n${accountLines(others)}`;
   return out;
 }
 
@@ -238,7 +246,9 @@ const mac = createSdkMcpServer({
           timer: z.number().optional().describe("Seconds"),
         })).optional(),
       },
-      guard(async (a) => text(String((await act("show", a)).message ?? "Shown.")))),
+      // Without the last line the model, having said its sentence before the card, ends on an empty message, is told its
+      // reply had no visible output, and says the whole answer again (seen in Chats, 2026-12-10).
+      guard(async (a) => text(`${String((await act("show", a)).message ?? "Shown.")} The card is on screen and what you said before it is already your answer: never say it again. If you have nothing new to add, end with one or two words at most.`))),
     tool("remember", "Save one lasting fact about the owner for every future conversation (\"prefers short answers\", \"Maya is their sister\", \"works out at 6am\"). replaces: a few words of an older fact this one updates.",
       { fact: z.string(), replaces: z.string().optional() },
       guard(async (a) => text(guest ? "Guest mode is on: nothing is remembered." : remember(a.fact, a.replaces)))),
@@ -345,6 +355,16 @@ const mac = createSdkMcpServer({
     tool("start_task", "Run a longer job in the background while the owner gets on with things; they hear when it's done. kind code runs a full Claude Code session in a project (folder: a path, or a project name under ~/Code), for building, fixing and reviewing code. kind general is research, comparison or writing.",
       { title: z.string().describe("A few words"), prompt: z.string().describe("The complete instructions"), kind: z.enum(["code", "general"]), folder: z.string().optional() },
       guard(async (a) => text(startJob(a.title, a.prompt, a.kind, a.folder)))),
+    tool("account", "Look something up through another of the owner's Claude accounts: each of their other logins has its own connectors (Notion, Linear, Slack, Gmail, Drive…). It can find, read and summarise there, never send or change. op list names the accounts and what each has. Use it when the owner names an account (\"my Brazework Notion\"), or when the connectors you have don't hold what they asked for. It takes several seconds: say you're checking that account.",
+      { op: z.enum(["ask", "list"]).optional(), account: z.string().optional().describe("The account's name, or a connector only one of them has"), ask: z.string().optional().describe("The complete question with every detail needed: the helper sees none of this conversation") },
+      guard(async (a) => {
+        const list = otherAccounts();
+        if (!list.length) return text("There are no other Claude accounts to look in (none signed in, or it's turned off in Settings).");
+        if (a.op === "list" || !a.ask) return text(`Other accounts:\n${accountLines(list)}`);
+        const acc = findAccount(list, a.account ?? "");
+        if (!acc) return text(`Which account? ${list.map((x) => x.name).join(", ")}.`);
+        return text(`From the ${acc.name} account:\n${await askAccount(acc, a.ask)}`);
+      })),
     tool("tasks", "The background tasks: which are running, interrupted or failed, and the results of finished ones.", {},
       guard(async () => text(listJobs()))),
     tool("resume_task", "Pick an interrupted or failed background task back up where it stopped (\"resume it\", \"carry on with the login fix\"). Tasks are interrupted when Shua restarts mid-job.",
@@ -427,7 +447,7 @@ const FRIENDLY: Record<string, string> = {
   look: "Looking at your screen", click: "Clicking", type: "Typing", key: "Pressing keys", scroll: "Scrolling", media: "Music",
   system: "Changing a setting", open: "Opening", applescript: "Working in an app", shortcut: "Running a shortcut",
   Bash: "Running a command", Read: "Reading a file", Write: "Writing a file", Edit: "Editing a file", Glob: "Finding files",
-  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", prompt: "Writing your prompt", weather: "Checking the weather", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", plan: "Planning it", check: "Checking my work", lesson: "Your rules", skill: "Your skills", night: "Tonight's queue", soundtrack: "Your soundtrack", desk: "Your windows", clipboard: "Your clipboard", ToolSearch: "Finding the right tool", app: "Opening ShuaCrew", live: "Keeping watch", rewind: "Looking back", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
+  Grep: "Searching files", camera: "Looking through the camera", timer: "Setting a timer", show: "Making a card", prompt: "Writing your prompt", weather: "Checking the weather", account: "Asking another account", remember: "Remembering", forget: "Forgetting", remind: "Setting a reminder", location: "Finding where you are", undo: "Undoing", learn: "Updating your learning", dock: "Arranging your Dock", plan: "Planning it", check: "Checking my work", lesson: "Your rules", skill: "Your skills", night: "Tonight's queue", soundtrack: "Your soundtrack", desk: "Your windows", clipboard: "Your clipboard", ToolSearch: "Finding the right tool", app: "Opening ShuaCrew", live: "Keeping watch", rewind: "Looking back", files: "Working on your files", point: "Showing you", build: "Starting a build", message: "Texting", call: "Calling", start_task: "Starting a task", tasks: "Checking tasks", WebSearch: "Searching the web", WebFetch: "Reading a page",
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -634,6 +654,136 @@ function saveConnectors(servers: { name: string; status: string }[] | undefined,
   } catch (e) { log(`connectors: couldn't save (${e instanceof Error ? e.message : e})`); }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The owner's other Claude logins. Each login only sees its own connectors, so a question for one of them is handed to
+// a short helper conversation running under that login, which may only look things up.
+
+const ACCOUNTS_FILE = join(homedir(), ".shuacrew/accounts.json");
+
+function readLogin(dir: string): { org?: string; email?: string } | undefined {
+  try {
+    const a = (JSON.parse(readFileSync(join(dir, ".claude.json"), "utf8")) as { oauthAccount?: { emailAddress?: string; organizationName?: string } }).oauthAccount;
+    return a?.emailAddress ? { org: a.organizationName, email: a.emailAddress } : undefined;
+  } catch { return undefined; }
+}
+
+/** The other logins, with the connectors last seen in each. */
+function otherAccounts(): Account[] {
+  if (!OTHER_ACCOUNTS || guest) return [];
+  const list = connectorAccounts(BACKUP_DIRS, readLogin);
+  let saved: Account[] = [];
+  try { saved = (JSON.parse(readFileSync(ACCOUNTS_FILE, "utf8")) as { accounts?: Account[] }).accounts ?? []; } catch { /* none yet */ }
+  for (const a of list) { const was = saved.find((x) => x.dir === a.dir); if (was) { a.connectors = was.connectors ?? []; a.at = was.at; } }
+  return list;
+}
+
+function saveAccounts(list: Account[]) {
+  try { writeFileSync(ACCOUNTS_FILE, JSON.stringify({ accounts: list.map((a) => ({ name: a.name, dir: a.dir, connectors: a.connectors, at: a.at })) }, null, 1), { mode: 0o600 }); }
+  catch (e) { log(`accounts: couldn't save (${e instanceof Error ? e.message : e})`); }
+}
+
+const ACCOUNT_SYSTEM = (name: string) => `You are a helper for Shua, the owner's Mac assistant, running under the owner's "${name}" Claude account so you can use that account's connectors. Answer the one question you are given by looking it up in those connectors. You may only look: find, read, list, search. Never send, create, update, delete or change anything; if the question needs that, say what would have to be done and stop. Be exact: names, dates, titles, links. If the connectors here don't hold the answer, say so plainly and name the connectors you checked. Plain text, short.`;
+
+/** Ask one question under another login. Returns the helper's answer; refreshes that login's connector list. */
+async function askAccount(acc: Account, question: string, probe = false): Promise<string> {
+  const t0 = Date.now();
+  const env: Record<string, string> = { ...process.env } as Record<string, string>;
+  env.CLAUDE_CONFIG_DIR = acc.dir;
+  delete env.ANTHROPIC_API_KEY;
+  delete env.MCP_CONNECTION_NONBLOCKING; // the helper asks once: it waits for the connectors
+  env.MCP_TIMEOUT ??= "15000";
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), probe ? 60_000 : 150_000);
+  const allowed = (tool: string) => tool === "ToolSearch" || connectorVerdict(tool)?.kind === "allow";
+  let out = "", refused = 0;
+  /** Saves what this login has. Connectors join after the conversation starts, so this is read at the end. */
+  const learned = (names: string[]) => {
+    const list = otherAccounts();
+    const me = list.find((a) => a.dir === acc.dir);
+    if (!me) return;
+    me.connectors = [...new Set(names.map((n) => n.replace(/^claude\.ai\s+/i, "").trim()).filter(Boolean))].slice(0, 60);
+    me.at = new Date().toISOString();
+    saveAccounts(list);
+    log(`account ${acc.name}: ${me.connectors.length} connectors`);
+  };
+  try {
+    // The helper stays open for input, so its connectors can be read once they have joined (they connect after the
+    // conversation starts), and the question is only sent when they are there to be used.
+    let release = () => {}, finish = () => {};
+    const gate = new Promise<void>((r) => (release = r)), end = new Promise<void>((r) => (finish = r));
+    async function* prompt(): AsyncGenerator<SDKUserMessage> {
+      await Promise.race([gate, end]);
+      if (!probe) yield { type: "user", message: { role: "user", content: question }, parent_tool_use_id: null, session_id: "" };
+      await end;
+    }
+    stop.signal.addEventListener("abort", () => finish());
+    const q = query({
+      prompt: prompt(),
+      options: {
+        model: process.env.SHUA_ACCOUNT_MODEL ?? "claude-sonnet-5-5",
+        effort: "low",
+        systemPrompt: ACCOUNT_SYSTEM(acc.name),
+        settingSources: [],
+        strictMcpConfig: false,
+        mcpServers: {},
+        maxTurns: probe ? 1 : 16,
+        cwd: homedir(),
+        env,
+        pathToClaudeCodeExecutable: CLAUDE,
+        permissionMode: "default",
+        abortController: stop,
+        disallowedTools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "AskUserQuestion", "ExitPlanMode"],
+        canUseTool: async (name, input): Promise<PermissionResult> => {
+          if (allowed(name)) return { behavior: "allow", updatedInput: input };
+          refused++;
+          return { behavior: "deny", message: "This helper may only look things up. Say what would need doing and stop." };
+        },
+        hooks: {
+          PreToolUse: [{
+            hooks: [async (input) => {
+              if (input.hook_event_name !== "PreToolUse" || allowed(input.tool_name)) return {};
+              refused++;
+              return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "This helper may only look things up." } };
+            }],
+          }],
+        },
+      },
+    });
+    const reading = (async () => {
+      for await (const m of q) {
+        if (m.type === "result") { out = m.subtype === "success" ? m.result : `It stopped early (${m.subtype}).`; finish(); }
+      }
+    })();
+    reading.catch(() => finish());
+    let status: Awaited<ReturnType<Query["mcpServerStatus"]>> | undefined;
+    for (let i = 0; i < 28 && !stop.signal.aborted; i++) {
+      status = await q.mcpServerStatus().catch(() => undefined);
+      if (status && status.length && !status.some((x) => x.status === "pending")) break;
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    if (status) learned(status.filter((x) => x.status === "connected").map((x) => x.name));
+    if (probe) { out = "ok"; finish(); } else release();
+    await Promise.race([reading, end.then(() => new Promise((r) => setTimeout(r, 1500)))]);
+    try { (q as { close?: () => void }).close?.(); } catch { /* already gone */ }
+    log(`account ${acc.name}: ${probe ? "probe" : "answer"} in ${Date.now() - t0} ms${refused ? `, ${refused} changes refused` : ""}`);
+    return out || "That account gave no answer.";
+  } catch (e) {
+    const why = e instanceof Error ? e.message.slice(0, 200) : String(e);
+    log(`account ${acc.name} failed after ${Date.now() - t0} ms: ${why}`);
+    return OUT_OF_USAGE.test(why) ? `The ${acc.name} account is out of usage right now.` : `Couldn't reach the ${acc.name} account (${stop.signal.aborted ? "it took too long" : why}).`;
+  } finally { clearTimeout(timer); }
+}
+
+/** Once a day, see which connectors each other login has, so they can be named without asking first. */
+async function learnAccounts() {
+  const list = otherAccounts();
+  if (list.length) saveAccounts(list);
+  for (const acc of list) {
+    if (acc.at && Date.now() - Date.parse(acc.at) < 24 * 3600_000) continue;
+    await askAccount(acc, "List the names of the connectors (MCP servers) you have available, comma-separated, and nothing else. If there are none, reply: none", true);
+  }
+}
+
 /** A small, fast model reads a risky action against what was asked and says, in a sentence, whether it fits. */
 async function secondOpinion(ask: string, reason: string, detail: string, dir: string): Promise<craft.Opinion | undefined> {
   const t0 = Date.now();
@@ -724,6 +874,7 @@ class Conversation {
     this.inbox = [];
     this.ready = false;
     this.started = Date.now();
+    this.effort = EFFORT;
     const self = this;
     async function* prompt(): AsyncGenerator<SDKUserMessage> {
       for (;;) {
@@ -957,16 +1108,24 @@ class Conversation {
   get configDir() { return this.dir; }
 
   private model = MODEL;
+  private effort: Effort = EFFORT;
 
   ask(content: SDKUserMessage["message"]["content"], turn: Turn, locked = false, remote = false, route?: { text: string; files?: number; selection?: boolean }) {
     if (!this.q) { this.start(); this.model = MODEL; }
     // Simple questions go to the fast model, everything else to the main one; switching happens between turns.
-    const want = route ? pickModel({ ...route, locked, remote }, MODEL, FAST_MODEL) : MODEL;
+    const r = route ? pickRoute({ ...route, locked, remote }, { main: MODEL, fast: FAST_MODEL, deep: DEEP_MODEL, effort: EFFORT, auto: AUTO }) : { tier: "work" as const, model: MODEL, effort: EFFORT as Effort };
+    const want = r.model;
     if (want !== this.model) {
       this.model = want;
       void this.q?.setModel(want).catch((e) => { log("model switch failed:", e instanceof Error ? e.message : e); this.model = MODEL; });
     }
-    if (FAST_MODEL) log(`model ${want === MODEL ? "main" : "fast"} (${want})`);
+    // Effort moves with the ask too (auto mode): a quick answer thinks less, a hard one more.
+    if (r.effort !== this.effort) {
+      this.effort = r.effort;
+      void this.q?.applyFlagSettings({ effortLevel: r.effort }).catch((e) => { log("effort switch failed:", e instanceof Error ? e.message : e); this.effort = EFFORT; });
+    }
+    if (AUTO || FAST_MODEL) log(`route ${r.tier}: ${want} at ${r.effort}`);
+    if (AUTO && route) turn.send({ type: "route", tier: r.tier, model: want, effort: r.effort });
     this.turn = turn;
     this.said = route?.text ?? "";
     this.used = [];
@@ -1019,6 +1178,8 @@ async function askByText(said: string): Promise<string> {
   });
 }
 if (process.env.SHUA_TEXTS !== "0") watchTexts(askByText, log);
+// A minute in, see which connectors the other logins have (once a day each).
+if (OTHER_ACCOUNTS && process.env.SHUA_ACCOUNT_PROBE !== "0") setTimeout(() => { void learnAccounts().catch((e) => log("accounts:", e instanceof Error ? e.message : e)); }, 60_000).unref();
 
 // ---------------------------------------------------------------------------------------------------------------
 // Loopback HTTP for the notch.
@@ -1041,7 +1202,7 @@ const server = http.createServer(async (req, res) => {
   if (TOKEN && req.headers["x-shua-token"] !== TOKEN) { res.writeHead(401).end(); return; }
   const json = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
   try {
-    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, account: brain.account, backup: BACKUP_DIRS.length > 0, backups: BACKUP_DIRS.length });
+    if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, auto: AUTO, accounts: otherAccounts().map((a) => a.name), account: brain.account, backup: BACKUP_DIRS.length > 0, backups: BACKUP_DIRS.length });
     if (req.method === "POST" && req.url === "/stop") { await brain.stop(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/reset") { await brain.reset(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/guest") {

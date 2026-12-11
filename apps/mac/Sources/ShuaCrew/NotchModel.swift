@@ -26,6 +26,8 @@ final class NotchModel: ObservableObject {
         var done = false
         /// Said while Shua was working: it adjusted that job instead of starting a new one.
         var steered = false
+        /// Auto mode's pick: "quick", "work" or "deep" (nil when auto mode is off).
+        var tier: String?
         var ms: Int?
         /// Asked from the lock screen (the lock card shows it; Shua could only answer, search, and run music then).
         var onLock = false
@@ -159,6 +161,8 @@ final class NotchModel: ObservableObject {
     var readPlayerModes: () -> Void = {}
     var openPlayer: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// The chat window, ready to type in.
+    var openChat: () -> Void = {}
     var openChats: () -> Void = {}
     /// Ask from the app's Chats page (the notch stays as it is).
     var submitInApp: (String) -> Void = { _ in }
@@ -221,7 +225,8 @@ final class NotchModel: ObservableObject {
     /// The answer area's tallest: room for a card when Shua drew one, otherwise a few lines.
     /// Everything in the open panel that isn't the answer: the input bar and padding, plus the strips above it.
     private var openChrome: CGFloat {
-        var body: CGFloat = 8 + 44 + 14
+        // Top padding, the foot (a typing bar, or just the talk and Chat buttons), bottom padding.
+        var body: CGFloat = 8 + (Prefs.shared.notchChat ? 44 : NotchFooter.height + 2) + 14
         if playing != nil { body += 40 }
         if !attachments.isEmpty { body += 34 + 38 }
         if !shelfJobs.isEmpty { body += 34 }
@@ -238,7 +243,7 @@ final class NotchModel: ObservableObject {
     var answerLimit: CGFloat {
         let screen = (NSScreen.main?.frame.height ?? 900) - 110
         let room = min(screen, Self.canvasHeight - 56) - notch.height - openChrome - 10
-        return max(120, min(room, turns.last?.cards.isEmpty == false ? 480 : 260))
+        return max(120, min(room, turns.last?.cards.isEmpty == false ? (Prefs.shared.notchChat ? 480 : 540) : (Prefs.shared.notchChat ? 260 : 290)))
     }
 
     var live: Bool { tucked || mood == .happy || mood == .proud || mood == .sorry || !activities.isEmpty || swiped != nil || activity != .idle || playing?.playing == true || timer != nil || dropHover }

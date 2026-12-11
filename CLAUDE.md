@@ -278,3 +278,18 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   draw scrolling rows (the chips look missing there): judge those from `notch-*.png`.
 - Never import `apps/brain/src/main.ts` to check it (it starts a real brain that reads the Messages thread): use
   `node --experimental-strip-types --check`.
+- Auto mode, other accounts, talk-only notch (2026-12-10). Auto mode (`route.ts` `tier`/`pickRoute`, `shua.auto` →
+  `SHUA_AUTO`, on by default): each ask is quick (fast model if `shua.fastModel` is set, low effort), work (chat model,
+  the chosen effort) or deep (`shua.deepModel` or the chat model, high effort; plan/compare/debug/research words, 700+
+  characters or 3+ files). Effort changes mid-conversation with `applyFlagSettings({ effortLevel })`; event `route`
+  → `Turn.tier` → `TierTag`. Other accounts (`accounts.ts`, brain `account` tool, `shua.otherAccounts`): every backup
+  login except work ones (`WORK` = nectar, by folder, organisation or email) can be asked a question; `askAccount`
+  runs a short helper under that login (Sonnet, streaming input so `mcpServerStatus` works; it waits for the
+  connectors, then sends the question), read-only (`connectorVerdict` allow or refused, no built-in tools). Names and
+  connectors live in `~/.shuacrew/accounts.json` (0600), refreshed once a day a minute after start (`learnAccounts`,
+  off in test runs unless `SHUA_ACCOUNT_PROBE=1`), listed in the system prompt and Settings → Power. Measured: a
+  lookup in another account 5–8 s, the daily check ~2 s each. Talk-only notch (`shua.notchChat`, off): no typing
+  field in the notch; `NotchFooter` has a talk button and one Chat button; what you said is a quiet line, not a
+  bubble; ⌥Space, the peek's Type pill and the menu open the Chats page (`model.openChat`). Settings → Notch → "Type
+  in the notch" brings the field back. Two-finger swipes only count on the notch panel itself (they used to fire from
+  scrolling the app window). The `show` tool's reply tells the model not to repeat itself after a card.

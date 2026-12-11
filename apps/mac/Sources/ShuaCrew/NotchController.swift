@@ -900,6 +900,8 @@ final class NotchController {
     }
 
     func toggle() {
+        // Talk-only notch: typing lives in the chat window.
+        if !Prefs.shared.notchChat && !model.locked { model.openChat(); return }
         if aside { comeBack(); openPanel(); return }
         model.mode == .open ? close() : openPanel()
     }
@@ -956,7 +958,8 @@ final class NotchController {
     /// push up to tuck it away. Only while the notch is resting or peeking (open, two fingers scroll the answer).
     private func watchSwipes() {
         if let l = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel], handler: { [weak self] e in
-            guard let self, self.model.mode == .rest || self.model.mode == .peek, e.hasPreciseScrollingDeltas else { return e }
+            // Only two fingers on the notch itself: scrolling in the app window (Chats, Settings) is that window's own.
+            guard let self, e.window === self.panel, self.model.mode == .rest || self.model.mode == .peek, e.hasPreciseScrollingDeltas else { return e }
             self.swiped(e)
             return nil
         }) { monitors.append(l) }
@@ -1232,6 +1235,7 @@ final class NotchController {
         }
         model.close = { [weak self] in self?.close() }
         model.openSettings = { [weak self] in self?.close(); SettingsWindow.shared.show(.general) }
+        model.openChat = { [weak self] in self?.close(); SettingsWindow.shared.show(.chats) }
         model.openChats = { [weak self] in self?.close(); SettingsWindow.shared.show(.chats) }
         model.submitInApp = { [weak self] text in self?.ask(text, spoken: false, panel: false) }
         model.askLock = { [weak self] text in self?.ask(text, spoken: true) }
@@ -1681,6 +1685,9 @@ final class NotchController {
         switch event {
         case .step:
             SpeedLog.shared.firstEvent()
+        case .route(let tier, let model):
+            self.model.turns[i].tier = tier
+            Log.line("route: \(tier) on \(model)")
         case .timing(let name, let ms, let ok):
             SpeedLog.shared.toolEnd(name, ms: ms, ok: ok)
         case .source(let kind, let value):
@@ -1833,7 +1840,7 @@ final class NotchController {
             menu.addItem(item)
         }
         add("Talk to Shua   hold ⌃⌥") { [weak self] in self?.talk() }
-        add("Type to Shua   ⌥Space") { [weak self] in self?.openPanel() }
+        add("Type to Shua   ⌥Space") { [weak self] in self?.toggle() }
         add("New conversation") { [weak self] in self?.model.newChat() }
         menu.addItem(.separator())
         let muted = ClosureItem(title: "Speak replies", key: "") { [weak self] in self?.model.muted.toggle() }

@@ -28,3 +28,29 @@ test("routing is off without a fast model", () => {
   assert.equal(pickModel({ text: "What's 2 plus 2?" }, "main", "fast"), "fast");
   assert.equal(pickModel({ text: "Open Safari" }, "main", "fast"), "main");
 });
+
+import { pickRoute, tier } from "./route.ts";
+
+test("tiers: quick, work, deep", () => {
+  assert.equal(tier({ text: "what's 18% of 240?" }), "quick");
+  assert.equal(tier({ text: "open Notes and write a list" }), "work");
+  assert.equal(tier({ text: "think hard about whether I should move to Postgres" }), "deep");
+  assert.equal(tier({ text: "compare Terraform and CloudFormation for a small team" }), "deep");
+  assert.equal(tier({ text: "x".repeat(800) }), "deep");
+  assert.notEqual(tier({ text: "think hard about this", locked: true }), "deep");
+});
+
+test("auto mode picks model and effort per tier", () => {
+  const cfg = { main: "main", fast: "fast", deep: "deep", effort: "medium" as const, auto: true };
+  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, cfg), { tier: "quick", model: "fast", effort: "low" });
+  assert.deepEqual(pickRoute({ text: "email Sam the notes" }, cfg), { tier: "work", model: "main", effort: "medium" });
+  assert.deepEqual(pickRoute({ text: "investigate why the build is slow" }, cfg), { tier: "deep", model: "deep", effort: "high" });
+  // No fast or deep model named: the main one, with the effort still moving.
+  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, { main: "main", effort: "medium", auto: true }), { tier: "quick", model: "main", effort: "low" });
+  assert.deepEqual(pickRoute({ text: "investigate why the build is slow" }, { main: "main", effort: "low", auto: true }), { tier: "deep", model: "main", effort: "high" });
+});
+
+test("auto off keeps the chosen effort and the old switch", () => {
+  assert.deepEqual(pickRoute({ text: "investigate why the build is slow" }, { main: "main", deep: "deep", effort: "low", auto: false }), { tier: "deep", model: "main", effort: "low" });
+  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, { main: "main", fast: "fast", effort: "low", auto: false }), { tier: "quick", model: "fast", effort: "low" });
+});

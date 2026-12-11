@@ -561,6 +561,7 @@ struct SettingsView: View {
                     GlassSegments(selection: $prefs.notchSize, options: Prefs.NotchSize.allCases.map { ($0, $0.name) }).frame(width: 190)
                 }
                 Row("Pinned tiles", symbol: "square.grid.2x2.fill", color: .orange) { ShelfPicker() }
+                Row("Type in the notch", symbol: "keyboard", color: .blue) { Toggle("", isOn: $prefs.notchChat).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(GlassSwitch()) }
             }
@@ -1135,6 +1136,7 @@ struct DockPane: View {
 
 /// For the engineer in you: what runs where, how fast, what Shua may do on its own, and the logs.
 struct PowerPane: View {
+    @ObservedObject private var prefs = Prefs.shared
     @AppStorage("shua.taskModel") private var taskModel = Prefs.Brain.opus.rawValue
     @AppStorage("shua.effort") private var effort = "low"
     @State private var log = "notch"
@@ -1143,6 +1145,15 @@ struct PowerPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Section("Models") {
+                Card {
+                    Row("Auto mode", symbol: "wand.and.stars", color: .purple) { Toggle("", isOn: $prefs.autoMode).labelsHidden().toggleStyle(GlassSwitch()) }
+                    if prefs.autoMode {
+                        Row("Deep asks use", symbol: "brain.head.profile", color: .purple) {
+                            GlassMenu(selection: $prefs.deepModel, options: [("", "Chat model, thinking harder")] + Prefs.Brain.allCases.map { ($0.rawValue, $0.name) })
+                        }
+                    }
+                    Note("Auto mode picks for each ask: quick questions answer at low effort, ordinary work uses your settings below, and hard ones (plan, compare, debug, research, long asks) think at high effort. A Quick or Deep tag shows which it chose.")
+                }
                 Card {
                     Row("Background tasks and builds", symbol: "hammer.fill", color: .blue) {
                         GlassMenu(selection: $taskModel, options: Prefs.Brain.allCases.map { ($0.rawValue, $0.name) })
@@ -1155,6 +1166,7 @@ struct PowerPane: View {
                 .onChange(of: taskModel) { _, _ in Prefs.shared.onBrainChange() }
                 .onChange(of: effort) { _, _ in Prefs.shared.onBrainChange() }
             }
+            Section("Other Claude accounts") { OtherAccountsCard() }
             Section("Speed") { SpeedCard() }
             Section("What Shua may do") {
                 Card {
@@ -1209,5 +1221,33 @@ struct PowerPane: View {
         try? h.seek(toOffset: size > 24_000 ? size - 24_000 : 0)
         let text = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
         lines = text.split(separator: "\n").suffix(80).joined(separator: "\n")
+    }
+}
+
+/// Your other Claude logins and the connectors Shua can look things up in through each (read from
+/// ~/.shuacrew/accounts.json, which the brain refreshes once a day). Work logins are never listed.
+struct OtherAccountsCard: View {
+    @ObservedObject private var prefs = Prefs.shared
+    @State private var accounts: [(name: String, connectors: [String], checked: Bool)] = []
+    var body: some View {
+        Card {
+            Row("Use their connectors", symbol: "person.2.fill", color: .teal) { Toggle("", isOn: $prefs.otherAccounts).labelsHidden().toggleStyle(GlassSwitch()) }
+            if prefs.otherAccounts {
+                ForEach(accounts, id: \.name) { a in
+                    Row(a.name, symbol: "person.crop.circle.fill", color: .indigo) {
+                        Text(a.connectors.isEmpty ? (a.checked ? "No connectors" : "Not checked yet") : a.connectors.prefix(6).joined(separator: ", ") + (a.connectors.count > 6 ? " +\(a.connectors.count - 6)" : ""))
+                            .font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    }
+                }
+                Note(accounts.isEmpty ? "No other accounts are signed in yet. Shua looks a minute after it starts."
+                     : "Say the account: \"check my \(accounts[0].name) Notion\". Shua can look things up there, never send or change. Your work login is left out.")
+            }
+        }
+        .onAppear(perform: load)
+    }
+    private func load() {
+        guard let d = FileManager.default.contents(atPath: NSHomeDirectory() + "/.shuacrew/accounts.json"),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let list = o["accounts"] as? [[String: Any]] else { return }
+        accounts = list.compactMap { a in (a["name"] as? String).map { ($0, a["connectors"] as? [String] ?? [], a["at"] != nil) } }
     }
 }

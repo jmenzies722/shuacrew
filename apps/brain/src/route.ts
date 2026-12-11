@@ -21,3 +21,31 @@ export function pickModel(q: RouteInput, main: string, fast: string | undefined)
   if (!fast || fast === main) return main;
   return isSimple(q) ? fast : main;
 }
+
+/** Auto mode: how much thinking a question deserves. */
+export type Tier = "quick" | "work" | "deep";
+export type Effort = "low" | "medium" | "high";
+export type Route = { tier: Tier; model: string; effort: Effort };
+
+const DEEP = /\b(think (hard|deeply|carefully|it through)|deep dive|in depth|thorough(ly)?|step by step plan|architect(ure)?|design (a|an|the|my)|strategy|trade-?offs?|pros and cons|compare .+ (and|vs\.?|versus|with) |root cause|debug|investigate|diagnos|audit|review (my|this|the) (code|plan|contract|design|pr)|refactor|migrat|prove|derive|analy[sz]e|research|business plan|roadmap|write (a|an|the) (report|proposal|spec|essay))\b/i;
+
+/** quick: short and self-contained. deep: asks for careful thought, or is long. work: everything else. */
+export function tier(q: RouteInput): Tier {
+  const text = q.text.trim();
+  if (q.locked) return isSimple(q) ? "quick" : "work"; // the lock screen only answers: never the slow path
+  if (DEEP.test(text) || text.length > 700 || (q.files ?? 0) >= 3) return "deep";
+  return isSimple(q) ? "quick" : "work";
+}
+
+/**
+ * The model and effort for this question. Auto off: the main model at the chosen effort (the old fast-model switch
+ * still applies if one is set). Auto on: quick asks take the fast model (or the main one) at low effort, work stays on
+ * the main model at the chosen effort, and deep asks take the deep model (or the main one) at high effort.
+ */
+export function pickRoute(q: RouteInput, cfg: { main: string; fast?: string; deep?: string; effort: Effort; auto: boolean }): Route {
+  const t = tier(q);
+  if (!cfg.auto) return { tier: t, model: pickModel(q, cfg.main, cfg.fast), effort: cfg.effort };
+  if (t === "quick") return { tier: t, model: cfg.fast || cfg.main, effort: "low" };
+  if (t === "deep") return { tier: t, model: cfg.deep || cfg.main, effort: "high" };
+  return { tier: t, model: cfg.main, effort: cfg.effort };
+}
