@@ -560,6 +560,7 @@ struct SettingsView: View {
                 Row("Size when open", symbol: "arrow.left.and.right", color: .indigo) {
                     GlassSegments(selection: $prefs.notchSize, options: Prefs.NotchSize.allCases.map { ($0, $0.name) }).frame(width: 190)
                 }
+                Row("Pinned tiles", symbol: "square.grid.2x2.fill", color: .orange) { ShelfPicker() }
                 Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(GlassSwitch()) }
             }
@@ -620,6 +621,7 @@ struct SettingsView: View {
                 Row("Position", symbol: "arrow.up.and.down", color: .gray) {
                     GlassSegments(selection: $prefs.lockSpot, options: Prefs.LockSpot.allCases.map { ($0, $0.name) }).frame(width: 210)
                 }
+                Row("Quick controls", symbol: "circle.grid.2x1.fill", color: .orange) { Toggle("", isOn: $prefs.lockControls).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Sound on lock", symbol: "speaker.wave.2.fill", color: .pink) { Toggle("", isOn: $prefs.soundOnLock).labelsHidden().toggleStyle(GlassSwitch()) }
                 Row("Sound on unlock", symbol: "speaker.wave.3.fill", color: .pink) { Toggle("", isOn: $prefs.soundOnUnlock).labelsHidden().toggleStyle(GlassSwitch()) }
             }

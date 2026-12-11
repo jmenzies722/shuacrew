@@ -328,6 +328,15 @@ final class NotchController {
         }
         let name = (label?.isEmpty == false ? label! : "Timer")
         withAnimation(Theme.spring) { model.timer = LiveTimer(label: name, end: Date().addingTimeInterval(seconds), total: seconds) }
+        armTimer()
+        return "Timer set: \(name), \(LiveTimer.clock(seconds)). It's counting down in the notch."
+    }
+
+    /// Schedules the end of the running timer from its own `end` (after a start, a resume, or a change of time).
+    private func armTimer() {
+        timerWork?.cancel()
+        guard let t = model.timer, t.pausedLeft == nil else { return }
+        let name = t.label
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             withAnimation(Theme.spring) { self.model.timer = nil }
@@ -341,8 +350,26 @@ final class NotchController {
             Log.line("timer done: \(name)")
         }
         timerWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
-        return "Timer set: \(name), \(LiveTimer.clock(seconds)). It's counting down in the notch."
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, t.end.timeIntervalSinceNow), execute: work)
+    }
+
+    /// Pause, or carry on from where it stopped.
+    func pauseTimer() {
+        guard var t = model.timer else { return }
+        if let left = t.pausedLeft { t.pausedLeft = nil; t.end = Date().addingTimeInterval(left) } else { t.pausedLeft = t.left(at: Date()) }
+        withAnimation(Theme.snappy) { model.timer = t }
+        armTimer()
+        Log.line("timer \(t.pausedLeft == nil ? "resumed" : "paused") with \(LiveTimer.clock(t.left(at: Date()))) left")
+    }
+
+    /// Set how much is left (a drag across the timer, or a minute more or less). Never below ten seconds.
+    func setTimer(left: Double) {
+        guard var t = model.timer else { return }
+        let left = min(max(left, 10), 12 * 3600)
+        if t.pausedLeft != nil { t.pausedLeft = left } else { t.end = Date().addingTimeInterval(left) }
+        t.total = max(t.total, left)
+        withAnimation(Theme.snappy) { model.timer = t }
+        armTimer()
     }
 
     // MARK: placement
@@ -587,6 +614,15 @@ final class NotchController {
         guard !model.locked, let card = DayPlan.card() else { return false }
         if model.mode == .open { close() }
         return showSheet(card, force: true)
+    }
+
+    /// Today so far (time at the Mac, by app), on the same sheet as the evening review. Drawn here: nothing is sent.
+    func showToday() {
+        guard !model.locked else { return }
+        let asks = ChatHistory.shared.items.filter { Calendar.current.isDateInToday($0.date) && !$0.asked.isEmpty }.count
+        guard let card = DayLog.shared.card(asks: asks, tomorrow: nil, streak: Prefs.shared.trophies ? TrophyCase.shared.streak : 0) else { Feedback.refuse(); return }
+        if model.mode == .open { close() }
+        _ = showSheet(card, force: true)
     }
 
     private var planWork: DispatchWorkItem?
@@ -1200,6 +1236,16 @@ final class NotchController {
         model.submitInApp = { [weak self] text in self?.ask(text, spoken: false, panel: false) }
         model.askLock = { [weak self] text in self?.ask(text, spoken: true) }
         model.cancelTimer = { [weak self] in _ = self?.startTimer(0, nil) }
+        model.pauseTimer = { [weak self] in self?.pauseTimer() }
+        model.adjustTimer = { [weak self] by in if let self, let t = self.model.timer { self.setTimer(left: t.left(at: Date()) + by) } }
+        model.scrubTimer = { [weak self] left in self?.setTimer(left: left) }
+        model.showToday = { [weak self] in self?.showToday() }
+        model.party = { [weak self] in self?.celebrate(force: true) }
+        model.openActivity = { a, reveal in
+            guard let path = a.path else { return }
+            let url = URL(fileURLWithPath: path)
+            if reveal || !a.finished { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) }
+        }
         model.startTimer = { [weak self] seconds, label in _ = self?.startTimer(seconds, label) }
         model.open = { [weak self] in self?.openPanel() }
         model.startGrab = { [weak self] in self?.grab() }
@@ -1497,6 +1543,20 @@ final class NotchController {
     }
 
     func ask(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
+        // Said or typed while Shua is in the middle of doing something: "stop" ends it, anything else steers it.
+        let working = model.turns.last.map { !$0.done && (!$0.steps.isEmpty || $0.step != nil || $0.plan != nil) } ?? false
+        switch Steer.kind(text, running: working) {
+        case .stop:
+            Log.line("steer: stop")
+            model.stop(); Feedback.land(); endListenIsland(after: 0.2); scheduleCollapse()
+            return
+        case .steer where QuickCommand.parse(text) == nil:
+            Log.line("steer: adjusting the running turn (\(text.count) chars)")
+            Feedback.tap()
+            askBrain(text, spoken: spoken, panel: showPanel, steering: model.turns.last?.asked)
+            return
+        default: break
+        }
         // Instant commands (music, volume, timers, opening an app…) run right here, with no trip to Claude.
         if model.attachments.isEmpty, let quick = QuickCommand.parse(text), !model.locked || QuickRunner.allowedLocked(quick) {
             let started = Date()
@@ -1532,7 +1592,7 @@ final class NotchController {
         askBrain(text, spoken: spoken, panel: showPanel)
     }
 
-    private func askBrain(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
+    private func askBrain(_ text: String, spoken: Bool, panel showPanel: Bool = true, steering: String? = nil) {
         collapseTimer?.cancel()
         voice.stopSpeaking()
         spokenTurn = spoken
@@ -1549,6 +1609,7 @@ final class NotchController {
             flushReply() // nothing from the last answer may land in the new one
             var turn = NotchModel.Turn(asked: text, spoken: spoken, looked: looking)
             turn.onLock = locked
+            turn.steered = steering != nil
             model.turns.append(turn)
             if model.turns.count > 30 { model.turns.removeFirst(model.turns.count - 30) }
         }
@@ -1572,7 +1633,7 @@ final class NotchController {
             SpeedLog.shared.sent()
             self.firstWordSeen = false
             self.ackSpoken = false
-            brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary(), selection: selection, files: files) { [weak self] event in self?.handle(event) }
+            brain.ask(text, image: image, voice: spoken, locked: locked, recent: locked ? "" : Activity.shared.summary(), selection: selection, files: files, steering: steering) { [weak self] event in self?.handle(event) }
         }
     }
 

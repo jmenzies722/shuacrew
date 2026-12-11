@@ -1,4 +1,5 @@
 import AppKit
+import ShuaCrewCore
 import SwiftUI
 
 /// Every setting ShuaCrew has, in one place: the Settings window edits these, the notch and the lock card read them.
@@ -103,6 +104,10 @@ final class Prefs: ObservableObject {
     @Published var celebrate: Bool { didSet { save("celebrate", celebrate) } }
     @Published var outOfWay: Bool { didSet { save("outOfWay", outOfWay) } }
     /// Spoken asks stay in the notch (the wave only); the chat comes down when you look for it.
+    /// The tiles pinned under the peek ("next,weather,focus,today"); "" is none.
+    @Published var shelf: String { didSet { save("shelf", shelf) } }
+    /// Quick controls (focus, timer, music, voice) on the lock card.
+    @Published var lockControls: Bool { didSet { save("lockControls", lockControls) } }
     @Published var minimalVoice: Bool { didSet { save("minimalVoice", minimalVoice) } }
     @Published var notchLook: NotchLook { didSet { save("notchLook", notchLook.rawValue) } }
     @Published var notchSize: NotchSize { didSet { save("notchSize", notchSize.rawValue) } }
@@ -166,6 +171,8 @@ final class Prefs: ObservableObject {
         hoverToPeek = bool("hoverToPeek", true)
         outOfWay = bool("outOfWay", true)
         minimalVoice = bool("minimalVoice", true)
+        lockControls = bool("lockControls", true)
+        shelf = UserDefaults.standard.string(forKey: "shua.shelf") ?? ShelfTile.save(ShelfTile.standard)
         moods = bool("moods", true)
         secondOpinion = bool("secondOpinion", true)
         personality = UserDefaults.standard.string(forKey: "shua.personality") ?? "balanced"

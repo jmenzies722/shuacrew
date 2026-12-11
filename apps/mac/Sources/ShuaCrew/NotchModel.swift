@@ -24,6 +24,8 @@ final class NotchModel: ObservableObject {
         var confirm: Confirm?
         var failed: String?
         var done = false
+        /// Said while Shua was working: it adjusted that job instead of starting a new one.
+        var steered = false
         var ms: Int?
         /// Asked from the lock screen (the lock card shows it; Shua could only answer, search, and run music then).
         var onLock = false
@@ -163,6 +165,12 @@ final class NotchModel: ObservableObject {
     /// Ask from the lock card: answered aloud.
     var askLock: (String) -> Void = { _ in }
     var cancelTimer: () -> Void = {}
+    var pauseTimer: () -> Void = {}
+    var adjustTimer: (Double) -> Void = { _ in }
+    var scrubTimer: (Double) -> Void = { _ in }
+    var showToday: () -> Void = {}
+    var party: () -> Void = {}
+    var openActivity: (LiveActivity, Bool) -> Void = { _, _ in }
     var startTimer: (Double, String?) -> Void = { _, _ in }
     @Published var timer: LiveTimer?
     /// Files dropped on the notch, waiting to go with the next question.
@@ -237,10 +245,16 @@ final class NotchModel: ObservableObject {
 
     /// The shape's size now. The middle `notch.width` is the camera housing: nothing is drawn there but black.
     /// The peek card's size, whatever the notch is showing now.
+    /// The pinned tiles sit under the peek when any are chosen (not on the lock screen, not for a guest).
+    var shelfShown: Bool { !locked && !Guest.on && !shelfTiles.isEmpty }
+    /// `SHUACREW_SHELF` ("" for none) stands in for the saved choice in test runs, so they can be compared.
+    static let shelfOverride = ProcessInfo.processInfo.environment["SHUACREW_SHELF"]
+    var shelfTiles: [ShelfTile] { ShelfTile.parse(Self.shelfOverride ?? Prefs.shared.shelf) }
+
     var peekSize: CGSize {
         if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
         if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
-        let rows = CGFloat(min(activities.count, 3)) * 42
+        let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52) + (shelfShown ? Shelf.height : 0)
         return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
     }
 
