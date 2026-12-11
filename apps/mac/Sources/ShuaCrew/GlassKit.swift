@@ -406,3 +406,26 @@ struct Bubble: ViewModifier {
 extension View {
     func bubble(mine: Bool) -> some View { modifier(Bubble(mine: mine)) }
 }
+
+/// A pop-up choice in black glass, in place of the system's grey pop-up button.
+struct GlassMenu<T: Hashable>: View {
+    @Binding var selection: T
+    var options: [(value: T, name: String)]
+    init(selection: Binding<T>, options: [(T, String)]) { _selection = selection; self.options = options.map { (value: $0.0, name: $0.1) } }
+    var body: some View {
+        Menu {
+            ForEach(options, id: \.value) { o in
+                Button { selection = o.value } label: { if o.value == selection { Label(o.name, systemImage: "checkmark") } else { Text(o.name) } }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(options.first { $0.value == selection }?.name ?? "").font(Theme.font(12.5, .medium)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
+            }
+            .padding(.horizontal, 11).frame(height: 26)
+            .glassCapsule(interactive: true)
+            .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+    }
+}

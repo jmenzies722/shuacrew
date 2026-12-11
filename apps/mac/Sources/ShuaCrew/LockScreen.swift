@@ -274,7 +274,31 @@ enum Battery {
 @MainActor
 enum NextEvent {
     private static let store = EKEventStore()
+    /// The next event, from memory. Asking the calendar takes 20–140 ms, and this is called from drawing code (the
+    /// peek card, the lock card) and from timers on the main thread: so the answer is kept, and refreshed off the
+    /// main thread when it is over 45 s old or the calendar changes. The very first call returns nil and fills it.
     static func read() -> (title: String, when: Date)? {
+        lock.lock()
+        let value = kept, stale = Date().timeIntervalSince(keptAt) > 45 && !loading
+        if stale { loading = true }
+        lock.unlock()
+        if stale {
+            if !watching { watching = true; NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: nil) { _ in lock.lock(); keptAt = .distantPast; lock.unlock() } }
+            DispatchQueue.global(qos: .utility).async {
+                let fresh = load()
+                lock.lock(); kept = fresh; keptAt = Date(); loading = false; lock.unlock()
+            }
+        }
+        if let value, value.when <= Date() { return nil }
+        return value
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var kept: (title: String, when: Date)?
+    nonisolated(unsafe) private static var keptAt = Date.distantPast
+    nonisolated(unsafe) private static var loading = false
+    nonisolated(unsafe) private static var watching = false
+
+    private static func load() -> (title: String, when: Date)? {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
         let now = Date(), end = Calendar.current.date(byAdding: .hour, value: 18, to: now)!
         let events = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))

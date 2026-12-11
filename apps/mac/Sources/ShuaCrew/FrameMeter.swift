@@ -10,11 +10,31 @@ final class FrameMeter: NSObject {
     private var last: CFTimeInterval = 0
     private(set) var gaps: [Double] = []
     private(set) var refresh = 1.0 / 60
+    private var stamps: [CFTimeInterval] = []
+    /// When each move began (motion test): drops are split into "while moving" and "while still".
+    var marks: [CFTimeInterval] = []
+    func mark() { marks.append(CACurrentMediaTime()) }
+
+    /// Frames missed in the half second after each mark, the worst wait in there, and frames missed outside it
+    /// (a still notch on an adaptive display is refreshed less often, which is not lag).
+    private(set) var firsts: [Int] = []
+    func moving() -> (dropped: Int, worstMs: Double, still: Int, firstMs: Double) {
+        var moving = 0, still = 0, worst = 0.0, first: [Double] = []
+        for (gap, end) in zip(gaps, stamps) {
+            let missed = max(0, Int((gap / refresh).rounded()) - 1)
+            let start = end - gap
+            if marks.contains(where: { start < $0 + 0.5 && end > $0 }) { moving += missed; worst = max(worst, gap) } else { still += missed }
+        }
+        // How long after each move began the next frame was drawn.
+        for m in marks { if let t = stamps.first(where: { $0 > m }) { first.append(t - m) } }
+        firsts = first.map { Int($0 * 1000) }
+        return (moving, worst * 1000, still, (first.max() ?? 0) * 1000)
+    }
 
     func start() {
         guard let screen = NSScreen.main else { return }
         refresh = screen.minimumRefreshInterval > 0 ? screen.minimumRefreshInterval : 1.0 / 60
-        gaps = []; last = 0; cpuAtStart = Self.cpuSeconds()
+        gaps = []; stamps = []; marks = []; last = 0; cpuAtStart = Self.cpuSeconds()
         let l = screen.displayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
@@ -22,7 +42,7 @@ final class FrameMeter: NSObject {
 
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
-        if last > 0 { gaps.append(now - last) }
+        if last > 0 { gaps.append(now - last); stamps.append(now) }
         last = now
     }
 
@@ -67,6 +87,35 @@ final class FrameMeter: NSObject {
         var lines = ["| Stage | Seconds | Frames drawn | Dropped | Worst gap | 95th gap | Processor |", "|---|---|---|---|---|---|---|"]
         let row = { (name: String, r: Report) in
             lines.append("| \(name) | \(String(format: "%.1f", r.seconds)) | \(r.frames) of \(r.frames + r.dropped) | \(r.dropped) | \(String(format: "%.0f", r.worstMs)) ms | \(String(format: "%.0f", r.p95Ms)) ms | \(String(format: "%.0f", r.cpu / max(r.seconds, 0.01) * 100))% |")
+        }
+        // SHUACREW_FRAMES_MOTION=1: only the notch's own moves (open, peek, the listening island), each six times,
+        // through the same `set` the pointer and the talk keys use.
+        if ProcessInfo.processInfo.environment["SHUACREW_FRAMES_MOTION"] != nil {
+            m.turns = []; notch.set(.rest); await pause(1200)
+            let cycle = { (name: String, to: NotchModel.Mode, hold: Int) async in
+                meter.start()
+                var setMs: [Int] = [], turnMs: [Int] = []
+                for _ in 0..<6 {
+                    meter.mark(); let t0 = CACurrentMediaTime(); notch.set(to); let t1 = CACurrentMediaTime()
+                    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { c.resume() } }
+                    setMs.append(Int((t1 - t0) * 1000)); turnMs.append(Int((CACurrentMediaTime() - t1) * 1000))
+                    await pause(hold); meter.mark(); notch.set(.rest); await pause(hold)
+                }
+
+                let r = meter.stop(), mv = meter.moving()
+                Log.line("motion \(name): first frame after each move (in, out, in, out…) \(meter.firsts) ms; main thread held \(turnMs) ms on the way in")
+                lines.append("| \(name) | \(mv.dropped) missed while moving (12 moves) | worst wait \(String(format: "%.0f", mv.worstMs)) ms | slowest first frame \(String(format: "%.0f", mv.firstMs)) ms | \(mv.still) while still | \(String(format: "%.0f", r.cpu / max(r.seconds, 0.001) * 100))% |")
+            }
+            await cycle("Open and close, empty ×6", .open, 700)
+            await cycle("Peek and back ×6", .peek, 600)
+            await cycle("Listening island and back ×6", .listen, 600)
+            turn.reply = String(repeating: para, count: 2); turn.done = true
+            m.turns = [turn]
+            await cycle("Open and close, with an answer ×6", .open, 700)
+            m.turns = []
+            try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+            Log.line("frame report written to \(path)")
+            return
         }
         meter.start()
         // Fed the way the brain's words are: small pieces, about 60 a second, through the app's own path.

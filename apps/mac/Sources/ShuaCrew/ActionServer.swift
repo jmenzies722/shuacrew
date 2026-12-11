@@ -143,7 +143,7 @@ final class ActionServer {
 
     func act(_ name: String, _ a: [String: Any]) async -> [String: Any] {
         switch name {
-        case "look": return await look()
+        case "look": return await look(summary: a["summary"] as? Bool ?? true)
         case "show":
             guard let card = AnswerCard(a) else { return ["ok": false, "message": "A card needs a kind."] }
             return ["ok": true, "message": onShow(card)]
@@ -327,7 +327,9 @@ final class ActionServer {
         await withCheckedContinuation { done in SparkHands.focusTarget { done.resume() } }
     }
 
-    private func look() async -> [String: Any] {
+    /// `summary: false` is the picture alone: listing the front app's controls walks its whole window on the main
+    /// thread (50–150 ms), which the notch's own asks never use and which stuttered the listening island.
+    private func look(summary wanted: Bool = true) async -> [String: Any] {
         guard ScreenAccess.granted() else {
             ScreenAccess.request()
             return ["ok": false, "message": "Shua needs Screen Recording: System Settings → Privacy & Security → Screen & System Audio Recording → turn on ShuaCrew."]
@@ -346,10 +348,11 @@ final class ActionServer {
             config.height = Int(Double(display.height) * scale)
             config.showsCursor = true
             let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: skip), configuration: config)
-            guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
+            // Encoded off the main thread: a full-screen JPEG is tens of milliseconds the notch would otherwise wait.
+            guard let jpeg = await Task.detached(operation: { NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) }).value else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
             let w = Double(image.width), h = Double(image.height)
             lastLook = (screen, w, h)
-            return ["ok": true, "image": jpeg.base64EncodedString(), "summary": summary(on: screen, width: w, height: h)]
+            return ["ok": true, "image": jpeg.base64EncodedString(), "summary": wanted ? summary(on: screen, width: w, height: h) : ""]
         } catch {
             return ["ok": false, "message": "Couldn't capture the screen: \(error.localizedDescription)"]
         }
