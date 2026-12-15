@@ -388,6 +388,12 @@ enum Snapshots {
             m.turns.append(NotchModel.Turn(asked: "Open my Downloads and find the invoice from Figma"))
             m.activity = .thinking(""); try? await Task.sleep(for: .milliseconds(1100))
             if let c = OrbHome.shared.windowNumbers.caption { _ = await capture(Int(c), "\(base)-home-caption-final.png") }
+            // Then what Shua is doing: the step it's on, with the orb working.
+            try? await Task.sleep(for: .milliseconds(900))
+            if let i = m.turns.indices.last { m.turns[i].steps = ["Opening Downloads", "Searching for Figma"]; m.turns[i].step = "Searching for Figma" }
+            try? await Task.sleep(for: .milliseconds(700))
+            if let c = OrbHome.shared.windowNumbers.caption { _ = await capture(Int(c), "\(base)-home-caption-working.png") }
+            if let o = OrbHome.shared.windowNumbers.orb { _ = await capture(Int(o), "\(base)-home-orb-working.png") }
             m.turns.removeLast(); m.activity = .idle; m.heard = ""
             Log.line("home snapshots written")
         }

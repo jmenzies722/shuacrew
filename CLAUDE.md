@@ -453,3 +453,9 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   release as work, so music and anything new goes to Opus (and searches).
 - With the orb on, `NotchView` draws nothing (a clear, clickable shape; a click opens the orb's chat): its edge never
   lined up with the real notch. On the lock screen the notch is drawn as before. Notch snapshots come back empty then.
+- Orb motion is clock-driven (TimelineView in `OrbSphere` and `WorkSpinner`), never `repeatForever` started in
+  onAppear: those froze halfway when another animation cut in (owner: "the spinning orb gets stuck halfway"). The core
+  is a turning tint/cyan/pink swirl (slow at rest, fast working) under the glass; working adds a comet on the rim.
+- The caption beside the orb also shows the work (owner: "always see it thinking, not just waiting"):
+  `OrbHome.working` = the turn's current step or the thinking label ("Working, step 2 / Searching for Figma…"),
+  Shua's words while speaking ("Saying"), then "Done" briefly. Heard words stay 1.4 s first. Hidden while the chat is open.

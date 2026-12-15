@@ -25,6 +25,11 @@ final class OrbHome: ObservableObject {
     @Published var caption = ""
     /// The caption's words are final (you stopped talking and this is what Shua is answering).
     @Published var captionFinal = false
+    /// What Shua is doing right now, shown in the caption while it works (owner, 2026-12-15: "always see it thinking,
+    /// not just waiting"): the brain's current step ("Searching the web"), or what it's saying. Nil when it's not working.
+    @Published var working: String?
+    /// The step count of the job in hand, for "Step 3".
+    @Published var workStep = 0
     static let captionSize = CGSize(width: 400, height: 132)
     private var bag = Set<AnyCancellable>()
     private var snapshotRun: Bool { ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] != nil }
@@ -117,14 +122,50 @@ final class OrbHome: ObservableObject {
                     if let t = model.turns.last, t.id != self.turnAtListen, !t.asked.isEmpty { self.caption = t.asked }
                     if self.caption.isEmpty { self.hideCaption(); return }
                     withAnimation(Theme.spring) { self.captionFinal = true }
-                    self.hideCaption(after: 2.6)
+                    // Your words stay a moment, then the caption turns into what Shua is doing (or fades if it's done).
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                        guard let self, self.captionFinal else { return }
+                        if self.working != nil { withAnimation(Theme.spring) { self.captionFinal = false } } else { self.hideCaption(after: 1.2) }
+                    }
                 }
             }
+            self.updateWork()
+        }.store(in: &bag)
+        model.$turns.receive(on: RunLoop.main).sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateWork() }
         }.store(in: &bag)
         model.$heard.receive(on: RunLoop.main).sink { [weak self, weak model] words in
             guard let self, let model, model.activity == .listening, !words.isEmpty else { return }
             self.caption = words
         }.store(in: &bag)
+    }
+
+    /// Keeps the caption in step with the work: the current step while Shua thinks or acts, its words while it
+    /// speaks, "Done" for a moment after. The chat, when open, shows all this itself, so the caption stays away.
+    private func updateWork() {
+        guard let model, Self.enabled else { return }
+        let turn = model.turns.last
+        var now: String?
+        switch model.activity {
+        case .thinking(let label):
+            if let step = turn?.step, !step.isEmpty { now = step } else { now = label.isEmpty ? "Thinking" : label }
+        case .speaking:
+            let said = turn?.reply.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            now = said.isEmpty ? "Answering" : said
+        case .idle, .listening:
+            now = nil
+        }
+        let steps = turn?.steps.count ?? 0
+        if workStep != steps { workStep = steps }
+        if let now {
+            if working != now { withAnimation(.easeOut(duration: 0.2)) { working = now } }
+            guard !chatOpen, model.activity != .listening else { return }
+            hideTimer?.cancel()
+            if !captionFinal { showCaption() }
+        } else if working != nil {
+            withAnimation(Theme.spring) { working = nil }
+            if model.activity == .idle, !captionFinal, !chatOpen, captionPanel?.isVisible == true { hideCaption(after: 1.3) }
+        }
     }
 
     func showCaption() {
@@ -483,28 +524,40 @@ struct OrbCaption: View {
     @ObservedObject var m: NotchModel
     @ObservedObject var home: OrbHome
 
+    private enum Mode: Equatable { case listening, heard, working, saying, done }
+    private var mode: Mode {
+        if m.activity == .listening && !home.captionFinal { return .listening }
+        if home.captionFinal { return .heard }
+        if home.working != nil { return m.activity == .speaking ? .saying : .working }
+        return .done
+    }
+
     var body: some View {
-        let listening = m.activity == .listening && !home.captionFinal
+        let mode = mode
         HStack(alignment: .center, spacing: 12) {
             ZStack {
-                if listening {
+                switch mode {
+                case .listening:
                     VoiceWaveView(tint: Color(red: 0.45, green: 0.7, blue: 1), active: true).transition(.opacity)
-                } else {
+                case .working, .saying:
+                    WorkSpinner(fast: mode == .working).frame(width: 22, height: 22).transition(.scale.combined(with: .opacity))
+                case .heard, .done:
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.accent)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
-            .frame(width: listening ? 58 : 24, height: 30)
+            .frame(width: mode == .listening ? 58 : 24, height: 30)
             VStack(alignment: .leading, spacing: 3) {
-                Text(listening ? "Listening" : "Heard").font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.45))
+                Text(label(mode)).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.45))
+                    .contentTransition(.interpolate)
                 // Solid white words that ease from one reading to the next (no per-word fading, which flickered), the
                 // newest always in view: only the last 150 characters show.
-                Text(home.caption.isEmpty ? "Go ahead, I'm listening…" : String(home.caption.suffix(150)))
+                Text(words(mode))
                     .font(Theme.font(15, .medium))
-                    .foregroundStyle(.white.opacity(home.caption.isEmpty ? 0.45 : 1))
+                    .foregroundStyle(.white.opacity(mode == .listening && home.caption.isEmpty ? 0.45 : 1))
                     .lineLimit(3).truncationMode(.head).fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.interpolate)
-                    .animation(.easeOut(duration: 0.18), value: home.caption)
+                    .animation(.easeOut(duration: 0.18), value: words(mode))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -513,7 +566,46 @@ struct OrbCaption: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
         .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
         .padding(10)
-        .animation(Theme.spring, value: listening)
+        .animation(Theme.spring, value: mode)
         .frame(width: OrbHome.captionSize.width, height: OrbHome.captionSize.height)
+    }
+
+    private func label(_ mode: Mode) -> String {
+        switch mode {
+        case .listening: return "Listening"
+        case .heard: return "Heard"
+        case .working: return home.workStep > 1 ? "Working, step \(home.workStep)" : "Working"
+        case .saying: return "Saying"
+        case .done: return "Done"
+        }
+    }
+
+    private func words(_ mode: Mode) -> String {
+        switch mode {
+        case .listening: return home.caption.isEmpty ? "Go ahead, I'm listening…" : String(home.caption.suffix(150))
+        case .heard: return String(home.caption.suffix(150))
+        case .working: return (home.working ?? "Thinking") + "…"
+        case .saying: return String((home.working ?? "").suffix(150))
+        case .done: return m.turns.last.map { $0.reply.isEmpty ? "All set" : String($0.reply.prefix(150)) } ?? "All set"
+        }
+    }
+}
+
+/// A small comet circling, timed by the clock so it never stops partway.
+struct WorkSpinner: View {
+    var fast = true
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let period = fast ? 0.9 : 1.6
+            ZStack {
+                Circle().stroke(.white.opacity(0.12), lineWidth: 2.2)
+                Circle().trim(from: 0, to: 0.3)
+                    .stroke(AngularGradient(colors: [Theme.accent.opacity(0), Theme.accent], center: .center,
+                                            startAngle: .degrees(0), endAngle: .degrees(108)),
+                            style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .rotationEffect(.radians(t.truncatingRemainder(dividingBy: period) / period * 2 * .pi))
+            }
+        }
     }
 }

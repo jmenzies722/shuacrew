@@ -232,66 +232,93 @@ private struct PillGlass: ViewModifier {
     }
 }
 
+/// The orb itself. Every motion is worked out from the clock (a TimelineView), not started once with a repeating
+/// animation: those froze halfway whenever another animation on the orb (hover, a state change) cut in (owner,
+/// 2026-12-15: "the spinning orb gets stuck halfway"). Inside the glass a soft colour swirl turns slowly at rest and
+/// fast while Shua works; working, a comet circles the rim; listening, three bars move with the clock.
 struct OrbSphere: View {
     var state: OrbModel.State
     var tint: Color
     var glassID: String? = nil
     var space: Namespace.ID? = nil
-    @State private var spin = false
-    @State private var breathe = false
+
+    private static let cyan = Color(red: 0.36, green: 0.86, blue: 1.0)
+    private static let pink = Color(red: 0.96, green: 0.46, blue: 0.86)
 
     var body: some View {
-        ZStack {
-            // Soft halo: opacity breathes, the shape never changes.
-            Circle().fill(tint).blur(radius: 9).opacity(breathe ? 0.55 : 0.25)
-            ball
-            switch state {
-            case .acting:
-                Circle().trim(from: 0, to: 0.26)
-                    .stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                    .padding(-4)
-                    .rotationEffect(.degrees(spin ? 360 : 0))
-            case .listening:
-                HStack(spacing: 2.5) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Capsule().fill(.white).frame(width: 2.5, height: i == 1 ? 13 : 8)
-                            .opacity(breathe ? 1 : 0.55)
-                    }
-                }
-            case .review:
-                Image(systemName: "hand.raised.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-            case .done:
-                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).transition(.scale.combined(with: .opacity))
-            case .stopped:
-                Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-            case .idle:
-                EmptyView()
+        let busy = state == .acting || state == .listening
+        TimelineView(.animation(minimumInterval: busy ? 1 / 60 : 1 / 24)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let breathe = 0.5 + 0.5 * sin(t * (busy ? 4.0 : 1.8))
+            ZStack {
+                // Halo: brighter and quicker while working.
+                Circle().fill(tint).blur(radius: busy ? 11 : 9).opacity((busy ? 0.32 : 0.18) + (busy ? 0.3 : 0.16) * breathe)
+                ball(t: t, busy: busy)
+                mark(t: t)
             }
         }
         .contentTransition(.symbolEffect(.replace))
-        .onAppear {
-            withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { spin = true }
-            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { breathe = true }
+    }
+
+    @ViewBuilder private func mark(t: Double) -> some View {
+        switch state {
+        case .acting:
+            ZStack {
+                Circle().stroke(.white.opacity(0.1), lineWidth: 1.6)
+                Circle().trim(from: 0, to: 0.34)
+                    .stroke(AngularGradient(colors: [.white.opacity(0), .white.opacity(0.95)], center: .center,
+                                            startAngle: .degrees(0), endAngle: .degrees(0.34 * 360)),
+                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.radians(t.truncatingRemainder(dividingBy: 1.1) / 1.1 * 2 * .pi))
+            }
+            .padding(-4)
+        case .listening:
+            HStack(spacing: 2.5) {
+                ForEach(0..<3, id: \.self) { i in
+                    let h = 6 + 8 * (0.5 + 0.5 * sin(t * 7 + Double(i) * 1.3))
+                    Capsule().fill(.white).frame(width: 2.5, height: h)
+                }
+            }
+        case .review:
+            Image(systemName: "hand.raised.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+        case .done:
+            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).transition(.scale.combined(with: .opacity))
+        case .stopped:
+            Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+        case .idle:
+            EmptyView()
         }
     }
 
-    /// The ball: Liquid Glass tinted with the state's colour (macOS 26+), else a lit gradient sphere.
-    @ViewBuilder private var ball: some View {
-        if #available(macOS 26, *), GlassSurface<Capsule>.liquid, let space {
-            // A glass drop holding a lit core: colour deepest at the bottom, a specular glint up top.
+    /// The colour inside: a turning swirl of the state's colour with cyan and pink, deep at the bottom, a glint on top.
+    private func core(t: Double, busy: Bool) -> some View {
+        GeometryReader { g in
+            let d = min(g.size.width, g.size.height)
+            let turn = t * (busy ? 220 : 26)
             ZStack {
-                Circle().fill(RadialGradient(colors: [tint.opacity(0.9), tint.opacity(0.35), .clear], center: UnitPoint(x: 0.5, y: 0.72), startRadius: 1, endRadius: 17))
-                Ellipse().fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: 18, height: 9).offset(y: -9)
+                Circle().fill(AngularGradient(colors: [tint, Self.cyan, tint, Self.pink, tint], center: .center))
+                    .rotationEffect(.degrees(turn))
+                    .blur(radius: d * 0.12)
+                    .opacity(busy ? 0.95 : 0.8)
+                Circle().fill(RadialGradient(colors: [.clear, .black.opacity(0.45)], center: UnitPoint(x: 0.5, y: 0.35),
+                                             startRadius: d * 0.15, endRadius: d * 0.62))
+                Ellipse().fill(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: d * 0.5, height: d * 0.24).offset(y: -d * 0.24)
             }
+            .frame(width: d, height: d)
             .clipShape(Circle())
-            .glassEffect(.regular.tint(tint.opacity(0.35)).interactive(), in: Circle())
-            .glassEffectID(glassID ?? "orb", in: space)
+        }
+    }
+
+    /// The ball: the core under Liquid Glass (macOS 26+), else the core with a lit rim.
+    @ViewBuilder private func ball(t: Double, busy: Bool) -> some View {
+        if #available(macOS 26, *), GlassSurface<Capsule>.liquid, let space {
+            core(t: t, busy: busy)
+                .glassEffect(.regular.tint(tint.opacity(0.25)).interactive(), in: Circle())
+                .glassEffectID(glassID ?? "orb", in: space)
         } else {
-            Circle().fill(RadialGradient(colors: [tint.opacity(0.95), tint.opacity(0.45), Color(white: 0.03)],
-                                         center: UnitPoint(x: 0.36, y: 0.3), startRadius: 1, endRadius: 21))
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 14, height: 7).blur(radius: 1.5).offset(x: -4, y: -9)
-            Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.8)
+            core(t: t, busy: busy)
+                .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
         }
     }
 }
