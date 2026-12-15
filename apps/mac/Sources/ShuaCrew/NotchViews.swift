@@ -577,7 +577,8 @@ struct MoreMenu: View {
             menu.addItem(i)
         }
         item(m.muted ? "Unmute Shua" : "Mute Shua", m.muted ? "speaker.wave.2" : "speaker.slash") { m.muted.toggle() }
-        item(m.guest ? "End Guest Mode" : "Guest Mode", m.guest ? "person.fill.checkmark" : "person.fill.questionmark") { m.setGuest(!m.guest) }
+        // No guest mode (owner, 2026-12-15): only "End Guest Mode", should it ever be on.
+        if m.guest { item("End Guest Mode", "person.fill.checkmark") { m.setGuest(false) } }
         item("New Conversation", "square.and.pencil") { m.newChat() }
         item(Guide.on ? "Stop Guiding (Shua Clicks Again)" : "Guide Me (I Click)", "hand.point.up.left") { Guide.on.toggle() }
         item(m.showClips ? "Hide Clipboard" : "Clipboard History", "doc.on.clipboard") { withAnimation(Theme.spring) { m.showClips.toggle() } }

@@ -42,11 +42,11 @@ test("tiers: quick, work, deep", () => {
 
 test("auto mode picks model and effort per tier", () => {
   const cfg = { main: "main", fast: "fast", deep: "deep", effort: "medium" as const, auto: true };
-  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, cfg), { tier: "quick", model: "fast", effort: "low" });
+  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, cfg), { tier: "quick", model: "fast", effort: "medium" });
   assert.deepEqual(pickRoute({ text: "email Sam the notes" }, cfg), { tier: "work", model: "main", effort: "medium" });
   assert.deepEqual(pickRoute({ text: "investigate why the build is slow" }, cfg), { tier: "deep", model: "deep", effort: "high" });
   // No fast or deep model named: the main one, with the effort still moving.
-  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, { main: "main", effort: "medium", auto: true }), { tier: "quick", model: "main", effort: "low" });
+  assert.deepEqual(pickRoute({ text: "capital of Peru?" }, { main: "main", effort: "medium", auto: true }), { tier: "quick", model: "main", effort: "medium" });
   assert.deepEqual(pickRoute({ text: "investigate why the build is slow" }, { main: "main", effort: "low", auto: true }), { tier: "deep", model: "main", effort: "high" });
 });
 

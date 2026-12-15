@@ -45,7 +45,9 @@ export function tier(q: RouteInput): Tier {
 export function pickRoute(q: RouteInput, cfg: { main: string; fast?: string; deep?: string; effort: Effort; auto: boolean }): Route {
   const t = tier(q);
   if (!cfg.auto) return { tier: t, model: pickModel(q, cfg.main, cfg.fast), effort: cfg.effort };
-  if (t === "quick") return { tier: t, model: cfg.fast || cfg.main, effort: "low" };
+  // Owner, 2026-12-15: "research based and smart". A short ask isn't a simple one ("play Larry June's new album"
+  // needs a search first), so quick asks no longer drop to low effort: they think as hard as any other.
+  if (t === "quick") return { tier: t, model: cfg.fast || cfg.main, effort: cfg.effort };
   if (t === "deep") return { tier: t, model: cfg.deep || cfg.main, effort: "high" };
   return { tier: t, model: cfg.main, effort: cfg.effort };
 }

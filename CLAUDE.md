@@ -443,3 +443,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   (a privacy switch); music, volume, timers, reminders, undo, tips and the rest go to the brain, which has a tool for
   each, and Whisper's final reading is never skipped for an "instant" command. With the orb on, `showSheet` (evening
   review, week wrap, day plan) and the brain's brief cards go into the orb's chat; nothing drops from the notch.
+- No guest mode, smarter asks (owner, 2026-12-15): nothing runs locally (`QuickRunner.local` is false; the menu only
+  offers "End Guest Mode" should it ever be on). Auto routing no longer drops quick asks to low effort (route.ts): a
+  short ask isn't a simple one. The prompt's "End to end, research first" rule: find the facts first, finish the whole
+  job, check it worked, and stop only for a yes on send/buy/delete/publish or a real ambiguity.
