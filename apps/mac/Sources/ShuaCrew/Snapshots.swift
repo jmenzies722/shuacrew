@@ -183,7 +183,8 @@ enum Snapshots {
     private static func settingsPages(_ base: String) async {
         for page in [SettingsPage.home, .chats, .brain, .general, .shua, .senses, .knowledge, .notch, .playing, .lock, .dock, .power, .permissions] {
             let n = SettingsWindow.shared.snapshotWindow(page)
-            try? await Task.sleep(for: .milliseconds(700))
+            // The brain map grows in over about 1.4 s: catch it grown, not mid-ripple.
+            try? await Task.sleep(for: .milliseconds(page == .brain ? 2000 : 700))
             for _ in 1...3 { if await capture(n, "\(base)-settings-\(page.rawValue).png") { break }; try? await Task.sleep(for: .milliseconds(400)) }
         }
         // The end of the Shua page: memory, connections and safety sit below the fold.

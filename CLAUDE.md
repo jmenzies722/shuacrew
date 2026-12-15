@@ -434,3 +434,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   audio device cut Shua's voice mid-word as a song started ("UK YUTE is p…"), and only the notch's bars used it.
   Answer buttons: Copy, plus Undo when Shua did something, or "Do it for me" / "Show me where" for a how-to answer
   (Shorter / More detail / As steps are gone).
+- Brain page (2026-12-15): the map fits itself to the free space on open, on resize and with the scope button
+  (`fit()`), so nothing hides under the toolbar, the list or the timeline. A "What Shua knows" list on the left (hidden
+  while This week is open) shows each branch with its count; a tap flies to that hub and selects it. At "Now" every
+  node shows: upcoming calendar events have future dates and the timeline used to hide them. The map grows in over
+  about 1.4 s, so the settings snapshot waits 2 s on Brain (at 0.7 s the last hubs looked dim and Calendar missing).

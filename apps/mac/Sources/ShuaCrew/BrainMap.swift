@@ -18,6 +18,10 @@ struct BrainPane: View {
     @State private var hovered: String?
     /// "This week" lights what Shua picked up in the last 7 days and shows the recap.
     @State private var thisWeek = false
+    /// The canvas size, for fitting the map to it.
+    @State private var area: CGSize = .zero
+    @State private var fitted = false
+    private static let legendWidth: CGFloat = 210
 
     var body: some View {
         let g = state.graph
@@ -47,6 +51,12 @@ struct BrainPane: View {
                 toolbar(g)
                     .padding(.top, 38).padding(.horizontal, 18)
 
+                if !thisWeek {
+                    HStack { legend(g).frame(width: Self.legendWidth); Spacer() }
+                        .padding(.top, 86).padding(.leading, 18).padding(.bottom, 84)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+
                 VStack { Spacer(); timeline }.padding(18)
 
                 if thisWeek {
@@ -61,11 +71,14 @@ struct BrainPane: View {
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .onAppear { area = geo.size; fitIfNeeded() }
+            .onChange(of: geo.size) { _, s in area = s; fitted = false; fitIfNeeded() }
         }
+        .onChange(of: state.graph.nodes.count) { _, _ in fitIfNeeded() }
         .background(
             ZStack {
                 Color(red: 0.02, green: 0.02, blue: 0.05)
-                RadialGradient(colors: [Theme.accent.opacity(0.22), .clear], center: .center, startRadius: 0, endRadius: 420)
+                RadialGradient(colors: [Theme.accent.opacity(0.2), .clear], center: UnitPoint(x: 0.58, y: 0.5), startRadius: 0, endRadius: 460)
             }
         )
         .animation(Theme.spring, value: state.selected)
@@ -167,6 +180,78 @@ struct BrainPane: View {
 
     private func clamp(_ z: CGFloat) -> CGFloat { min(3, max(0.35, z)) }
 
+    // MARK: fitting
+
+    /// The space the map can use: below the toolbar, above the timeline, right of the list.
+    private var mapRect: CGRect {
+        let left: CGFloat = thisWeek ? 18 : Self.legendWidth + 30
+        return CGRect(x: left, y: 86, width: max(200, area.width - left - 18), height: max(200, area.height - 86 - 84))
+    }
+
+    private func fitIfNeeded() {
+        guard !fitted, area.width > 0, state.graph.nodes.count > 1 else { return }
+        fitted = true
+        fit()
+    }
+
+    /// Zoom and pan so every node shows, centred in the free space.
+    private func fit() {
+        let ns = state.graph.nodes
+        guard area.width > 0, let minX = ns.map(\.x).min(), let maxX = ns.map(\.x).max(), let minY = ns.map(\.y).min(), let maxY = ns.map(\.y).max() else { return }
+        let r = mapRect
+        let w = CGFloat(maxX - minX) + 60, h = CGFloat(maxY - minY) + 60
+        zoom = clamp(min(r.width / w, r.height / h) * 0.94)
+        let cx = CGFloat(minX + maxX) / 2, cy = CGFloat(minY + maxY) / 2
+        pan = CGSize(width: r.midX - area.width / 2 - cx * zoom, height: r.midY - area.height / 2 - cy * zoom)
+    }
+
+    /// Bring one node to the middle of the free space, a little closer.
+    private func fly(to n: BrainGraph.Node) {
+        let r = mapRect
+        withAnimation(Theme.spring) {
+            zoom = clamp(max(zoom, 1.1))
+            pan = CGSize(width: r.midX - area.width / 2 - CGFloat(n.x) * zoom, height: r.midY - area.height / 2 - CGFloat(n.y) * zoom)
+            state.selected = n.id
+        }
+    }
+
+    /// What Shua knows, as a list: each branch with how many things are in it. Tap one to fly to it.
+    private func legend(_ g: BrainGraph) -> some View {
+        let hubs = g.nodes.filter { $0.isHub && $0.id != "you" }
+        let counts = Dictionary(grouping: g.nodes.filter { !$0.isHub }, by: \.branch).mapValues(\.count)
+        return VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("What Shua knows").font(Theme.font(14, .semibold)).foregroundStyle(.white)
+                Text("\(g.nodes.count - 1) things, all on this Mac").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.5))
+            }
+            .padding(.horizontal, 8).padding(.bottom, 6)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 2) {
+                    ForEach(hubs.sorted { (counts[$0.branch] ?? 0) > (counts[$1.branch] ?? 0) }) { hub in
+                        let on = state.selected == hub.id
+                        Button { fly(to: hub) } label: {
+                            HStack(spacing: 9) {
+                                Tile(symbol: BrainGraph.branches.first { $0.name == hub.branch }?.symbol ?? "circle", color: Self.color(hub.branch), size: 22)
+                                Text(hub.label).font(Theme.font(12.5, .medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text("\(counts[hub.branch] ?? 0)").font(Theme.font(12, .semibold)).monospacedDigit().foregroundStyle(Self.color(hub.branch))
+                            }
+                            .padding(.horizontal, 8).frame(height: 34)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(on ? 0.1 : 0)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.4)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.ultraThinMaterial).opacity(0.5))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.6))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     static func color(_ branch: String) -> Color {
         switch branch {
         case "Memories": Color(red: 1, green: 0.42, blue: 0.62)
@@ -204,7 +289,7 @@ struct BrainPane: View {
             HStack(spacing: 6) {
                 IconButton(symbol: "minus", help: "Zoom out") { withAnimation(Theme.spring) { zoom = clamp(zoom / 1.25) } }
                 IconButton(symbol: "plus", help: "Zoom in") { withAnimation(Theme.spring) { zoom = clamp(zoom * 1.25) } }
-                IconButton(symbol: "scope", help: "Recentre") { withAnimation(Theme.spring) { pan = .zero; zoom = 0.7 } }
+                IconButton(symbol: "scope", help: "Fit the whole map") { withAnimation(Theme.spring) { fit() } }
                 IconButton(symbol: "arrow.clockwise", help: "Read everything again") { state.load(owner: Self.owner) }
             }
         }
@@ -360,7 +445,8 @@ final class BrainState: ObservableObject {
         let cut = range.0.addingTimeInterval(range.1.timeIntervalSince(range.0) * cutoff)
         var out: [String: Double] = [:]
         for n in graph.nodes {
-            if let d = n.date, d > cut, n.id != "you" { continue }
+            // At "Now" everything shows, upcoming calendar events included (their dates are in the future).
+            if cutoff < 0.999, let d = n.date, d > cut, n.id != "you" { continue }
             let born = bornAt[n.id] ?? 0
             out[n.id] = now < born ? nil : min(1, (now - born) / 0.55)
         }
