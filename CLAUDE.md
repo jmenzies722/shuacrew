@@ -447,3 +447,9 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   offers "End Guest Mode" should it ever be on). Auto routing no longer drops quick asks to low effort (route.ts): a
   short ask isn't a simple one. The prompt's "End to end, research first" rule: find the facts first, finish the whole
   job, check it worked, and stop only for a yes on send/buy/delete/publish or a real ambiguity.
+- Auto model (owner, 2026-12-15: "auto mode, based on the request"): `Prefs.Brain.auto` ("auto", the default) makes
+  Brain.swift pass SHUA_MODEL=Opus, SHUA_FAST_MODEL=Sonnet, SHUA_DEEP_MODEL=Opus and SHUA_AUTO=1: simple asks on
+  Sonnet, work on Opus, deep asks on Opus at high effort. route.ts counts play/album/song/playlist/artist/new/recent/
+  release as work, so music and anything new goes to Opus (and searches).
+- With the orb on, `NotchView` draws nothing (a clear, clickable shape; a click opens the orb's chat): its edge never
+  lined up with the real notch. On the lock screen the notch is drawn as before. Notch snapshots come back empty then.

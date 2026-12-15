@@ -135,7 +135,18 @@ struct NotchView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var prefs = Prefs.shared
 
+    /// With the orb on, the notch draws nothing (owner, 2026-12-15: its blue edge never lined up with the real notch,
+    /// and the orb and its caption already show listening and talking). It still takes a click, which opens the orb's
+    /// chat. On the lock screen it's the notch as before, since the orb isn't there.
     var body: some View {
+        if OrbHome.enabled && !m.locked {
+            Color.clear.frame(width: m.size.width, height: m.size.height).contentShape(Rectangle())
+        } else {
+            island
+        }
+    }
+
+    @ViewBuilder private var island: some View {
         let size = m.size
         // Open, the sides fall straight from the top of the screen (no outward flare), like one piece of glass growing out of the notch.
         let shape = NotchShape(top: m.mode == .rest ? 6 : 0, bottom: m.bottomRadius)

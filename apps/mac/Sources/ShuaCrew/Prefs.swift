@@ -71,10 +71,12 @@ final class Prefs: ObservableObject {
     }
 
     enum Brain: String, CaseIterable, Identifiable {
-        case opus = "claude-opus-5-5", sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5"
+        /// Auto (owner, 2026-12-15: "auto mode, based on the request"): simple asks on Sonnet, real work on Opus, deep
+        /// asks on Opus at high effort. Brain.swift turns it into the brain's routing settings.
+        case auto = "auto", opus = "claude-opus-5-5", sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5"
         var id: String { rawValue }
-        var name: String { switch self { case .opus: "Opus 5.5"; case .sonnet: "Sonnet 5.5"; case .haiku: "Haiku 5.5" } }
-        var note: String { switch self { case .opus: "Smartest"; case .sonnet: "Balanced"; case .haiku: "Fastest" } }
+        var name: String { switch self { case .auto: "Auto"; case .opus: "Opus 5.5"; case .sonnet: "Sonnet 5.5"; case .haiku: "Haiku 5.5" } }
+        var note: String { switch self { case .auto: "Picks per ask"; case .opus: "Smartest"; case .sonnet: "Balanced"; case .haiku: "Fastest" } }
     }
 
     // Look
@@ -219,7 +221,7 @@ final class Prefs: ObservableObject {
         coachNudges = bool("coachNudges", true)
         dictate = bool("dictate", true)
         texts = bool("texts", true)
-        brain = Brain(rawValue: d.string(forKey: "shua.model") ?? "") ?? .opus
+        brain = Brain(rawValue: d.string(forKey: "shua.model") ?? "") ?? .auto
         speechRate = d.object(forKey: "shua.speechRate") as? Double ?? 1.06
         lockCard = bool("lockCard", true)
         lockStyle = CardStyle(rawValue: d.string(forKey: "shua.lockStyle") ?? "") ?? .glass

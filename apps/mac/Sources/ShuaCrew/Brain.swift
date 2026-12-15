@@ -75,12 +75,20 @@ final class Brain {
         env["SHUA_AUTO_LEARN"] = (UserDefaults.standard.object(forKey: "shua.autoLearn") as? Bool ?? true) ? "1" : "0"
         env["SHUA_PERSONALITY"] = UserDefaults.standard.string(forKey: "shua.personality") ?? "balanced"
         env["SHUA_SECOND_OPINION"] = (UserDefaults.standard.object(forKey: "shua.secondOpinion") as? Bool ?? true) ? "1" : "0"
-        if let model = UserDefaults.standard.string(forKey: "shua.model"), !model.isEmpty { env["SHUA_MODEL"] = model }
+        let chosen = UserDefaults.standard.string(forKey: "shua.model") ?? Prefs.Brain.auto.rawValue
+        if chosen == Prefs.Brain.auto.rawValue {
+            // Auto: real work and deep asks on Opus (deep at high effort), simple ones on Sonnet.
+            env["SHUA_MODEL"] = Prefs.Brain.opus.rawValue
+            env["SHUA_FAST_MODEL"] = Prefs.Brain.sonnet.rawValue
+            env["SHUA_DEEP_MODEL"] = Prefs.Brain.opus.rawValue
+        } else if !chosen.isEmpty { env["SHUA_MODEL"] = chosen }
         if let model = UserDefaults.standard.string(forKey: "shua.taskModel"), !model.isEmpty { env["SHUA_TASK_MODEL"] = model }
         if let effort = UserDefaults.standard.string(forKey: "shua.effort"), ["low", "medium", "high"].contains(effort) { env["SHUA_EFFORT"] = effort }
-        env["SHUA_AUTO"] = (UserDefaults.standard.object(forKey: "shua.auto") as? Bool ?? true) ? "1" : "0"
-        if let deep = UserDefaults.standard.string(forKey: "shua.deepModel"), !deep.isEmpty { env["SHUA_DEEP_MODEL"] = deep }
-        if let fast = UserDefaults.standard.string(forKey: "shua.fastModel"), !fast.isEmpty { env["SHUA_FAST_MODEL"] = fast }
+        env["SHUA_AUTO"] = chosen == Prefs.Brain.auto.rawValue || (UserDefaults.standard.object(forKey: "shua.auto") as? Bool ?? true) ? "1" : "0"
+        if chosen != Prefs.Brain.auto.rawValue {
+            if let deep = UserDefaults.standard.string(forKey: "shua.deepModel"), !deep.isEmpty { env["SHUA_DEEP_MODEL"] = deep }
+            if let fast = UserDefaults.standard.string(forKey: "shua.fastModel"), !fast.isEmpty { env["SHUA_FAST_MODEL"] = fast }
+        }
         env["SHUA_OTHER_ACCOUNTS"] = (UserDefaults.standard.object(forKey: "shua.otherAccounts") as? Bool ?? true) ? "1" : "0"
         // Test runs don't go looking through the other accounts unless told to.
         if env["SHUACREW_NOTCH_SNAPSHOT"] != nil, env["SHUA_ACCOUNT_PROBE"] == nil { env["SHUA_ACCOUNT_PROBE"] = "0" }

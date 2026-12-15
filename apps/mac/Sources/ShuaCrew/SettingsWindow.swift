@@ -390,7 +390,7 @@ struct SettingsView: View {
             Section("Brain") {
                 HStack(spacing: 10) {
                     ForEach(Prefs.Brain.allCases) { b in
-                        Choice(selected: prefs.brain == b, title: b.name, note: b.note, symbol: b == .opus ? "sparkles" : b == .sonnet ? "bolt.fill" : "hare.fill") { prefs.brain = b }
+                        Choice(selected: prefs.brain == b, title: b.name, note: b.note, symbol: b == .auto ? "wand.and.stars" : b == .opus ? "sparkles" : b == .sonnet ? "bolt.fill" : "hare.fill") { prefs.brain = b }
                     }
                 }
             }
