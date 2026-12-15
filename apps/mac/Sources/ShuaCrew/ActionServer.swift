@@ -175,6 +175,17 @@ final class ActionServer {
             return ["ok": r.ok, "message": r.message]
         case _ where ["click", "type", "key", "scroll", "do"].contains(name) && GhostHands.shared.refusing:
             return ["ok": false, "message": Self.tookOver]
+        case "click" where Guide.on:
+            // Show where instead: the ring goes to the control the click named.
+            if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, AXIsProcessTrusted(), let found = SparkPress.find(label) {
+                await GhostHands.shared.point(at: found.center, "Click here")
+                return ["ok": false, "message": "Pointed at “\(found.name)” for the owner. " + Guide.refusal("the click")]
+            }
+            return ["ok": false, "message": Guide.refusal("the click")]
+        case "type" where Guide.on, "key" where Guide.on, "scroll" where Guide.on:
+            return ["ok": false, "message": Guide.refusal(name == "type" ? "the typing" : name == "key" ? "the key press" : "the scroll")]
+        case "do" where Guide.on && (a["steps"] as? [[String: Any]] ?? []).contains(where: { ($0["do"] as? String) != "wait" }):
+            return ["ok": false, "message": Guide.refusal("that batch") + " (A do batch may hold only wait steps in guide mode.)"]
         case "click":
             await Driving.shared.begin((a["label"] as? String).map { "Clicking \($0)" } ?? "Clicking", on: screen)
             return await click(a)
@@ -635,7 +646,8 @@ final class ActionServer {
                 // Wait for something to appear (a page to load, a dialog, a reply), watching the screen, not a clock.
                 let want = step.args["for"]!.trimmingCharacters(in: .whitespaces)
                 await Driving.shared.begin("Waiting for “\(want)”", on: screen)
-                let limit = min(20_000, max(500, Int(Double(step.args["ms"] ?? "") ?? 8000)))
+                // In guide mode the owner is the one doing it: give them up to 90 s.
+                let limit = min(Guide.on ? 90_000 : 20_000, max(500, Int(Double(step.args["ms"] ?? "") ?? 8000)))
                 let w = await waitFor(want, ms: limit)
                 r = w.found ? ["ok": true, "message": "“\(want)” is on screen (\(w.ms) ms)"] : ["ok": false, "message": "“\(want)” didn't appear within \(String(format: "%.1f", Double(limit) / 1000)) s"]
             case .wait:

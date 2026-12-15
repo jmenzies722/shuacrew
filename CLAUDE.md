@@ -396,4 +396,12 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   when the script answered (`readAt` → `Playing.stamp`), not after the cover loads; while the peek/open notch shows a
   playing song it re-reads every 4 s (scrubs in Music and AirPlay lag send no notification); Music streams with no
   scriptable artwork get the cover from Apple's public catalogue search (title + artist, cached). The player peek has
-  a chat button beside the wave. Sizes: full player 430×138 (was 500×206), slim 380×82, idle 420×102, open 520+ wide.
+  a chat button beside the wave. Sizes: full player 430×152 (was 500×206), slim 380×82, idle 420×102, open 520+ wide.
+  `IslandPlayer.height(band:more:lyrics:)` counts the real layout (title block under the band can be taller than the
+  cover): a fixed guess clipped the transport row.
+- Guide mode and double Esc (2026-12-15, `Guide.swift`): `shua.guide` (Settings → Hands, right-click menu, ••• menu;
+  off by default). On: the Mac refuses click/type/key/scroll and any `do` batch with a non-wait step (a named click
+  points the ghost ring there instead), wait steps may run 90 s, and each ask carries `guide: true` so the brain
+  points, says one line, and waits for the owner. "Show me how / teach me / guide me" does the same for one ask
+  (prompt rule). `DoubleEsc`: Esc twice within 0.5 s in any app stops a busy turn or driving (takeover); Shua's own
+  synthetic Esc doesn't count; a third press starts a new pair. The drive rehearsal logs `drive rehearsal: guide …`.

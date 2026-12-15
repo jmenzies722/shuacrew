@@ -164,6 +164,7 @@ final class Brain {
         let front = NSWorkspace.shared.frontmostApplication
         var body: [String: Any] = ["text": text, "voice": voice]
         if let steering { body["steer"] = steering }
+        if Guide.on && !locked { body["guide"] = true }
         if locked {
             body["locked"] = true // no screen, no front app: Shua answers, searches, and runs music and volume only
         } else {

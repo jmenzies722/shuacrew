@@ -237,6 +237,7 @@ enum Snapshots {
             let n = await notch.rehearseGroundSet(dir)
             Log.line("drive rehearsal: ground set \(n) controls written to \(dir)")
         }
+        Log.line("drive rehearsal: guide \(await notch.rehearseGuide())")
         if ProcessInfo.processInfo.environment["SHUACREW_EYES"] != nil {
             let t = Date()
             let ready = await LocalVision.shared.start()

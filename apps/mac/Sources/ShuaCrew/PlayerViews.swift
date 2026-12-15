@@ -241,8 +241,13 @@ struct IslandPlayer: View {
     /// The black band's height (the hardware notch).
     var band: CGFloat
     static let art: CGFloat = 52
-    /// Panel height without extras: art from 8 pt, then scrubber and transport.
-    static func height(more: Bool, lyrics: Bool) -> CGFloat { 8 + art + 8 + 22 + 38 + 10 + (more ? 36 : 0) + (lyrics ? 190 : 0) }
+    /// The whole peek's height, from the top of the panel: the player starts 10 pt down (inside the band), its top
+    /// row is the cover or the title block under the band, whichever is taller, then the scrubber (14), the
+    /// transport (38) and the card's bottom padding (14), plus a little air so nothing ever touches the edge.
+    static func height(band: CGFloat, more: Bool, lyrics: Bool) -> CGFloat {
+        let top = max(art, (band - 10) + 17 + 15 + 4)
+        return 10 + top + 8 + 14 + 38 + 14 + 4 + (more ? 36 : 0) + (lyrics ? 190 : 0)
+    }
 
     var body: some View {
         VStack(spacing: 0) {

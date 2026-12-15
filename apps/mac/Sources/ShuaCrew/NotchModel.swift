@@ -273,7 +273,7 @@ final class NotchModel: ObservableObject {
         }
         if playing != nil {
             // The cover starts in the band, so the player's height counts from the top of the panel.
-            let player = max(IslandPlayer.height(more: playerMore, lyrics: showLyrics && LyricsStore.enabled), notch.height + 100)
+            let player = IslandPlayer.height(band: notch.height, more: playerMore, lyrics: showLyrics && LyricsStore.enabled)
             return CGSize(width: max(notch.width + Self.ear * 2 + 90, 430), height: player + extra + (extra > 0 ? 8 : 0))
         }
         let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52) + (shelfShown ? Shelf.height : 0)

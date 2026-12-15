@@ -850,6 +850,34 @@ final class NotchController {
     func rehearseGroundSet(_ dir: String) async -> Int { await actions.exportGroundSet(to: dir) }
     func rehearseEyes() async -> String { await actions.rehearseEyes() }
 
+    /// Snapshot runs only: guide mode refuses each hand action (and points for a named click), lets a wait-only
+    /// batch through; double Esc stops a busy turn. The owner's guide setting is put back after.
+    func rehearseGuide() async -> String {
+        let was = Guide.on
+        Guide.on = true
+        defer { Guide.on = was }
+        var out: [String] = []
+        for (name, a) in [("click", ["label": "Apple"]), ("type", ["text": "x"]), ("key", ["keys": "cmd+n"]), ("scroll", [:]),
+                          ("do", ["steps": [["do": "click", "label": "Apple"]]])] as [(String, [String: Any])] {
+            let r = await actions.act(name, a)
+            out.append("\(name)=\(r["ok"] as? Bool == true ? "RAN" : "refused")\((r["message"] as? String ?? "").hasPrefix("Pointed") ? "+pointed" : "")")
+        }
+        let wait = await actions.act("do", ["steps": [["do": "wait", "ms": 300]]])
+        out.append("wait-only=\(wait["ok"] as? Bool == true ? "ran" : "refused: \(wait["message"] ?? "")")")
+        var stopped = false
+        let keep = DoubleEsc.shared.onStop
+        DoubleEsc.shared.onStop = { stopped = true }
+        DoubleEsc.shared.press(); DoubleEsc.shared.press()
+        let two = stopped; stopped = false
+        DoubleEsc.shared.press(); try? await Task.sleep(for: .milliseconds(700)); DoubleEsc.shared.press()
+        let slow = stopped; stopped = false
+        try? await Task.sleep(for: .milliseconds(700))
+        DoubleEsc.shared.press(); DoubleEsc.shared.press(); DoubleEsc.shared.press()
+        DoubleEsc.shared.onStop = keep
+        out.append("esc-twice=\(two ? "stop" : "nothing") esc-slow=\(slow ? "stop" : "nothing") esc-thrice=\(stopped ? "one stop" : "nothing")")
+        return out.joined(separator: " ")
+    }
+
     /// Snapshot runs only: opens the mic the way the talk keys do, twice, and closes it at once without handing
     /// anything on. The log's "mic: listening" lines say how long each start held the app up.
     func micCheck() async {
@@ -1196,6 +1224,13 @@ final class NotchController {
         model.submit = { [weak self] text in self?.ask(text, spoken: false) }
         model.fileAction = { [weak self] action in self?.runFileAction(action) }
         model.talk = { [weak self] in self?.talk() }
+        DoubleEsc.shared.onStop = { [weak self] in
+            guard let self else { return }
+            guard self.model.activity != .idle || Driving.shared.active else { return }
+            if Driving.shared.active { GhostHands.shared.takeOver("double Esc") }
+            self.model.stop()
+        }
+        DoubleEsc.shared.start()
         model.stop = { [weak self] in
             guard let self else { return }
             self.brain.interrupt()
@@ -1924,6 +1959,9 @@ final class NotchController {
         }
         add("Talk to Shua   hold ⌃⌥") { [weak self] in self?.talk() }
         add("Type to Shua   ⌥Space") { [weak self] in self?.toggle() }
+        let guide = ClosureItem(title: "Guide me (I click, Shua points)", key: "") { Guide.on.toggle() }
+        guide.state = Guide.on ? .on : .off
+        menu.addItem(guide)
         add("New conversation") { [weak self] in self?.model.newChat() }
         menu.addItem(.separator())
         let muted = ClosureItem(title: "Speak replies", key: "") { [weak self] in self?.model.muted.toggle() }
