@@ -11,3 +11,5 @@ apps/desktop/src-tauri/target/
 .env
 .env.*
 apps/mac/shuacrew.db
+__pycache__/
+*.pyc

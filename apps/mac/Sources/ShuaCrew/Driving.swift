@@ -35,6 +35,8 @@ final class Driving {
     private var heldText = ""
     private var holdLimit: DispatchWorkItem?
     private let hud = DriveHUD()
+    /// The floating orb (Skydive-style) that replaces the bottom bar when `shua.orb` is on.
+    let orb = ShuaOrb()
     private var hudPanel: NSPanel?
     private var edgePanel: NSPanel?
     private var idle: DispatchWorkItem?
@@ -46,11 +48,14 @@ final class Driving {
         hud.text = what
         hud.step = GhostHands.shared.step + 1
         hud.total = GhostHands.shared.total
+        if !held { orb.update(what, step: hud.step, total: hud.total) }
         if !active {
             active = true
             hud.stopped = false
             if Self.hudEnabled { show(on: screen) }
             Log.line("driving: on")
+            // Local eyes load while the first steps run (~3 s), so they're warm if a step needs them.
+            Task.detached(priority: .utility) { _ = await LocalVision.shared.start() }
         }
         if Self.liveEnabled, !live.running, ScreenAccess.granted() {
             let t = Date()
@@ -64,10 +69,21 @@ final class Driving {
     /// After an action: wait for the screen to settle. With live eyes that's measured; without, a fixed moment.
     func settle() async -> (moved: Bool, ms: Int) {
         armIdle()
-        if live.running { return await live.settle() }
+        if live.running {
+            let r = await live.settle()
+            // The settled screen goes to the local eyes now (only if it changed), so asking about it later is quick.
+            if let frame = live.frame() { Task.detached(priority: .utility) { await LocalVision.shared.offer(frame) } }
+            return r
+        }
         try? await Task.sleep(for: .milliseconds(350))
         return (true, 350)
     }
+
+    /// The orb glides beside the spot Shua is about to act on (global, top-left origin).
+    func follow(_ quartz: CGPoint) { if active, ShuaOrb.enabled { orb.follow(quartz) } }
+
+    /// A step waits for the owner's yes (nil: it was answered).
+    func waitingForYes(_ reason: String?) { if active { orb.waiting(reason) } }
 
     /// The newest frame from the stream, or nil when it isn't running.
     func frame() -> CGImage? { live.running ? live.frame() : nil }
@@ -78,6 +94,7 @@ final class Driving {
         held = true
         heldText = hud.text
         hud.text = "Listening…"
+        orb.listening(true)
         armIdle()
         holdLimit?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.release() }
@@ -92,6 +109,7 @@ final class Driving {
         guard held else { return }
         held = false
         hud.text = heldText
+        orb.listening(false)
         armIdle()
     }
 
@@ -124,6 +142,7 @@ final class Driving {
         for p in [hudPanel, edgePanel].compactMap({ $0 }) {
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
         }
+        orb.finish(stopped: hud.stopped)
         Log.line("driving: off")
     }
 
@@ -145,8 +164,12 @@ final class Driving {
 
     private func show(on screen: NSScreen) {
         let edge = edgePanel(on: screen)
-        let bar = hudPanel(on: screen)
-        for p in [edge, bar] {
+        var panels = [edge]
+        if ShuaOrb.enabled {
+            orb.onStop = { [weak self] in self?.stopPressed() }
+            orb.show(on: screen)
+        } else { panels.append(hudPanel(on: screen)) }
+        for p in panels {
             p.alphaValue = 0
             p.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { $0.duration = 0.2; p.animator().alphaValue = 1 }
@@ -217,7 +240,9 @@ final class Driving {
         guard let screen = NSScreen.main else { return [] }
         GhostHands.shared.progress(step: 2, total: 5)
         await begin("Clicking Compose", on: screen)
-        return [hudPanel?.windowNumber, edgePanel?.windowNumber].compactMap { $0 }
+        orb.follow(CGPoint(x: screen.frame.midX - 120, y: screen.frame.height * 0.42))
+        try? await Task.sleep(for: .milliseconds(450))
+        return [hudPanel?.windowNumber, orb.windowNumber, edgePanel?.windowNumber].compactMap { $0 }
     }
 }
 

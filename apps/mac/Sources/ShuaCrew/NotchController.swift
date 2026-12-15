@@ -446,6 +446,9 @@ final class NotchController {
             // Out of the way: the pointer has to rest there for a moment, however short the peek delay is set, so
             // passing over the notch on the way to a tab or a menu never opens it.
             DispatchQueue.main.asyncAfter(deadline: .now() + WorkAware.peekDelay(Prefs.shared.hoverDelay, enabled: Prefs.shared.outOfWay), execute: work)
+        case .peek where inside && model.peekCompact:
+            hoverTimer?.cancel()
+            withAnimation(Theme.spring) { model.peekCompact = false }
         case .peek where !inside && model.lookLesson == nil && !model.wakeGlance && model.brief == nil:
             hoverTimer?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -468,7 +471,10 @@ final class NotchController {
 
     func set(_ mode: NotchModel.Mode) {
         if mode != .rest && model.mode == .rest && model.playing != nil { refreshMusic() } // fresh position for the scrubber
+        // Opened while your pointer is elsewhere: Shua's own peek, so start slim.
+        let compact = mode == .peek && model.mode != .peek && !shapeRect(margin: 6).contains(NSEvent.mouseLocation)
         withAnimation(mode == .listen || model.mode == .listen ? Theme.island : Theme.spring) {
+            if mode == .peek && model.mode != .peek { model.peekCompact = compact }
             model.mode = mode
             if mode != .peek { model.wakeGlance = false }
         }
@@ -832,6 +838,8 @@ final class NotchController {
 
     /// Snapshot runs only: an action straight to the action server, as the brain would send it.
     func rehearseAct(_ name: String, _ a: [String: Any]) async -> [String: Any] { await actions.act(name, a) }
+    func rehearseGroundSet(_ dir: String) async -> Int { await actions.exportGroundSet(to: dir) }
+    func rehearseEyes() async -> String { await actions.rehearseEyes() }
 
     /// Snapshot runs only: opens the mic the way the talk keys do, twice, and closes it at once without handing
     /// anything on. The log's "mic: listening" lines say how long each start held the app up.
@@ -1192,6 +1200,7 @@ final class NotchController {
                 guard self.model.turns.last?.confirm?.id == id else { return } // already answered
                 self.brain.confirm(id, ok)
                 if let i = self.model.turns.indices.last { self.model.turns[i].confirm = nil }
+                Driving.shared.waitingForYes(nil)
                 self.model.activity = .thinking(ok ? "Going ahead" : "Cancelling")
             }
             // A yes to something that sends, deletes or pushes is yours alone: Touch ID (or the Mac's password) first.
@@ -1790,6 +1799,7 @@ final class NotchController {
             withAnimation(Theme.liquid) { model.turns[i].lesson = rule }
         case .confirm(let id, let reason, let detail):
             model.turns[i].confirm = .init(id: id, reason: reason, detail: detail)
+            Driving.shared.waitingForYes(reason)
             model.activity = .thinking("Waiting for your OK")
             comeBack()
             if model.mode != .open { openPanel(.confirm) }

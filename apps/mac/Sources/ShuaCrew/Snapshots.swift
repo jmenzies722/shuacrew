@@ -203,6 +203,20 @@ enum Snapshots {
         let windows = await Driving.shared.demo()
         await pause(500)
         if let hud = windows.first { _ = await capture(hud, "\(base)-drive-hud.png") }
+        if ShuaOrb.enabled, let orb = Driving.shared.orb.windowNumber {
+            // The orb in each state, beside a spot on the left and then near the right edge (the pill flips).
+            _ = await capture(orb, "\(base)-orb-acting.png")
+            Driving.shared.orb.listening(true); await pause(400)
+            _ = await capture(orb, "\(base)-orb-listening.png")
+            Driving.shared.orb.listening(false)
+            if let screen = NSScreen.main { Driving.shared.orb.follow(CGPoint(x: screen.frame.maxX - 90, y: screen.frame.height * 0.3)) }
+            Driving.shared.orb.waiting("Send the email to Dana"); await pause(500)
+            _ = await capture(orb, "\(base)-orb-review.png")
+            Driving.shared.orb.waiting(nil)
+            Driving.shared.orb.model.state = .done; await pause(400)
+            _ = await capture(orb, "\(base)-orb-done.png")
+            Driving.shared.orb.model.state = .acting
+        }
         let live = Driving.shared.live
         await pause(400)
         let settled = await Driving.shared.settle()
@@ -218,6 +232,26 @@ enum Snapshots {
             ], seconds: 3)
             await pause(400)
             Log.line("drive rehearsal: marks drawn")
+        }
+        if let dir = ProcessInfo.processInfo.environment["SHUACREW_GROUND_SET"] {
+            let n = await notch.rehearseGroundSet(dir)
+            Log.line("drive rehearsal: ground set \(n) controls written to \(dir)")
+        }
+        if ProcessInfo.processInfo.environment["SHUACREW_EYES"] != nil {
+            let t = Date()
+            let ready = await LocalVision.shared.start()
+            Log.line("drive rehearsal: local eyes \(ready ? "started" : "unavailable") in \(Int(Date().timeIntervalSince(t) * 1000)) ms")
+            if ready {
+                Log.line("drive rehearsal: local eyes \(await notch.rehearseEyes())")
+                // An icon by description: not a control name, not written on screen, so only the eyes can find it.
+                // Built at run time so the phrase itself is never written on screen (a terminal showing this source would match).
+                let phrase = ["the", "Wi" + "-Fi", "symbol,", "top", "right"].joined(separator: " ")
+                let r = await notch.rehearseAct("click", ["label": phrase])
+                Log.line("drive rehearsal: click by eye → \(r["ok"] as? Bool == true ? "ok" : "not done"): \((r["message"] as? String ?? "").prefix(160))")
+                let plain = ["Wi" + "-Fi", "(icon", "in", "the", "menu", "bar)"].joined(separator: " ")
+                let r2 = await notch.rehearseAct("click", ["label": plain])
+                Log.line("drive rehearsal: click by eye → \(r2["ok"] as? Bool == true ? "ok" : "not done"): \((r2["message"] as? String ?? "").prefix(160))")
+            }
         }
         // Local eyes: read the screen on this Mac, then wait for and check text through the real `do` path.
         if let frame = Driving.shared.frame() {

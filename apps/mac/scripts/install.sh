@@ -29,6 +29,9 @@ cp Resources/AppIcon.icns "$STAGE/Contents/Resources/"
 # Shua's voice: the Kokoro worker script (its Python runtime and model live in ~/.shuacrew/speech/installed).
 mkdir -p "$STAGE/Contents/Resources/speech"
 cp "$ROOT/apps/speech/kokoro_worker.py" "$STAGE/Contents/Resources/speech/"
+# Local eyes: the grounding worker (its runtime and model: apps/vision/setup.sh, ~/.shuacrew/vision + the HF cache).
+mkdir -p "$STAGE/Contents/Resources/vision"
+cp "$ROOT/apps/vision/vision_worker.py" "$ROOT/apps/vision/grounders.py" "$STAGE/Contents/Resources/vision/"
 
 # The daily backup of ~/.shuacrew (run by the app: Backup.swift).
 cp "$ROOT/apps/mac/scripts/backup.sh" "$STAGE/Contents/Resources/backup.sh"

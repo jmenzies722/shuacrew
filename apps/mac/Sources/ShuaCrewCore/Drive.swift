@@ -48,6 +48,21 @@ public struct FrameSignature: Equatable, Sendable {
         self.columns = columns; self.rows = rows; self.cells = cells
     }
 
+    /// A signature read from raw BGRA pixels (top row first), the same sampling the live stream uses.
+    public static func of(bgra bytes: UnsafePointer<UInt8>, width: Int, height: Int, bytesPerRow stride: Int, columns: Int = 48, rows: Int = 27) -> FrameSignature {
+        var cells = [UInt8](repeating: 0, count: columns * rows)
+        guard width > 0, height > 0 else { return FrameSignature(columns: columns, rows: rows, cells: cells) }
+        for r in 0..<rows {
+            let y = min(height - 1, (r * 2 + 1) * height / (rows * 2))
+            for c in 0..<columns {
+                let x = min(width - 1, (c * 2 + 1) * width / (columns * 2))
+                let p = bytes + y * stride + x * 4
+                cells[r * columns + c] = UInt8((Int(p[2]) * 77 + Int(p[1]) * 150 + Int(p[0]) * 29) >> 8)
+            }
+        }
+        return FrameSignature(columns: columns, rows: rows, cells: cells)
+    }
+
     /// Fraction of cells (0…1) whose brightness moved by more than `tolerance` (0…255). A caret blinking or a clock
     /// ticking moves one or two cells; a page loading or a sheet sliding in moves many.
     public func change(from other: FrameSignature, tolerance: Int = 10) -> Double {
@@ -114,7 +129,7 @@ public struct DriveStep: Equatable, Sendable {
             if let s = v as? String { args[k] = s } else if let n = v as? NSNumber { args[k] = n.stringValue }
         }
         switch kind {
-        case .click where args["label"] == nil && (args["x"] == nil || args["y"] == nil): return (nil, "A click step needs label, or x and y.")
+        case .click where args["label"] == nil && args["id"] == nil && (args["x"] == nil || args["y"] == nil): return (nil, "A click step needs id, label, or x and y.")
         case .type where args["text"] == nil: return (nil, "A type step needs text.")
         case .key where args["keys"] == nil: return (nil, "A key step needs keys.")
         case .open where args["target"] == nil: return (nil, "An open step needs target.")

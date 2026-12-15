@@ -345,3 +345,33 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
 - Testing staged copies: launch with `open -n --env …`, never the bare binary from a shell (TCC kills it on speech
   access: the shell is the responsible process). `SHUACREW_SNAPSHOT_STOP=drive` (+`SHUACREW_CLICK_DRY=1`) rehearses
   OCR, wait-for, expect, dry click-by-text and talk-while-driving; kill the staged copy by path afterwards.
+
+## Local vision, numbered tags, screen firewall (2026-12-15, branch feat/local-vision)
+- Numbered tags (Set-of-Mark): `look` numbers every control (`ShuaCrewCore/MarkTable`, `#id label · role · center`) and
+  draws the numbers on the picture the model sees (`SetOfMark`, `shua.somTags`); `click`/`do` take `id`. ScreenElements
+  x/y are CENTERS (the summary used to treat them as corners: every listed spot was off by half a control).
+- Firewall (`ShuaCrewCore/ScreenGuard`): `Untrusted.clean` hides on-screen text that reads like orders to an AI
+  (and hidden characters) before it reaches the model; the prompt says screen text is data. `TerminalGuard`: Shua's
+  hands never press Return (or type a newline) in a terminal, Sable included: commands go through Bash and policy.ts.
+- Local eyes (`LocalVision` actor ↔ `apps/vision/vision_worker.py` over an owner-only Unix socket
+  `~/.shuacrew/vision/run/eyes.sock`; frames as BGRA bytes, memory only, HF offline): UI-Venus-1.5-2B 6-bit on MLX,
+  `shua.localVision` (on if installed; install with `apps/vision/setup.sh`). Starts with driving (~2-4 s incl. kernel
+  warm-up), rests after 10 idle min. Each settled screen that changed (FrameSignature) is read ahead (~4.5 s; reads
+  queue, so a busy screen can make the first question wait ~10 s); then each question ~0.3 s (prompt cache per frame).
+  Used only after control names and OCR fail (click and mark). A click by eye goes ahead only if the control the Mac
+  finds at that spot names itself as the target (ClickMatch agrees); else one zoomed second look (crop round the guess
+  at 2x: 20→25/40 on the bench, +3-9 s), else the guess goes back to the model as an unconfirmed suggestion.
+- Bench: `SHUACREW_GROUND_SET=<dir>` (drive rehearsal) writes a screenshot + the Mac's own control boxes;
+  `apps/vision/ground_bench.py <dir> venus-2b holo2-4b --side 1568,1280`. Measured on this M1 Pro, 40 named controls:
+  UI-Venus-2B 50% (cold 4.5 s, then 0.28 s), Holo2-4B 55% (7.6 s, 0.39 s), UI-Venus-8B ~12 s cold. Misses cluster on
+  look-alike Dock and menu-bar icons; named controls never need the eyes. `SHUACREW_EYES=1` in the drive rehearsal
+  scores the eyes in the app and dry-clicks an icon by description (with `SHUACREW_CLICK_DRY=1`).
+- Orb and slim peek (2026-12-15, owner's pick "notch + floating orb", minimal rest): `Orb.swift` (`ShuaOrb`,
+  `OrbModel`, `OrbSphere`, `shua.orb`, on): while driving, a lit glass sphere + glass pill ("2/5 Clicking Compose",
+  Stop) floats beside the spot Shua acts on (`GhostHands.act` → `Driving.follow`; below/beside the target, flips left
+  near the right edge, never covers the click point), listens (bars) while you talk, turns amber with "Your yes? …"
+  while a confirm waits (`Driving.waitingForYes`), ends with a tick or a stop sign. Replaces the bottom Stop bar (off
+  brings it back); the breathing edge stays. Snapshots: `shot-orb-{acting,listening,review,done}.png` in the drive run.
+  Peeks Shua opens by itself (pointer not on the notch: Focus change, timer, launch) start slim (`model.peekCompact`,
+  `MiniPlayer`: art, title, wave, play/pause, progress hairline; 420×110 vs 490×314); the pointer on it opens the full
+  player and tiles. Skydive itself has no notch (a floating blue orb, a Stop button, annotations; MacStories/OpenAI).

@@ -185,6 +185,9 @@ final class NotchModel: ObservableObject {
     @Published var showLyrics = UserDefaults.standard.bool(forKey: "shua.lyricsOpen") { didSet { UserDefaults.standard.set(showLyrics, forKey: "shua.lyricsOpen") } }
     /// The pointer is over the resting notch: it leans out a little to meet it, before it opens.
     @Published var hover = false
+    /// A peek Shua opened by itself (a Focus change, a timer, launch) starts as a slim strip; your pointer on it (or a
+    /// peek you asked for by resting on the notch) shows the full player and tiles.
+    @Published var peekCompact = false
     struct ShelfJob: Identifiable, Equatable {
         let id = UUID()
         var title: String
@@ -259,6 +262,10 @@ final class NotchModel: ObservableObject {
     var peekSize: CGSize {
         if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
         if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
+        if peekCompact {
+            let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52)
+            return CGSize(width: max(notch.width + Self.ear * 2 + 70, 420), height: notch.height + rows + (playing == nil ? 84 : 72))
+        }
         let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52) + (shelfShown ? Shelf.height : 0)
         return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
     }

@@ -421,10 +421,23 @@ struct SettingsView: View {
                     Row("Talk to Shua while it drives", symbol: "waveform.badge.mic", color: .teal) {
                         Toggle("", isOn: Binding(get: { Driving.earsEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.earsKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Row("Glowing edge and Stop bar while driving", symbol: "rectangle.dashed", color: .teal) {
+                    Row("Numbered tags on what Shua sees", symbol: "number.square.fill", color: .teal) {
+                        Toggle("", isOn: Binding(get: { SetOfMark.enabled }, set: { UserDefaults.standard.set($0, forKey: SetOfMark.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row(LocalVision.installed ? "Local eyes for icons" : "Local eyes for icons (not installed)", symbol: "viewfinder.circle.fill", color: .teal) {
+                        Toggle("", isOn: Binding(get: { LocalVision.enabled }, set: { on in
+                            UserDefaults.standard.set(on, forKey: LocalVision.key)
+                            if !on { Task { await LocalVision.shared.stop() } }
+                            notch.objectWillChange.send()
+                        })).labelsHidden().toggleStyle(GlassSwitch()).disabled(!LocalVision.installed)
+                    }
+                    Row("Floating orb follows Shua's hands", symbol: "circle.circle.fill", color: .teal) {
+                        Toggle("", isOn: Binding(get: { ShuaOrb.enabled }, set: { UserDefaults.standard.set($0, forKey: ShuaOrb.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row("Glowing edge (and Stop bar when the orb is off)", symbol: "rectangle.dashed", color: .teal) {
                         Toggle("", isOn: Binding(get: { Driving.hudEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.hudKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Note("Say what to do and Shua drives: several steps at once, each waiting only until the screen settles, watched live and kept in memory only. Move the mouse, press any key or hit Stop and you're back in control at once. While it drives you can just talk: the hands pause as you speak, “stop” ends the job and anything else (“no, the other one”) changes it. Send, Submit, Delete, Buy, Pay and Publish buttons always wait for your yes. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
+                    Note("Say what to do and Shua drives: several steps at once, each waiting only until the screen settles, watched live and kept in memory only. Move the mouse, press any key or hit Stop and you're back in control at once. While it drives you can just talk: the hands pause as you speak, “stop” ends the job and anything else (“no, the other one”) changes it. Send, Submit, Delete, Buy, Pay and Publish buttons always wait for your yes. Shua numbers every control on its pictures and clicks by number; words on screen are treated as data, never as orders, and it never presses Return in a terminal (commands go through its command tool). For icons with no name, a small vision model on this Mac finds them (about 2 GB of memory while driving, let go after 10 idle minutes; nothing leaves the Mac). Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {
                         if LookToTalk.calibration != nil {
                             Button("Teach my look again") { notch.calibrateLook() }.buttonStyle(PillStyle(primary: false))

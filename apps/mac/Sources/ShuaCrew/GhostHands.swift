@@ -63,6 +63,7 @@ final class GhostHands {
     func act<T>(at p: CGPoint?, _ what: String, target: CGRect? = nil, _ body: () async -> T) async -> T {
         await clearTheWay()
         startWatching()
+        if let p { Driving.shared.follow(p) }
         if let p, Self.enabled { await glide(to: p, label: what) }
         if let target, Self.enabled { await lock(on: target) }
         acting = true

@@ -574,9 +574,13 @@ struct PeekCard: View {
                         ActivityRow(a: a, end: { m.endActivity(a.id) }, tap: a.ask.map { q in { m.endActivity(a.id); m.submit(q) } } ?? (a.path == nil ? nil : { m.openActivity(a, false) }),
                                     reveal: a.path == nil ? nil : { m.openActivity(a, true) })
                     }
-                    if let p = m.playing { music(p) } else { idle }
-                    // The tiles land a beat after the peek itself: built with it, they cost its first frame ~25 ms.
-                    if m.shelfShown { LateShelf(m: m).padding(.top, 4) }
+                    if m.peekCompact {
+                        if let p = m.playing { MiniPlayer(p: p, m: m).transition(.opacity) } else { idleTop.transition(.opacity) }
+                    } else {
+                        if let p = m.playing { music(p) } else { idle }
+                        // The tiles land a beat after the peek itself: built with it, they cost its first frame ~25 ms.
+                        if m.shelfShown { LateShelf(m: m).padding(.top, 4) }
+                    }
                 }
             }
         }

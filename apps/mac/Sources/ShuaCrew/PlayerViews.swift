@@ -230,3 +230,38 @@ struct OutputButton: View {
         pick(devices[(i + 1) % devices.count])
     }
 }
+
+
+/// The slim now-playing strip of a peek Shua opened by itself: art, title, a live wave and play/pause, with a hairline
+/// of progress. Your pointer on it opens the full player.
+struct MiniPlayer: View {
+    var p: NotchModel.Playing
+    @ObservedObject var m: NotchModel
+
+    var body: some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 12) {
+                CoverArt(image: p.art, size: 38, radius: 9)
+                    .shadow(color: p.tint.opacity(0.35), radius: 8, y: 2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Marquee(text: p.title, font: Theme.font(14, .semibold), color: .white)
+                    Marquee(text: p.artist, font: Theme.font(12, .medium), color: .white.opacity(0.55))
+                }
+                Spacer(minLength: 6)
+                Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint).opacity(p.playing ? 1 : 0.35)
+                Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 18, width: 36, tint: .white, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
+            }
+            if p.duration > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    GeometryReader { g in
+                        let done = min(1, max(0, p.elapsed(at: ctx.date) / p.duration))
+                        Capsule().fill(.white.opacity(0.12))
+                            .overlay(alignment: .leading) { Capsule().fill(p.tint.opacity(0.9)).frame(width: g.size.width * done) }
+                    }
+                    .frame(height: 2.5)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
