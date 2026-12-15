@@ -188,6 +188,8 @@ final class NotchModel: ObservableObject {
     /// A peek Shua opened by itself (a Focus change, a timer, launch) starts as a slim strip; your pointer on it (or a
     /// peek you asked for by resting on the notch) shows the full player and tiles.
     @Published var peekCompact = false
+    /// The full player's More row (favourite, shuffle, repeat, sleep, volume, lyrics).
+    @Published var playerMore = false
     struct ShelfJob: Identifiable, Equatable {
         let id = UUID()
         var title: String
@@ -262,9 +264,17 @@ final class NotchModel: ObservableObject {
     var peekSize: CGSize {
         if let brief { return CGSize(width: max(notch.width + Self.ear * 2 + 170, 520), height: notch.height + 122 + CGFloat(min(brief.items.count, 7)) * 48) }
         if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
+        let extra = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52)
         if peekCompact {
-            let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52)
-            return CGSize(width: max(notch.width + Self.ear * 2 + 70, 420), height: notch.height + rows + (playing == nil ? 84 : 72))
+            return CGSize(width: max(notch.width + Self.ear * 2 + 70, 420), height: notch.height + extra + (playing == nil ? 70 : IslandMini.height + 12))
+        }
+        if playing == nil {
+            return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + extra + 70)
+        }
+        if playing != nil {
+            // The cover starts in the band, so the player's height counts from the top of the panel.
+            let player = max(IslandPlayer.height(more: playerMore, lyrics: showLyrics && LyricsStore.enabled), notch.height + 120)
+            return CGSize(width: max(notch.width + Self.ear * 2 + 150, 500), height: player + extra + (extra > 0 ? 8 : 0))
         }
         let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52) + (shelfShown ? Shelf.height : 0)
         return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
@@ -276,7 +286,8 @@ final class NotchModel: ObservableObject {
         var body = openChrome
         if showClips { return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
         // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
-        body += turns.isEmpty ? 38 : min(max(talkHeight, 40), answerLimit) + 10
+        // No suggestion chips: an empty conversation is just the field.
+        body += turns.isEmpty ? 0 : min(max(talkHeight, 40), answerLimit) + 10
         return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
     }
     var openWidth: CGFloat { openSize.width }

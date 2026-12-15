@@ -301,6 +301,12 @@ enum Snapshots {
         let real = m.playing
         withAnimation(Theme.spring) { m.mode = .peek }; await pause(900)
         await shot(notch, "\(base)-peek.png")
+        // As it looks with your pointer on it: the full player, then its More row.
+        withAnimation(Theme.spring) { m.peekCompact = false }; await pause(900)
+        await shot(notch, "\(base)-peek-full.png")
+        withAnimation(Theme.spring) { m.playerMore = true }; await pause(700)
+        await shot(notch, "\(base)-peek-more.png")
+        m.playerMore = false
         m.playing = nil; await pause(700)
         await shot(notch, "\(base)-peek-idle.png")
         // Touch: a timer you can pause and set, the pinned tiles, the lock card's quick controls.

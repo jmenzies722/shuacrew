@@ -232,36 +232,107 @@ struct OutputButton: View {
 }
 
 
-/// The slim now-playing strip of a peek Shua opened by itself: art, title, a live wave and play/pause, with a hairline
-/// of progress. Your pointer on it opens the full player.
-struct MiniPlayer: View {
+/// The music peek, laid out like the Dynamic Island's expanded player: the cover starts up in the black band beside
+/// the camera (left ear), the live wave sits in the right ear, the title just under the band, then one scrubber and
+/// one transport row. Everything else (favourite, shuffle, repeat, sleep, volume, lyrics) folds behind More.
+struct IslandPlayer: View {
     var p: NotchModel.Playing
     @ObservedObject var m: NotchModel
+    /// The black band's height (the hardware notch).
+    var band: CGFloat
+    static let art: CGFloat = 64
+    /// Panel height without extras: art from 10 pt, then scrubber and transport.
+    static func height(more: Bool, lyrics: Bool) -> CGFloat { 10 + art + 12 + 22 + 46 + 12 + (more ? 40 : 0) + (lyrics ? 210 : 0) }
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 12) {
-                CoverArt(image: p.art, size: 38, radius: 9)
-                    .shadow(color: p.tint.opacity(0.35), radius: 8, y: 2)
-                VStack(alignment: .leading, spacing: 1) {
-                    Marquee(text: p.title, font: Theme.font(14, .semibold), color: .white)
-                    Marquee(text: p.artist, font: Theme.font(12, .medium), color: .white.opacity(0.55))
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 14) {
+                Button(action: m.openPlayer) {
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !p.playing)) { ctx in
+                        let beat = p.playing ? MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate) : 0
+                        CoverArt(image: p.art, size: Self.art, radius: 15)
+                            .shadow(color: p.tint.opacity(0.35 + 0.3 * beat), radius: 14 + 6 * beat, y: 5)
+                            .scaleEffect(p.playing ? 1 : 0.93)
+                    }
+                    .animation(Theme.spring, value: p.playing)
                 }
-                Spacer(minLength: 6)
-                Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint).opacity(p.playing ? 1 : 0.35)
-                Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 18, width: 36, tint: .white, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
+                .buttonStyle(PressStyle()).help("Open \(p.app)")
+                VStack(alignment: .leading, spacing: 2) {
+                    Color.clear.frame(height: max(0, band - 6))
+                    Marquee(text: p.title, font: Theme.font(16, .semibold), color: .white)
+                    Marquee(text: p.artist, font: Theme.font(13, .medium), color: .white.opacity(0.6))
+                }
+                Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint)
+                    .opacity(p.playing ? 1 : 0.35)
+                    .padding(.top, max(0, band / 2 - 16))
             }
+            Scrubber(p: p, seek: m.seek).padding(.top, 12)
+            HStack(spacing: 0) {
+                Control(symbol: m.playerMore ? "ellipsis.circle.fill" : "ellipsis.circle", size: 16, width: 40, tint: m.playerMore ? p.tint : .white.opacity(0.55), help: "More") {
+                    withAnimation(Theme.spring) { m.playerMore.toggle() }
+                }
+                Spacer(minLength: 0)
+                if case .seconds(let back, _) = MediaSmart.skip(duration: p.duration) {
+                    Control(symbol: "gobackward.15", size: 20, width: 52, help: "Back 15 seconds") { m.seek(MediaSmart.jump(from: p.elapsed(at: Date()), by: -back, duration: p.duration)) }
+                } else {
+                    Control(symbol: "backward.fill", size: 20, width: 52, help: "Previous") { m.media("previous") }
+                }
+                Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 30, width: 64, tint: .white, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
+                if case .seconds(_, let forward) = MediaSmart.skip(duration: p.duration) {
+                    Control(symbol: "goforward.30", size: 20, width: 52, help: "Forward 30 seconds") { m.seek(MediaSmart.jump(from: p.elapsed(at: Date()), by: forward, duration: p.duration)) }
+                } else {
+                    Control(symbol: "forward.fill", size: 20, width: 52, help: "Next") { m.media("next") }
+                }
+                Spacer(minLength: 0)
+                OutputButton(menu: true).frame(width: 40)
+            }
+            .frame(height: 46)
+            if m.playerMore {
+                HStack(spacing: 4) {
+                    if LyricsStore.enabled {
+                        Control(symbol: m.showLyrics ? "quote.bubble.fill" : "quote.bubble", size: 14, width: 34, tint: m.showLyrics ? p.tint : .white.opacity(0.55), help: m.showLyrics ? "Hide lyrics" : "Lyrics") {
+                            withAnimation(Theme.spring) { m.showLyrics.toggle() }
+                        }
+                    }
+                    SmartRow(p: p, m: m)
+                }
+                .frame(height: 40)
+                .transition(.opacity.combined(with: .offset(y: -6)))
+            }
+            if m.showLyrics && LyricsStore.enabled {
+                LyricsView(p: p, seek: m.seek, size: 20)
+                    .frame(height: 200).padding(.top, 10)
+                    .transition(.opacity.combined(with: .offset(y: 12)))
+            }
+        }
+    }
+}
+
+/// A peek Shua opened by itself, with music on: the cover in the left ear, the wave in the right (drawn by the
+/// header), and here one centred line, title then artist, over a hairline of progress.
+struct IslandMini: View {
+    var p: NotchModel.Playing
+    static let height: CGFloat = 34
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text(p.title).font(Theme.font(13, .semibold)).foregroundStyle(.white)
+                Text(p.artist).font(Theme.font(13, .medium)).foregroundStyle(.white.opacity(0.55))
+            }
+            .lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth: .infinity)
             if p.duration > 0 {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     GeometryReader { g in
                         let done = min(1, max(0, p.elapsed(at: ctx.date) / p.duration))
                         Capsule().fill(.white.opacity(0.12))
-                            .overlay(alignment: .leading) { Capsule().fill(p.tint.opacity(0.9)).frame(width: g.size.width * done) }
+                            .overlay(alignment: .leading) { Capsule().fill(p.tint).frame(width: g.size.width * done) }
                     }
-                    .frame(height: 2.5)
+                    .frame(height: 2)
                 }
+                .padding(.horizontal, 6)
             }
         }
-        .padding(.horizontal, 4)
     }
 }

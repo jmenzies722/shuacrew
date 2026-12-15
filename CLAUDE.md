@@ -381,3 +381,10 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   black band; rest stays black); the window backdrop is less smoked (0.5). The orb is a `GlassEffectContainer`
   (ball + pill share glass IDs, so they flow together while moving). Black/Glass/Tinted looks keep the hand-drawn
   black glass. Glass refracts whatever is behind the window: snapshot colours vary with the desktop.
+- Island layout, no shortcuts (2026-12-15, owner: "get rid of the bottom shortcuts… work exactly like Skydive"): the
+  music peek is `IslandPlayer` (cover rises into the black band beside the camera, wave in the right ear, one
+  scrubber, one transport row; favourite/shuffle/repeat/sleep/volume/lyrics fold behind its More button,
+  `model.playerMore`); the slim peek is `IslandMini` (cover and wave in the ears, one centred title line, hairline).
+  No suggestion chips in the open notch, no QuickActions or pinned tiles in the peek (`LateShelf` no longer shown
+  there); the idle peek is the next event plus one "Ask Shua anything" field and the talk button. Clipboard and New
+  Conversation moved into the open notch's menu (only mute and ••• stay in the ear). Supersedes `MiniPlayer`.

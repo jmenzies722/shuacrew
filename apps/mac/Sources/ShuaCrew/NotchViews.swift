@@ -285,6 +285,8 @@ struct NotchView: View {
     }
 
     private var showsEars: Bool { m.mode != .rest || m.live }
+    /// The peek is the music player (not a sheet, the wake glance or a lesson).
+    private var musicPeek: Bool { m.mode == .peek && m.playing != nil && m.brief == nil && !m.wakeGlance && m.lookLesson == nil }
     /// Resting with music on and Shua quiet: the ears are the song (cover left, its beat right), like a living island.
     /// Resting and quiet, a live activity takes the ears (a timer and Shua at work come first; it beats the music).
     private var activityEars: Bool { m.mode == .rest && m.activity == .idle && m.timer == nil && m.swiped == nil && !m.activities.isEmpty }
@@ -319,14 +321,14 @@ struct NotchView: View {
                         withAnimation(Theme.spring) { m.muted.toggle() }
                     }
                     .contentTransition(.symbolEffect(.replace))
-                    IconButton(symbol: "doc.on.clipboard", help: "Clipboard history", tint: m.showClips ? Theme.accent : Theme.dim) {
-                        withAnimation(Theme.spring) { m.showClips.toggle() }
-                    }
-                    IconButton(symbol: "square.and.pencil", help: "New conversation") { m.newChat() }
+                    // Clipboard and a new conversation live in the menu: the ears stay quiet.
                     MoreMenu(m: m)
                 } else if m.mode == .peek {
-                    if m.activity != .idle { Bars(activity: m.activity, level: m.level, music: false) } else { PeekStatus() }
-                    IconButton(symbol: "bubble.left.fill", help: "Chat with Shua (⌥Space)") { m.open() }
+                    if m.activity != .idle { Bars(activity: m.activity, level: m.level, music: false) }
+                    else if musicPeek, let p = m.playing {
+                        // The full player draws its own wave in this ear; the slim one borrows the header's.
+                        if m.peekCompact { Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint) }
+                    } else { PeekStatus() }
                 } else if m.mode == .listen {
                     if let since = m.listenStarted { ListenClock(since: since) }
                     Circle().fill(Color.red).frame(width: 7, height: 7).shadow(color: .red.opacity(0.8), radius: 4)
@@ -381,6 +383,9 @@ struct NotchView: View {
             // Dictating: the app your words are going into.
             Image(nsImage: icon).resizable().frame(width: 20, height: 20)
                 .shadow(color: Theme.accent.opacity(0.5), radius: 4)
+        } else if musicPeek, let p = m.playing {
+            // Music peek: the cover is the left ear (slim), or the full player's big cover reaches up into it.
+            if m.peekCompact { CoverArt(image: p.art, size: 22, radius: 6).shadow(color: p.tint.opacity(0.5), radius: 4) }
         } else if m.mode == .peek {
             Button(action: m.talk) {
                 if prefs.celebrate, m.activity == .idle, m.playing?.playing == true {
@@ -564,6 +569,8 @@ struct MoreMenu: View {
         }
         item(m.muted ? "Unmute Shua" : "Mute Shua", m.muted ? "speaker.wave.2" : "speaker.slash") { m.muted.toggle() }
         item(m.guest ? "End Guest Mode" : "Guest Mode", m.guest ? "person.fill.checkmark" : "person.fill.questionmark") { m.setGuest(!m.guest) }
+        item("New Conversation", "square.and.pencil") { m.newChat() }
+        item(m.showClips ? "Hide Clipboard" : "Clipboard History", "doc.on.clipboard") { withAnimation(Theme.spring) { m.showClips.toggle() } }
         if !m.guest { item("All Chats", "bubble.left.and.bubble.right") { m.openChats() } }
         menu.addItem(.separator())
         item("Settings…", "gearshape") { m.openSettings() }
@@ -576,7 +583,6 @@ struct MoreMenu: View {
 
 struct PeekCard: View {
     @ObservedObject var m: NotchModel
-    @State private var nextEvent: (title: String, when: Date)?
     var body: some View {
         Group {
             if let brief = m.brief { BriefSheet(m: m, card: brief) }
@@ -588,18 +594,17 @@ struct PeekCard: View {
             }
             else {
                 VStack(spacing: 6) {
+                    if let p = m.playing {
+                        if m.peekCompact { IslandMini(p: p).padding(.top, 2).transition(.opacity) }
+                        else { IslandPlayer(p: p, m: m, band: m.notch.height).padding(.top, 10 - m.notch.height - 6).transition(.opacity) }
+                    }
                     if let t = m.timer { TimerRow(timer: t, pause: m.pauseTimer, adjust: m.adjustTimer, scrub: m.scrubTimer, stop: m.cancelTimer) }
                     ForEach(m.activities.suffix(3).reversed()) { a in
                         ActivityRow(a: a, end: { m.endActivity(a.id) }, tap: a.ask.map { q in { m.endActivity(a.id); m.submit(q) } } ?? (a.path == nil ? nil : { m.openActivity(a, false) }),
                                     reveal: a.path == nil ? nil : { m.openActivity(a, true) })
                     }
-                    if m.peekCompact {
-                        if let p = m.playing { MiniPlayer(p: p, m: m).transition(.opacity) } else { idleTop.transition(.opacity) }
-                    } else {
-                        if let p = m.playing { music(p) } else { idle }
-                        // The tiles land a beat after the peek itself: built with it, they cost its first frame ~25 ms.
-                        if m.shelfShown { LateShelf(m: m).padding(.top, 4) }
-                    }
+                    // No shortcut chips or tiles: like Skydive, you just say or type what you want.
+                    if m.playing == nil { idleTop.transition(.opacity) }
                 }
             }
         }
@@ -612,48 +617,40 @@ struct PeekCard: View {
         PlayerCard(p: p, m: m, place: .notch).padding(.top, 2)
     }
 
-    private var idle: some View {
-        VStack(spacing: 12) {
-            idleTop
-            QuickActions(m: m)
-        }
-    }
 
+    /// Nothing playing: what's next today, and one way in. (The time is already in the menu bar.)
     private var idleTop: some View {
-        HStack(spacing: 14) {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(ctx.date, format: .dateTime.hour().minute()).font(Theme.font(24, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
-                    Text(ctx.date, format: .dateTime.weekday(.wide).month(.abbreviated).day()).font(Theme.font(12, .medium)).foregroundStyle(Theme.dim)
-                    // What's next today, at a glance (checked once a minute).
-                    if Calendar.current.component(.second, from: ctx.date) < 2 || nextEvent == nil, let next = NextEvent.read() {
-                        Color.clear.frame(height: 0).onAppear { nextEvent = next }
+        VStack(alignment: .leading, spacing: 10) {
+            TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                if let next = NextEvent.read(), next.when > ctx.date {
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                        Text(next.title).font(Theme.font(13, .semibold)).foregroundStyle(.white).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(next.when, format: .dateTime.hour().minute()).font(Theme.font(12, .medium)).foregroundStyle(.white.opacity(0.55)).monospacedDigit()
                     }
-                    if let next = nextEvent, next.when > ctx.date {
-                        Label("\(next.title) · \(next.when.formatted(date: .omitted, time: .shortened))", systemImage: "calendar")
-                            .font(Theme.font(11, .medium)).foregroundStyle(Theme.accent).lineLimit(1).padding(.top, 2)
-                            .transition(.opacity)
-                    }
+                    .padding(.horizontal, 4)
                 }
             }
-            Spacer(minLength: 8)
-            Button(action: { Prefs.shared.notchChat ? m.open() : m.openChat() }) {
-                HStack(spacing: 8) {
-                    Image(systemName: Prefs.shared.notchChat ? "sparkle" : "keyboard").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
-                    Text(Prefs.shared.notchChat ? "Ask Shua" : "Type").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
-                    Text("⌥Space").font(Theme.font(11, .medium)).foregroundStyle(Theme.dim)
+            HStack(spacing: 10) {
+                Button(action: { Prefs.shared.notchChat ? m.open() : m.openChat() }) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent)
+                        Text("Ask Shua anything").font(Theme.font(13, .medium)).foregroundStyle(.white.opacity(0.7))
+                        Spacer(minLength: 8)
+                        Text("⌥Space").font(Theme.font(11, .medium)).foregroundStyle(.white.opacity(0.4))
+                    }
+                    .padding(.horizontal, 14).frame(height: 36)
+                    .glassCapsule(interactive: true)
                 }
-                .lineLimit(1).fixedSize()
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .glassCapsule(interactive: true)
+                .buttonStyle(PressStyle())
+                Button(action: m.talk) {
+                    Image(systemName: "waveform").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .glassCircle(tint: Theme.accent, interactive: true)
+                }
+                .buttonStyle(PressStyle()).help("Talk (or hold ⌃⌥)")
             }
-            .buttonStyle(PressStyle())
-            Button(action: m.talk) {
-                Image(systemName: "waveform").font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
-                    .frame(width: 34, height: 34).background(Circle().fill(Theme.glow))
-                    .shadow(color: Theme.deep.opacity(0.5), radius: 8)
-            }
-            .buttonStyle(PressStyle()).help("Talk (or hold ⌃⌥)")
         }
     }
 }
@@ -890,9 +887,7 @@ struct OpenPanel: View {
             if let p = m.playing { NowStrip(m: m, p: p).frame(height: 30).transition(.opacity) }
             if m.showClips {
                 ClipboardPanel(m: m).frame(height: 280).transition(.opacity.combined(with: .move(edge: .top)))
-            } else if m.turns.isEmpty {
-                Suggestions(m: m).frame(height: 28)
-            } else {
+            } else if !m.turns.isEmpty {
                 Conversation(m: m).frame(height: min(max(m.talkHeight, 40), m.answerLimit))
             }
             if !m.attachments.isEmpty {
