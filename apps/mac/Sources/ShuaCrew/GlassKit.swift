@@ -15,7 +15,8 @@ extension Theme {
     @MainActor static var backdrop: some View {
         ZStack {
             Frost(material: .hudWindow)
-            Color.black.opacity(0.82)
+            // Liquid Glass lets the desktop show through like System Settings; the black look keeps it smoked.
+            Color.black.opacity(GlassSurface<Capsule>.liquid ? 0.5 : 0.82)
             RadialGradient(colors: [accent.opacity(0.13), .clear], center: .topLeading, startRadius: 0, endRadius: 620)
             RadialGradient(colors: [deep.opacity(0.10), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 520)
         }
@@ -43,11 +44,36 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
     @State private var hover = false
     @State private var point = CGPoint.zero
 
-    func body(content: Content) -> some View {
+    /// Real macOS Liquid Glass (macOS 26+) when the look is Liquid Glass; the hand-drawn black glass otherwise.
+    @MainActor static var liquid: Bool {
+        if #available(macOS 26, *) { return Prefs.shared.notchLook == .liquid && !Glass.flat }
+        return false
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26, *), Self.liquid { liquidBody(content) } else { blackBody(content) }
+    }
+
+    @available(macOS 26, *)
+    private func liquidBody(_ content: Content) -> some View {
+        let wash: Color? = selected ? Theme.accent.opacity(0.42) : tint.map { $0.opacity(0.24) } ?? (level == .inset ? Color.black.opacity(0.28) : nil)
+        return content
+            .glassEffect(.regular.tint(wash).interactive(interactive), in: shape)
+            .overlay {
+                if selected {
+                    LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+                        .mask(shape.strokeBorder(lineWidth: 1.1)).allowsHitTesting(false)
+                }
+            }
+            .shadow(color: .black.opacity(level == .floating ? 0.3 : 0), radius: 14, y: 6)
+            .animation(Theme.snappy, value: selected)
+    }
+
+    private func blackBody(_ content: Content) -> some View {
         // Lifted so surfaces stand clear of the panel behind them (they read as glass, not as holes in the dark).
         let top: Double = level == .inset ? 0.07 : hover || selected ? 0.20 : 0.15
         let bottom: Double = level == .inset ? 0.10 : hover || selected ? 0.10 : 0.07
-        content
+        return content
             .background {
                 ZStack {
                     shape.fill(Color.black.opacity(level == .inset ? 0.24 : 0.14))

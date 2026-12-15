@@ -172,7 +172,7 @@ struct NotchView: View {
                     .frame(width: size.width, height: size.height)
                     .transition(.opacity)
             }
-            Glass(frosted: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1), look: prefs.notchLook)
+            NotchBody(open: m.mode != .rest, solidTop: m.notch.height / max(size.height, 1), look: prefs.notchLook, shape: shape)
                 .clipShape(shape)
                 .overlay {
                     // The cover's colour, glowing up softly from below while music shows.
@@ -444,6 +444,25 @@ struct Glass: View {
                 RadialGradient(colors: [Theme.deep.opacity(look == .tinted ? 0.44 : 0.22), .clear], center: .bottomTrailing, startRadius: 0, endRadius: look == .tinted ? 420 : 340)
                 RadialGradient(colors: [Theme.accent.opacity(look == .tinted ? 0.20 : 0.10), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
             }
+        }
+    }
+}
+
+/// What the notch is made of: black at rest (one piece with the screen's notch); open, real Liquid Glass below the
+/// black band on macOS 26+ (the desktop bends and glints through it), or the older hand-drawn looks.
+struct NotchBody<S: Shape>: View {
+    var open: Bool
+    var solidTop: CGFloat
+    var look: Prefs.NotchLook
+    var shape: S
+    var body: some View {
+        if #available(macOS 26, *), look == .liquid, open, !Glass.flat {
+            ZStack {
+                Color.black.opacity(0.18)
+                Color.clear.glassEffect(.regular.tint(Color(red: 0.05, green: 0.055, blue: 0.08).opacity(0.45)), in: shape)
+            }
+        } else {
+            Glass(frosted: open, solidTop: solidTop, look: look == .liquid ? .glass : look)
         }
     }
 }

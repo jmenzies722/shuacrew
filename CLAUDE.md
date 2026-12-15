@@ -375,3 +375,9 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   Peeks Shua opens by itself (pointer not on the notch: Focus change, timer, launch) start slim (`model.peekCompact`,
   `MiniPlayer`: art, title, wave, play/pause, progress hairline; 420×110 vs 490×314); the pointer on it opens the full
   player and tiles. Skydive itself has no notch (a floating blue orb, a Stop button, annotations; MacStories/OpenAI).
+- Liquid Glass (2026-12-15, owner: "it looks flat, match macOS"): `Prefs.NotchLook.liquid` (default; existing installs
+  moved once via `shua.liquidMoved`). On macOS 26+ `GlassSurface` (every `.glass`/`.glassCapsule`/`.glassCircle`) uses
+  SwiftUI `glassEffect(.regular.tint(…).interactive(…))`; the open notch body is `NotchBody` (real glass under the
+  black band; rest stays black); the window backdrop is less smoked (0.5). The orb is a `GlassEffectContainer`
+  (ball + pill share glass IDs, so they flow together while moving). Black/Glass/Tinted looks keep the hand-drawn
+  black glass. Glass refracts whatever is behind the window: snapshot colours vary with the desktop.

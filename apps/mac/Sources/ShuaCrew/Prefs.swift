@@ -49,11 +49,12 @@ final class Prefs: ObservableObject {
 
     /// How the notch itself looks when it opens.
     enum NotchLook: String, CaseIterable, Identifiable {
-        case black, glass, tinted
+        case liquid, black, glass, tinted
         var id: String { rawValue }
-        var name: String { rawValue.capitalized }
+        var name: String { self == .liquid ? "Liquid Glass" : rawValue.capitalized }
         var note: String {
             switch self {
+            case .liquid: "macOS Liquid Glass: bends and lights what's behind it"
             case .black: "Solid, like the notch grew"
             case .glass: "Dark frosted glass"
             case .tinted: "Glass lit by your accent"
@@ -197,7 +198,9 @@ final class Prefs: ObservableObject {
         musicEars = bool("musicEars", true)
         holdToTalk = bool("holdToTalk", true)
         autoCollapse = bool("autoCollapse", true)
-        notchLook = NotchLook(rawValue: d.string(forKey: "shua.notchLook") ?? "") ?? .glass
+        // Liquid Glass arrived 2026-12-15 (the owner asked for the real macOS look): moved to it once, choosable after.
+        if !d.bool(forKey: "shua.liquidMoved") { d.set(NotchLook.liquid.rawValue, forKey: "shua.notchLook"); d.set(true, forKey: "shua.liquidMoved") }
+        notchLook = NotchLook(rawValue: d.string(forKey: "shua.notchLook") ?? "") ?? .liquid
         notchSize = NotchSize(rawValue: d.string(forKey: "shua.notchSize") ?? "") ?? .standard
         notchShadow = bool("notchShadow", true)
         notchOutline = bool("notchOutline", true)

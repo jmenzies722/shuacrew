@@ -126,13 +126,27 @@ struct OrbView: View {
     @ObservedObject var model: OrbModel
     var stop: () -> Void
 
+    @Namespace private var glassSpace
+
     var body: some View {
-        HStack(spacing: 8) {
-            if model.flipped { Spacer(minLength: 0); pill; sphere } else { sphere; pill; Spacer(minLength: 0) }
+        Group {
+            if #available(macOS 26, *), GlassSurface<Capsule>.liquid {
+                // One glass container: the pill is poured out of the orb and drawn back into it (shared glass IDs).
+                // Spacing under the row's gap: orb and pill stay two drops at rest and only flow together while moving.
+                GlassEffectContainer(spacing: 6) { row }
+            } else { row }
         }
         .padding(.horizontal, 13)
         .frame(width: 360, height: 60)
         .environment(\.layoutDirection, .leftToRight)
+        .animation(Theme.spring, value: model.state)
+        .animation(Theme.spring, value: model.flipped)
+    }
+
+    private var row: some View {
+        HStack(spacing: 10) {
+            if model.flipped { Spacer(minLength: 0); pill; sphere } else { sphere; pill; Spacer(minLength: 0) }
+        }
     }
 
     private var tint: Color {
@@ -145,7 +159,7 @@ struct OrbView: View {
     }
 
     private var sphere: some View {
-        OrbSphere(state: model.state, tint: tint)
+        OrbSphere(state: model.state, tint: tint, glassID: "orb", space: glassSpace)
             .frame(width: 34, height: 34)
             .contentShape(Circle())
             .onTapGesture { Feedback.tap(); stop() }
@@ -180,10 +194,7 @@ struct OrbView: View {
             .frame(height: 32)
             .frame(maxWidth: 280, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
-            .background(Capsule().fill(Color(white: 0.06).opacity(0.92)))
-            .overlay(Capsule().stroke(model.state == .review ? tint.opacity(0.55) : .white.opacity(0.13), lineWidth: 0.8))
-            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
-            .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: model.flipped ? .trailing : .leading)))
+            .modifier(PillGlass(review: model.state == .review, tint: tint, space: glassSpace))
         }
     }
 
@@ -199,9 +210,33 @@ struct OrbView: View {
 /// The sphere: a lit glass ball in the accent colour. Acting: a thin arc circles it. Listening: three bars breathe.
 /// Waiting for a yes: amber with a slow pulse. Done: a tick; stopped: a square. Only opacity and rotation animate
 /// (no gradient geometry per frame: see the smoothness rules in CLAUDE.md).
+/// The pill's glass: real Liquid Glass sharing the orb's container, or the dark capsule before macOS 26.
+private struct PillGlass: ViewModifier {
+    var review: Bool
+    var tint: Color
+    var space: Namespace.ID
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26, *), GlassSurface<Capsule>.liquid {
+            content
+                // Dark enough that white text reads over any app behind it, still glass at the rim.
+                .glassEffect(.regular.tint(review ? Color(red: 0.32, green: 0.2, blue: 0.04).opacity(0.78) : Color.black.opacity(0.62)).interactive(), in: Capsule())
+                .glassEffectID("pill", in: space)
+                .glassEffectTransition(.matchedGeometry)
+        } else {
+            content
+                .background(Capsule().fill(Color(white: 0.06).opacity(0.92)))
+                .overlay(Capsule().stroke(review ? tint.opacity(0.55) : .white.opacity(0.13), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+        }
+    }
+}
+
 struct OrbSphere: View {
     var state: OrbModel.State
     var tint: Color
+    var glassID: String? = nil
+    var space: Namespace.ID? = nil
     @State private var spin = false
     @State private var breathe = false
 
@@ -209,11 +244,7 @@ struct OrbSphere: View {
         ZStack {
             // Soft halo: opacity breathes, the shape never changes.
             Circle().fill(tint).blur(radius: 9).opacity(breathe ? 0.55 : 0.25)
-            Circle().fill(RadialGradient(colors: [tint.opacity(0.95), tint.opacity(0.45), Color(white: 0.03)],
-                                         center: UnitPoint(x: 0.36, y: 0.3), startRadius: 1, endRadius: 21))
-            // Glass: a highlight up top and a hairline rim.
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 14, height: 7).blur(radius: 1.5).offset(x: -4, y: -9)
-            Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.8)
+            ball
             switch state {
             case .acting:
                 Circle().trim(from: 0, to: 0.26)
@@ -235,9 +266,30 @@ struct OrbSphere: View {
                 Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
             }
         }
+        .contentTransition(.symbolEffect(.replace))
         .onAppear {
             withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { spin = true }
             withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { breathe = true }
+        }
+    }
+
+    /// The ball: Liquid Glass tinted with the state's colour (macOS 26+), else a lit gradient sphere.
+    @ViewBuilder private var ball: some View {
+        if #available(macOS 26, *), GlassSurface<Capsule>.liquid, let space {
+            // A glass drop holding a lit core: colour deepest at the bottom, a specular glint up top.
+            ZStack {
+                Circle().fill(RadialGradient(colors: [tint.opacity(0.9), tint.opacity(0.35), .clear], center: UnitPoint(x: 0.5, y: 0.72), startRadius: 1, endRadius: 17))
+                Ellipse().fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 18, height: 9).offset(y: -9)
+            }
+            .clipShape(Circle())
+            .glassEffect(.regular.tint(tint.opacity(0.35)).interactive(), in: Circle())
+            .glassEffectID(glassID ?? "orb", in: space)
+        } else {
+            Circle().fill(RadialGradient(colors: [tint.opacity(0.95), tint.opacity(0.45), Color(white: 0.03)],
+                                         center: UnitPoint(x: 0.36, y: 0.3), startRadius: 1, endRadius: 21))
+            Ellipse().fill(.white.opacity(0.35)).frame(width: 14, height: 7).blur(radius: 1.5).offset(x: -4, y: -9)
+            Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.8)
         }
     }
 }
