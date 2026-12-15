@@ -294,6 +294,7 @@ final class NotchController {
         }
         bindKeys()
         watchMusic()
+        OrbHome.shared.start(model)
         setUpLook()
         UndoLog.prune()
         GhostHands.shared.onHands = { [weak self] in self?.stepAside() }
@@ -418,6 +419,11 @@ final class NotchController {
             // the chat by itself; the chat has its own button there.
             // One way in (owner, 2026-12-15): a click shows the same peek as resting the pointer there, at once;
             // the long panel only comes down for an answer (a tucked one comes back the same way).
+            if self.model.mode == .rest && OrbHome.enabled {
+                // The notch is quiet: a click on it opens (or closes) Shua's chat by the orb.
+                Task { @MainActor in OrbHome.shared.toggleChat() }
+                return nil
+            }
             if self.model.mode == .rest {
                 Task { @MainActor in
                     self.hoverTimer?.cancel()
@@ -479,6 +485,8 @@ final class NotchController {
     }
 
     func set(_ mode: NotchModel.Mode) {
+        // The orb is home: nothing drops down from the notch (no peek, no listening island, no panel).
+        if OrbHome.enabled && !model.locked && mode != .rest { if model.mode != .rest { model.mode = .rest }; return }
         if mode != .rest && model.mode == .rest && model.playing != nil { refreshMusic() } // fresh position for the scrubber
         // Opened while your pointer is elsewhere: Shua's own peek, so start slim.
         let compact = mode == .peek && model.mode != .peek && !shapeRect(margin: 6).contains(NSEvent.mouseLocation)
@@ -495,6 +503,12 @@ final class NotchController {
     /// answer, a nudge, a question for you), the app you're typing in keeps the keys and the pointer.
     func openPanel(_ why: WorkAware.Opening = .youOpenedIt) {
         collapseTimer?.cancel()
+        // Shua lives in the orb: everything the notch would have dropped down opens in the orb's chat instead.
+        if OrbHome.enabled && !model.locked {
+            if model.tucked { model.tucked = false }
+            OrbHome.shared.showChat(focus: WorkAware.takesKeyboard(why, enabled: Prefs.shared.outOfWay))
+            return
+        }
         typing.reset()
         if model.tucked { model.tucked = false }
         set(.open)
@@ -968,6 +982,7 @@ final class NotchController {
     }
 
     func toggle() {
+        if OrbHome.enabled && !model.locked { OrbHome.shared.toggleChat(); return }
         // Talk-only notch: typing lives in the chat window.
         if !Prefs.shared.notchChat && !model.locked { model.openChat(); return }
         if aside { comeBack(); openPanel(); return }
@@ -1311,7 +1326,10 @@ final class NotchController {
         }
         model.close = { [weak self] in self?.close() }
         model.openSettings = { [weak self] in self?.close(); SettingsWindow.shared.show(.general) }
-        model.openChat = { [weak self] in self?.close(); SettingsWindow.shared.show(.chats) }
+        model.openChat = { [weak self] in
+            if OrbHome.enabled { OrbHome.shared.showChat(focus: true); return }
+            self?.close(); SettingsWindow.shared.show(.chats)
+        }
         model.openChats = { [weak self] in self?.close(); SettingsWindow.shared.show(.chats) }
         model.submitInApp = { [weak self] text in self?.ask(text, spoken: false, panel: false) }
         model.askLock = { [weak self] text in self?.ask(text, spoken: true) }

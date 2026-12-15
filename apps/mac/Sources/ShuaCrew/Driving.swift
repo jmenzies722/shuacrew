@@ -51,6 +51,7 @@ final class Driving {
         if !held { orb.update(what, step: hud.step, total: hud.total) }
         if !active {
             active = true
+            OrbHome.shared.driving(true)
             hud.stopped = false
             if Self.hudEnabled { show(on: screen) }
             Log.line("driving: on")
@@ -138,6 +139,7 @@ final class Driving {
         held = false
         guard active else { return }
         active = false
+        OrbHome.shared.driving(false)
         live.stop()
         for p in [hudPanel, edgePanel].compactMap({ $0 }) {
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })

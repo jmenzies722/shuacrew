@@ -405,3 +405,13 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   points, says one line, and waits for the owner. "Show me how / teach me / guide me" does the same for one ask
   (prompt rule). `DoubleEsc`: Esc twice within 0.5 s in any app stops a busy turn or driving (takeover); Shua's own
   synthetic Esc doesn't count; a third press starts a new pair. The drive rehearsal logs `drive rehearsal: guide …`.
+- Shua lives in a floating orb (2026-12-15, owner: "everything in the computer, not the notch"; picks: nothing drops
+  down, orb always there and draggable). `OrbHome.swift` (`shua.orbHome`, on by default, Settings → Hands): a glass
+  orb with Shua's eyes (`HomeOrbView`, position `shua.orbHome.origin`), click for `OrbChat` in a `ChatPanel` beside
+  it (header with Stop/mute/menu/close, the session's turns via `TurnView`, `InputBar` to type or talk; Esc closes),
+  drag to move. While on, `NotchController.set` refuses every mode but rest and `openPanel` opens the orb chat
+  (keyboard only for your own openings); ⌥Space, a click on the notch and `openChat` toggle it; the ears never show
+  the cover. While Shua drives, the orb lets clicks through and the chat steps aside (`OrbHome.driving`). Both
+  windows are `sharingType = .none` outside snapshot runs. Design run writes `notch-home-{orb,chat,chat-empty}.png`.
+  App window: Home's eight shortcut tiles became one "Ask Shua anything" bar (opens the orb chat); the Chats page
+  dropped its idea chips. `SHUACREW_SNAPSHOT_SETTINGS=1` only runs when DESIGN isn't also set.

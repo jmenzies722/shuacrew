@@ -112,7 +112,7 @@ final class ShuaOrb {
 
 @MainActor
 final class OrbModel: ObservableObject {
-    enum State: Equatable { case acting, listening, review, done, stopped }
+    enum State: Equatable { case acting, listening, review, done, stopped, idle }
     @Published var state: State = .acting
     @Published var text = ""
     @Published var note = ""
@@ -201,7 +201,7 @@ struct OrbView: View {
     private var line: String {
         switch model.state {
         case .listening: "Listening…"
-        case .review: model.note.isEmpty ? "Waiting for your yes in the notch" : "Your yes? \(model.note)"
+        case .review: model.note.isEmpty ? (OrbHome.enabled ? "Waiting for your yes in the chat" : "Waiting for your yes in the notch") : "Your yes? \(model.note)"
         default: model.text.isEmpty ? "Working…" : model.text
         }
     }
@@ -264,6 +264,8 @@ struct OrbSphere: View {
                 Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).transition(.scale.combined(with: .opacity))
             case .stopped:
                 Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+            case .idle:
+                EmptyView()
             }
         }
         .contentTransition(.symbolEffect(.replace))

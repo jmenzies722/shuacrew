@@ -431,6 +431,9 @@ struct SettingsView: View {
                             notch.objectWillChange.send()
                         })).labelsHidden().toggleStyle(GlassSwitch()).disabled(!LocalVision.installed)
                     }
+                    Row("Shua lives in a floating orb (the notch stays quiet)", symbol: "circle.fill", color: .indigo) {
+                        Toggle("", isOn: Binding(get: { OrbHome.enabled }, set: { UserDefaults.standard.set($0, forKey: OrbHome.key); OrbHome.shared.apply(); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
                     Row("Guide me: Shua points, I click", symbol: "hand.point.up.left.fill", color: .teal) {
                         Toggle("", isOn: Binding(get: { Guide.on }, set: { Guide.on = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }

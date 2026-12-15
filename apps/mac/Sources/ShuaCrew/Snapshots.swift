@@ -368,6 +368,19 @@ enum Snapshots {
         m.activity = .idle
         await pause(4500)
         await shot(notch, "\(base)-stream-done.png")
+        // Shua's home: the orb and its chat with the same finished answer, then empty.
+        if OrbHome.enabled {
+            OrbHome.shared.showChat(focus: false); try? await Task.sleep(for: .milliseconds(900))
+            let w = OrbHome.shared.windowNumbers
+            if let o = w.orb { _ = await capture(Int(o), "\(base)-home-orb.png") }
+            if let c = w.chat { _ = await capture(Int(c), "\(base)-home-chat.png") }
+            let kept = m.turns
+            m.turns = []; try? await Task.sleep(for: .milliseconds(600))
+            if let c = w.chat { _ = await capture(Int(c), "\(base)-home-chat-empty.png") }
+            m.turns = kept
+            OrbHome.shared.hideChat()
+            Log.line("home snapshots written")
+        }
         var ask = NotchModel.Turn(asked: "Clear my Downloads folder")
         ask.steps = ["Looking in Downloads"]
         ask.confirm = .init(id: "design", reason: "move 42 files to the Trash", detail: "~/Downloads/*  →  Trash")

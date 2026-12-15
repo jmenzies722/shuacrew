@@ -295,7 +295,7 @@ struct NotchView: View {
     /// Resting with music on and Shua quiet: the ears are the song (cover left, its beat right), like a living island.
     /// Resting and quiet, a live activity takes the ears (a timer and Shua at work come first; it beats the music).
     private var activityEars: Bool { m.mode == .rest && m.activity == .idle && m.timer == nil && m.swiped == nil && !m.activities.isEmpty }
-    private var musicEars: Bool { prefs.musicEars && m.mode == .rest && m.activity == .idle && m.playing?.playing == true }
+    private var musicEars: Bool { prefs.musicEars && !OrbHome.enabled && m.mode == .rest && m.activity == .idle && m.playing?.playing == true }
 
     /// The row level with the camera housing. Resting, each ear holds one thing, centred in it; open, the left side has
     /// Shua and what it's doing, the right side the buttons. Nothing is ever drawn behind the camera.

@@ -111,19 +111,13 @@ struct ChatsPane: View {
         case .speaking: return "Talk over me to cut in"
         case .idle:
             if !query.isEmpty { return "Searching \(history.items.count) exchanges" }
-            return history.items.isEmpty ? "Type here, or hold ⌃⌥ and talk" : "Same Shua as the notch · \(history.items.count) kept on this Mac"
+            return history.items.isEmpty ? "Type here, or hold ⌃⌥ and talk" : "\(history.items.count) kept on this Mac"
         }
     }
 
     /// The notch's foot, with a field: chips for an idea, the talk button, the field, stop while Shua works, send.
     private var foot: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if input.isEmpty && notch.activity == .idle && query.isEmpty {
-                FitRow(spacing: 6) {
-                    ForEach(ideas, id: \.text) { idea in Chip(symbol: idea.symbol, text: idea.text) { notch.submitInApp(idea.text) } }
-                }
-                .transition(.opacity)
-            }
             HStack(spacing: 8) {
                 let listening = notch.activity == .listening
                 Button(action: notch.talk) {
@@ -287,16 +281,6 @@ struct HomePane: View {
     @ObservedObject var history: ChatHistory
     @ObservedObject var profile: MacProfile
 
-    private let actions: [(String, String, Color, String)] = [
-        ("sun.max.fill", "Brief me", .orange, "Give me a quick briefing: what's next on my calendar, anything due, and one headline that matters to me."),
-        ("eye.fill", "My screen", .teal, "What's on my screen right now, and is there anything I should do about it?"),
-        ("tray.full.fill", "Tidy Downloads", .blue, "Look at my Downloads folder and suggest what to tidy up. Don't delete anything yet."),
-        ("timer", "Focus 25", .pink, "Start a 25 minute focus timer."),
-        ("music.note", "Play something", .purple, "Play something good for focusing."),
-        ("newspaper.fill", "Tech news", .indigo, "What are the three biggest tech stories today? One line each, with sources."),
-        ("externaldrive.fill", "Free up space", .gray, "How much disk space do I have, and what are the biggest things I could clear?"),
-        ("moon.fill", "Wind down", Color(red: 0.3, green: 0.3, blue: 0.7), "Turn on dark mode, set the volume to 25%, and play something calm."),
-    ]
 
     /// Things you can say that you might not know about; a tap runs one.
     private var trySaying: some View {
@@ -349,20 +333,20 @@ struct HomePane: View {
             if let turn = notch.turns.last, !turn.asked.isEmpty { rightNow(turn) }
             else { trySaying }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: width < 600 ? 2 : 4), spacing: 10) {
-                ForEach(actions, id: \.1) { a in
-                    Button { notch.submitInApp(a.3); SettingsNav.shared.page = .chats } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Tile(symbol: a.0, color: a.2, size: 30)
-                            Text(a.1).font(Theme.font(13, .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .glass(16, tint: a.2, interactive: true)
-                    }
-                    .buttonStyle(PressStyle())
+            // One way in, no shortcut tiles: the same chat as the orb.
+            Button { OrbHome.enabled ? OrbHome.shared.showChat(focus: true) : notch.openChat() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkle").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.accent)
+                    Text("Ask Shua anything").font(Theme.font(15, .medium)).foregroundStyle(.white.opacity(0.75))
+                    Spacer(minLength: 8)
+                    Text("⌥Space").font(Theme.font(12, .medium)).foregroundStyle(.white.opacity(0.4))
+                    Image(systemName: "mic.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 32, height: 32).glassCircle(tint: Theme.accent)
                 }
+                .padding(.leading, 18).padding(.trailing, 8).frame(height: 52)
+                .glass(26, interactive: true)
             }
+            .buttonStyle(PressStyle())
 
             HStack(alignment: .top, spacing: 12) {
                 Card {
@@ -460,7 +444,7 @@ struct HomePane: View {
     }
 
     private var subtitle: String {
-        notch.brainReady ? "Shua is ready. Hold ⌃⌥ anywhere to talk, or tap one of these." : "Shua is waking up…"
+        notch.brainReady ? "Shua is ready. Hold ⌃⌥ anywhere to talk, or click the orb." : "Shua is waking up…"
     }
 }
 
