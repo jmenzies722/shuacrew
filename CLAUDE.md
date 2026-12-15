@@ -420,3 +420,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   The Notch page is now "Orb" (`case .notch` kept for links/search): a live orb hero with the `shua.orbHome` switch,
   Orb rows, Look, then the notch-only rows and Glances (dimmed with a "only used when the orb is off" header while
   the orb is on). The orb switch left the Hands section; the Hands note is two sentences.
+- Orb chat look (2026-12-15): 420×580, lit dark glass (accent glow from behind the face, brighter while working),
+  gradient hairline rim, slim header (face in a ringed circle, "Shua" + status dot: green ready, blue listening,
+  amber working), `TurnView(bubbles: true)` so your words are accent bubbles, a time-of-day greeting when empty, a
+  2.5% top fade. `InputBar` draws its own placeholder (macOS ignores a TextField prompt's colour; it was unreadable).

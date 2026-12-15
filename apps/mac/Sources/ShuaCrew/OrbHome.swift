@@ -171,7 +171,7 @@ final class OrbHome: ObservableObject {
 
 /// A floating panel that can take the keyboard (for the field) without making ShuaCrew the active app.
 final class ChatPanel: NSPanel {
-    static let size = CGSize(width: 400, height: 540)
+    static let size = CGSize(width: 420, height: 580)
     var onEscape: () -> Void = {}
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape() }
@@ -230,97 +230,151 @@ struct HomeOrbView: View {
     }
 }
 
-/// The chat beside the orb: a header with Shua and three quiet buttons, the conversation, and one bar to type or talk.
+/// The chat beside the orb. One piece of dark glass lit softly from the top: a slim header (Shua, a live status dot,
+/// quiet buttons), the conversation as a real chat (your words in accent bubbles on the right, Shua's answers on the
+/// left), and one bar to type or talk. Empty, it greets you instead of offering shortcuts.
 struct OrbChat: View {
     @ObservedObject var m: NotchModel
     @ObservedObject var home: OrbHome
+    private let radius: CGFloat = 28
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Color.white.opacity(0.06))
-            if m.showClips {
-                ClipboardPanel(m: m).padding(14)
-            } else if m.turns.isEmpty {
-                empty
-            } else {
-                talk
+            ZStack {
+                if m.showClips {
+                    ClipboardPanel(m: m).padding(14)
+                } else if m.turns.isEmpty {
+                    empty.transition(.opacity)
+                } else {
+                    talk.transition(.opacity)
+                }
             }
+            .frame(maxHeight: .infinity)
+            .animation(Theme.spring, value: m.turns.isEmpty)
             if !m.attachments.isEmpty {
-                Attachments(m: m).frame(height: 24).padding(.horizontal, 14)
+                Attachments(m: m).frame(height: 24).padding(.horizontal, 16)
             }
-            InputBar(m: m).padding(12)
+            InputBar(m: m).padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 6)
         }
         .frame(width: ChatPanel.size.width, height: ChatPanel.size.height)
         .background { chrome }
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay {
+            // A hairline rim, brighter along the top like light catching an edge.
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+                .allowsHitTesting(false)
+        }
     }
 
+    private var working: Bool { m.activity != .idle }
+
     @ViewBuilder private var chrome: some View {
-        if #available(macOS 26, *), GlassSurface<Capsule>.liquid {
-            ZStack {
-                Color.black.opacity(0.35)
-                Color.clear.glassEffect(.regular.tint(Color(red: 0.06, green: 0.065, blue: 0.09).opacity(0.55)), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        ZStack {
+            if #available(macOS 26, *), GlassSurface<Capsule>.liquid {
+                Color.black.opacity(0.42)
+                Color.clear.glassEffect(.regular.tint(Color(red: 0.05, green: 0.055, blue: 0.08).opacity(0.6)), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            } else {
+                Color(red: 0.065, green: 0.07, blue: 0.09).opacity(0.97)
             }
-        } else {
-            RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(red: 0.07, green: 0.075, blue: 0.095).opacity(0.96))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            // Soft light from behind Shua's face, stronger while it works.
+            RadialGradient(colors: [Theme.accent.opacity(working ? 0.26 : 0.14), .clear], center: UnitPoint(x: 0.12, y: 0), startRadius: 0, endRadius: 260)
+                .animation(.easeInOut(duration: 0.6), value: working)
+                .allowsHitTesting(false)
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            ShuaFace(activity: m.activity, level: m.level, size: 20, mood: m.mood, lookX: m.lookX)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Shua").font(Theme.font(14, .semibold)).foregroundStyle(.white)
-                Text(status).font(Theme.font(11.5, .medium)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
-                    .contentTransition(.opacity)
+        HStack(spacing: 11) {
+            ZStack {
+                Circle().fill(Color.black.opacity(0.55))
+                Circle().strokeBorder(Theme.accent.opacity(working ? 0.7 : 0.25), lineWidth: 1)
+                ShuaFace(activity: m.activity, level: m.level, size: 17, mood: m.mood, lookX: m.lookX)
+            }
+            .frame(width: 34, height: 34)
+            .shadow(color: Theme.accent.opacity(working ? 0.5 : 0.15), radius: working ? 10 : 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Shua").font(Theme.font(14.5, .semibold)).foregroundStyle(.white)
+                HStack(spacing: 5) {
+                    Circle().fill(dot).frame(width: 6, height: 6).shadow(color: dot.opacity(0.8), radius: 3)
+                    Text(status).font(Theme.font(11.5, .medium)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                        .contentTransition(.opacity)
+                }
             }
             Spacer(minLength: 8)
-            if m.activity != .idle && m.activity != .listening {
-                IconButton(symbol: "stop.fill", help: "Stop (or press Esc twice)", tint: .red) { m.stop() }
-                    .transition(.scale.combined(with: .opacity))
+            HStack(spacing: 2) {
+                if working && m.activity != .listening {
+                    IconButton(symbol: "stop.fill", help: "Stop (or press Esc twice)", tint: .red) { m.stop() }
+                        .transition(.scale.combined(with: .opacity))
+                }
+                IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Turn Shua's voice on" : "Mute Shua's voice", tint: m.muted ? Theme.dim : .white.opacity(0.8)) {
+                    withAnimation(Theme.spring) { m.muted.toggle() }
+                }
+                MoreMenu(m: m)
+                IconButton(symbol: "xmark", help: "Close (Esc)") { home.hideChat() }
             }
-            IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Turn Shua's voice on" : "Mute Shua's voice", tint: m.muted ? Theme.dim : Theme.accent) {
-                withAnimation(Theme.spring) { m.muted.toggle() }
-            }
-            MoreMenu(m: m)
-            IconButton(symbol: "xmark", help: "Close (Esc)") { home.hideChat() }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .animation(Theme.spring, value: m.activity == .idle)
+        .padding(.leading, 16).padding(.trailing, 12).padding(.top, 14).padding(.bottom, 10)
+        .animation(Theme.spring, value: working)
+    }
+
+    private var dot: Color {
+        switch m.activity {
+        case .idle: return Color(red: 0.3, green: 0.85, blue: 0.5)
+        case .listening: return Color(red: 0.4, green: 0.65, blue: 1)
+        case .speaking: return Theme.accent
+        default: return Color(red: 1, green: 0.75, blue: 0.3)
+        }
     }
 
     private var status: String {
         switch m.activity {
-        case .idle: return Guide.on ? "Guide mode: I point, you click" : "Here when you need me"
+        case .idle: return Guide.on ? "Guide mode · I point, you click" : "Ready"
         case .listening: return m.heard.isEmpty ? "Listening…" : "Listening"
         case .speaking: return "Talking · talk over me to cut in"
         default: return m.statusLine
         }
     }
 
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        let part = h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
+        let first = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty ? part : "\(part), \(first)"
+    }
+
     private var empty: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Spacer()
-            ShuaFace(activity: m.activity, level: m.level, size: 34, mood: m.mood, lookX: 0)
-            Text("What can I do for you?").font(Theme.font(17, .semibold)).foregroundStyle(.white)
-            Text("Type below, or hold ⌃⌥ and talk.\nI can use your apps, look at your screen,\nand walk you through things.")
-                .font(Theme.font(12.5)).foregroundStyle(.white.opacity(0.5)).multilineTextAlignment(.center).lineSpacing(2)
+            ZStack {
+                Circle().fill(RadialGradient(colors: [Theme.accent.opacity(0.35), .clear], center: .center, startRadius: 2, endRadius: 60))
+                    .frame(width: 120, height: 120)
+                Circle().fill(Color.black.opacity(0.6)).frame(width: 64, height: 64)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                ShuaFace(activity: m.activity, level: m.level, size: 30, mood: m.mood, lookX: 0)
+            }
+            Text(greeting).font(Theme.font(20, .semibold)).foregroundStyle(.white)
+            Text("Ask me anything, or hold ⌃⌥ and talk.\nI can use your apps and walk you through things.")
+                .font(Theme.font(13)).foregroundStyle(.white.opacity(0.5)).multilineTextAlignment(.center).lineSpacing(3)
+            Spacer()
             Spacer()
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
     }
 
     private var talk: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(m.turns) { turn in TurnView(turn: turn, m: m).id(turn.id) }
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(m.turns) { turn in TurnView(turn: turn, m: m, bubbles: true).id(turn.id) }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
             }
+            // The conversation slips under the header instead of being cut by a line.
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
             .onChange(of: m.turns.last?.reply) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: m.turns.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: m.turns.last?.cards.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }

@@ -1053,6 +1053,8 @@ struct TurnView: View {
     @ObservedObject var m: NotchModel
     /// In the app's Chats page: always the quiet line, and follow-ups stay in the window instead of opening the notch.
     var inApp = false
+    /// The orb's chat: always a chat, so your words are a bubble on the right.
+    var bubbles = false
     private var ask: (String) -> Void { inApp ? m.submitInApp : m.submit }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1060,7 +1062,7 @@ struct TurnView: View {
                 // Shua spoke first (a reminder, a meeting, a finished task).
                 Label("Shua", systemImage: "bell.fill").font(Theme.font(12, .semibold)).foregroundStyle(Theme.accent)
             } else {
-            if inApp || !Prefs.shared.notchChat {
+            if (inApp || !Prefs.shared.notchChat) && !bubbles {
                 // Talk-only notch: what you said is a quiet line above the answer, not a chat bubble.
                 HStack(spacing: 6) {
                     Image(systemName: turn.steered ? "arrow.triangle.turn.up.right.diamond.fill" : turn.spoken ? "waveform" : "text.cursor").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
@@ -1322,7 +1324,12 @@ struct InputBar: View {
                 if m.activity == .listening {
                     LiveTranscript(text: m.heard, placeholder: "Listening…", size: 14, lines: 1, maxChars: 58)
                 } else {
-                    TextField("", text: $m.input, prompt: Text(m.guest ? "Guest mode: nothing is remembered" : m.turns.isEmpty ? "Ask Shua anything, or hold ⌃⌥ to talk" : "Reply, or ask something new").foregroundStyle(Theme.dim))
+                    // Our own placeholder: macOS draws a field's prompt in its own faint grey, whatever colour it's given.
+                    if m.input.isEmpty {
+                        Text(m.guest ? "Guest mode: nothing is remembered" : m.turns.isEmpty ? "Ask Shua anything, or hold ⌃⌥ to talk" : "Reply, or ask something new")
+                            .font(Theme.font(14.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1).allowsHitTesting(false)
+                    }
+                    TextField("", text: $m.input)
                         .textFieldStyle(.plain)
                         .font(Theme.font(14.5))
                         .foregroundStyle(Theme.ink)
