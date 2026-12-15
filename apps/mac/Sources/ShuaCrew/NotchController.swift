@@ -270,7 +270,9 @@ final class NotchController {
         meter.onState = { state in MusicLevels.shared.set(live: state == .live) }
         meterWatch = model.$playing.map { $0?.playing == true ? $0?.app : nil }.removeDuplicates().sink { [weak self] app in
             guard let self else { return }
-            if let app { self.meter.start(app: app) } else { self.meter.stop(); MusicLevels.shared.set(live: false) }
+            // Only for the notch's bars: with the orb on there are none to drive. Opening the tap builds an audio
+            // device, and that briefly cut Shua's voice off mid-word ("UK YUTE is p…") as a song started.
+            if let app, !OrbHome.enabled { self.meter.start(app: app) } else { self.meter.stop(); MusicLevels.shared.set(live: false) }
         }
         // Music fades down while you talk and while Shua answers, and back up when it's done.
         duckWatch = model.$activity.removeDuplicates().sink { [weak self] activity in

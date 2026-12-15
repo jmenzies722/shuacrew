@@ -428,3 +428,9 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   Shua's face, the greeting with a ready dot, and the "Ask Shua anything" bar. Then "Right now" (or Try saying as
   tappable cards two across, one across under 600 pt), Up next + This Mac at equal height, and Recent chats (last 3,
   newest first, one plain line each via `HomePane.oneLine`).
+- Voice and answers (2026-12-15): with the orb on, a caption panel beside the orb (`OrbCaption`, never takes a click)
+  shows a live wave and your words while you talk (solid white, crossfaded; per-word fading flickered), then
+  "Heard" + the final reading Shua acts on for 2.6 s. The MusicMeter tap is off while the orb is on: building its
+  audio device cut Shua's voice mid-word as a song started ("UK YUTE is p…"), and only the notch's bars used it.
+  Answer buttons: Copy, plus Undo when Shua did something, or "Do it for me" / "Show me where" for a how-to answer
+  (Shorter / More detail / As steps are gone).

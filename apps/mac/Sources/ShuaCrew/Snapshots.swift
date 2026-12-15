@@ -379,6 +379,15 @@ enum Snapshots {
             if let c = w.chat { _ = await capture(Int(c), "\(base)-home-chat-empty.png") }
             m.turns = kept
             OrbHome.shared.hideChat()
+            // The caption beside the orb: live words while you talk, then the final reading.
+            try? await Task.sleep(for: .milliseconds(400))
+            m.activity = .listening; try? await Task.sleep(for: .milliseconds(500))
+            m.heard = "Open my Downloads and find the invoice from"; try? await Task.sleep(for: .milliseconds(900))
+            if let c = OrbHome.shared.windowNumbers.caption { _ = await capture(Int(c), "\(base)-home-caption-live.png") }
+            m.turns.append(NotchModel.Turn(asked: "Open my Downloads and find the invoice from Figma"))
+            m.activity = .thinking(""); try? await Task.sleep(for: .milliseconds(1100))
+            if let c = OrbHome.shared.windowNumbers.caption { _ = await capture(Int(c), "\(base)-home-caption-final.png") }
+            m.turns.removeLast(); m.activity = .idle; m.heard = ""
             Log.line("home snapshots written")
         }
         var ask = NotchModel.Turn(asked: "Clear my Downloads folder")

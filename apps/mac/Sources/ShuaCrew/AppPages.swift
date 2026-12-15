@@ -49,7 +49,7 @@ struct ChatsPane: View {
                         }
                         if let t = live {
                             if days.last.map({ !Calendar.current.isDateInToday($0.day) }) ?? true { DayMark(title: "Now") }
-                            TurnView(turn: t, m: notch, inApp: true)
+                            TurnView(turn: t, m: notch, inApp: true, bubbles: true)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -57,6 +57,8 @@ struct ChatsPane: View {
                     .padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 14)
                 }
                 .scrollIndicators(.never)
+                // Old messages slip under the header instead of being cut by its edge.
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.035), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: history.items.count) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: live?.reply) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
@@ -72,10 +74,20 @@ struct ChatsPane: View {
     /// The notch's top row, in the window: the face and what Shua is doing on the left, round glass buttons on the right.
     private var header: some View {
         HStack(spacing: 8) {
-            ShuaFace(activity: notch.activity, level: notch.level, size: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Chats").font(Theme.font(17, .bold)).foregroundStyle(Theme.ink)
-                Text(status).font(Theme.font(11, .medium)).foregroundStyle(Theme.dim.opacity(0.75)).lineLimit(1).contentTransition(.opacity)
+            let working = notch.activity != .idle
+            ZStack {
+                Circle().fill(Color.black.opacity(0.55))
+                Circle().strokeBorder(Theme.accent.opacity(working ? 0.7 : 0.25), lineWidth: 1)
+                ShuaFace(activity: notch.activity, level: notch.level, size: 19)
+            }
+            .frame(width: 40, height: 40)
+            .shadow(color: Theme.accent.opacity(working ? 0.5 : 0.15), radius: working ? 10 : 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Chats").font(Theme.font(20, .bold)).foregroundStyle(Theme.ink)
+                HStack(spacing: 5) {
+                    Circle().fill(dot).frame(width: 6, height: 6).shadow(color: dot.opacity(0.8), radius: 3)
+                    Text(status).font(Theme.font(11.5, .medium)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).contentTransition(.opacity)
+                }
             }
             .padding(.leading, 4)
             if notch.activity == .speaking || notch.activity == .listening { Bars(activity: notch.activity, level: notch.level, music: false).frame(width: 22, height: 14).transition(.opacity) }
@@ -104,6 +116,16 @@ struct ChatsPane: View {
         .animation(Theme.snappy, value: notch.activity)
     }
 
+    /// Green ready, blue listening, the accent while talking, amber while working: the same dot as the orb's chat.
+    private var dot: Color {
+        switch notch.activity {
+        case .idle: return Color(red: 0.3, green: 0.85, blue: 0.5)
+        case .listening: return Color(red: 0.4, green: 0.65, blue: 1)
+        case .speaking: return Theme.accent
+        default: return Color(red: 1, green: 0.75, blue: 0.3)
+        }
+    }
+
     private var status: String {
         switch notch.activity {
         case .listening: return notch.heard.isEmpty ? "Listening…" : notch.heard
@@ -127,9 +149,15 @@ struct ChatsPane: View {
                         .background { if listening { Circle().fill(Theme.glow) } else { Color.clear.glassCircle(interactive: true) } }
                 }
                 .buttonStyle(PressStyle()).help(listening ? "Done" : "Talk (or hold ⌃⌥)")
-                TextField("", text: $input, prompt: Text(prompt).foregroundStyle(.white.opacity(0.4)))
-                    .textFieldStyle(.plain).font(Theme.font(14)).foregroundStyle(Theme.ink).focused($typing)
-                    .onSubmit(send)
+                ZStack(alignment: .leading) {
+                    // Our own hint: macOS draws a field's prompt in its own faint grey, whatever colour it's given.
+                    if input.isEmpty {
+                        Text(prompt).font(Theme.font(14)).foregroundStyle(.white.opacity(0.45)).lineLimit(1).allowsHitTesting(false)
+                    }
+                    TextField("", text: $input)
+                        .textFieldStyle(.plain).font(Theme.font(14)).foregroundStyle(Theme.ink).focused($typing)
+                        .onSubmit(send)
+                }
                 if busy || notch.activity == .speaking {
                     Button(action: notch.stop) {
                         Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink).frame(width: 28, height: 28).glassCircle(tint: .red, interactive: true)
@@ -246,15 +274,26 @@ struct ChatBubble: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: item.onLock ? "lock.fill" : item.spoken ? "waveform" : "text.cursor").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
-                Text(item.asked).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.dim).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if item.looked { Image(systemName: "eye.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white.opacity(0.35)).help("Shua saw your screen") }
-                if let t = item.tier { TierTag(tier: t) }
-                Text(item.date, format: .dateTime.hour().minute()).font(Theme.font(10.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.35))
+            // What you said: a bubble on the right, as in any chat, with when and how underneath.
+            HStack(spacing: 0) {
+                Spacer(minLength: 80)
+                VStack(alignment: .trailing, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if item.onLock || item.spoken {
+                            Image(systemName: item.onLock ? "lock.fill" : "waveform").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
+                        }
+                        Text(item.asked).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+                    .bubble(mine: true)
+                    HStack(spacing: 6) {
+                        if item.looked { Image(systemName: "eye.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white.opacity(0.35)).help("Shua saw your screen") }
+                        if let t = item.tier { TierTag(tier: t) }
+                        Text(item.date, format: .dateTime.hour().minute()).font(Theme.font(10.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.35))
+                    }
+                    .padding(.trailing, 4)
+                }
             }
-            .padding(.horizontal, 4)
             if !item.steps.isEmpty { FlowSteps(steps: item.steps, active: nil) }
             if let sources = item.sources, !sources.isEmpty { SourceTrail(sources: sources) }
             if !item.reply.isEmpty {

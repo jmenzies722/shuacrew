@@ -1106,7 +1106,7 @@ struct TurnView: View {
                         .padding(.horizontal, 15).padding(.vertical, 12)
                         .bubble(mine: false)
                     if turn.done && turn.failed == nil && turn.confirm == nil && !m.locked {
-                        AnswerActions(reply: turn.reply, ask: ask).transition(.opacity)
+                        AnswerActions(reply: turn.reply, acted: AnswerActions.acted(turn.steps), ask: ask).transition(.opacity)
                     }
                 }
                 .transition(.liquid)
@@ -1138,10 +1138,25 @@ struct TurnView: View {
     }
 }
 
-/// Under a finished answer: copy it, or ask for it again shorter, longer or as steps, in one tap.
+/// Under a finished answer, only what's worth a tap: copy it; undo it if Shua changed something; and when the answer
+/// is a how-to, have Shua do it for you or point you through it on screen.
 struct AnswerActions: View {
     var reply: String
+    /// Shua did something (played music, worked in an app, moved files), not just answered.
+    var acted = false
     var ask: (String) -> Void
+
+    /// Steps that are only looking things up don't count as doing.
+    static func acted(_ steps: [String]) -> Bool {
+        steps.contains { s in !["Searching", "Reading", "Thinking", "Making a card", "Looking"].contains { s.hasPrefix($0) } }
+    }
+
+    /// The answer tells you how to do something on the Mac.
+    static func howTo(_ reply: String) -> Bool {
+        let t = reply.lowercased()
+        if t.range(of: #"(?m)^\s*(1\.|1\)|step 1)"#, options: .regularExpression) != nil { return true }
+        return ["click ", "open ", "go to ", "press ", "select ", "choose ", "tap "].filter { t.contains($0) }.count >= 2
+    }
     @State private var copied = false
     var body: some View {
         HStack(spacing: 6) {
@@ -1151,9 +1166,12 @@ struct AnswerActions: View {
                 withAnimation(Theme.snappy) { copied = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(Theme.snappy) { copied = false } }
             }
-            chip("Shorter", "arrow.down.right.and.arrow.up.left") { ask("Say that again, shorter.") }
-            chip("More detail", "text.append") { ask("Tell me more about that.") }
-            chip("As steps", "list.number") { ask("Give me that as steps.") }
+            if acted {
+                chip("Undo", "arrow.uturn.backward") { ask("Undo that.") }
+            } else if Self.howTo(reply) {
+                chip("Do it for me", "hand.tap.fill") { ask("Do that for me.") }
+                chip("Show me where", "hand.point.up.left.fill") { ask("Show me how to do that: point at each step on my screen and I'll click.") }
+            }
             Spacer(minLength: 0)
         }
         .padding(.leading, 4)

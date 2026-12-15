@@ -20,6 +20,12 @@ final class OrbHome: ObservableObject {
     private(set) weak var model: NotchModel?
     private var orbPanel: NSPanel?
     private var chatPanel: ChatPanel?
+    private var captionPanel: NSPanel?
+    /// What the caption beside the orb shows: your words live while you talk, then the final reading (Whisper's).
+    @Published var caption = ""
+    /// The caption's words are final (you stopped talking and this is what Shua is answering).
+    @Published var captionFinal = false
+    static let captionSize = CGSize(width: 400, height: 132)
     private var bag = Set<AnyCancellable>()
     private var snapshotRun: Bool { ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] != nil }
 
@@ -30,9 +36,11 @@ final class OrbHome: ObservableObject {
         p.setFrameOrigin(savedOrigin(for: p.frame.size))
         onRight = p.frame.midX > (p.screen ?? NSScreen.main)?.frame.midX ?? 0
         p.orderFrontRegardless()
+        watchVoice(model)
     }
 
     func stop() {
+        hideCaption()
         hideChat()
         orbPanel?.orderOut(nil)
     }
@@ -59,6 +67,7 @@ final class OrbHome: ObservableObject {
             NSAnimationContext.runAnimationGroup { $0.duration = 0.16; c.animator().alphaValue = 1 }
         }
         withAnimation(Theme.spring) { chatOpen = true }
+        hideCaption()
         if focus { c.makeKey() }
     }
 
@@ -82,6 +91,89 @@ final class OrbHome: ObservableObject {
         }
     }
 
+    // MARK: caption: see your words while you talk
+
+    private var watching = false
+    private var turnAtListen: UUID?
+    private var hideTimer: DispatchWorkItem?
+
+    /// With the notch quiet, the wave and your words show beside the orb: live while you talk (Apple's recognizer),
+    /// then the final reading Shua acts on (Whisper's, when it's installed) for a moment before it fades.
+    private func watchVoice(_ model: NotchModel) {
+        guard !watching else { return }
+        watching = true
+        model.$activity.removeDuplicates().receive(on: RunLoop.main).sink { [weak self, weak model] a in
+            guard let self, let model, Self.enabled else { return }
+            if a == .listening {
+                self.hideTimer?.cancel()
+                self.turnAtListen = model.turns.last?.id
+                self.caption = ""
+                self.captionFinal = false
+                if !self.chatOpen { self.showCaption() }
+            } else if self.captionPanel?.isVisible == true, !self.captionFinal {
+                // You stopped: wait a beat for the final reading to become the new question, show it, then fade.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak model] in
+                    guard let self, let model, model.activity != .listening else { return }
+                    if let t = model.turns.last, t.id != self.turnAtListen, !t.asked.isEmpty { self.caption = t.asked }
+                    if self.caption.isEmpty { self.hideCaption(); return }
+                    withAnimation(Theme.spring) { self.captionFinal = true }
+                    self.hideCaption(after: 2.6)
+                }
+            }
+        }.store(in: &bag)
+        model.$heard.receive(on: RunLoop.main).sink { [weak self, weak model] words in
+            guard let self, let model, model.activity == .listening, !words.isEmpty else { return }
+            self.caption = words
+        }.store(in: &bag)
+    }
+
+    func showCaption() {
+        guard let model else { return }
+        let c = captionPanel ?? makeCaptionPanel(model)
+        placeCaption(c)
+        if !c.isVisible {
+            c.alphaValue = 0
+            c.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.14; c.animator().alphaValue = 1 }
+        }
+    }
+
+    func hideCaption(after delay: Double = 0) {
+        hideTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let c = self?.captionPanel, c.isVisible else { return }
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; c.animator().alphaValue = 0 }, completionHandler: { c.orderOut(nil) })
+        }
+        hideTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func makeCaptionPanel(_ model: NotchModel) -> NSPanel {
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: Self.captionSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = true
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        p.sharingType = snapshotRun ? .readOnly : .none
+        let host = NSHostingView(rootView: OrbCaption(m: model, home: self).environment(\.colorScheme, .dark))
+        host.frame = NSRect(origin: .zero, size: Self.captionSize)
+        p.contentView = host
+        captionPanel = p
+        return p
+    }
+
+    /// Level with the orb, on the side towards the middle of the screen.
+    private func placeCaption(_ c: NSPanel) {
+        guard let orb = orbPanel?.frame, let screen = orbPanel?.screen ?? NSScreen.main else { return }
+        let v = screen.visibleFrame, s = Self.captionSize
+        let x = onRight ? orb.minX - s.width - 8 : orb.maxX + 8
+        let y = orb.midY - s.height / 2
+        c.setFrameOrigin(CGPoint(x: min(max(x, v.minX + 6), v.maxX - s.width - 6), y: min(max(y, v.minY + 6), v.maxY - s.height - 6)))
+    }
+
     // MARK: dragging
 
     private var grab: CGPoint?
@@ -92,6 +184,7 @@ final class OrbHome: ObservableObject {
         guard let grab else { return }
         p.setFrameOrigin(CGPoint(x: mouse.x - grab.x, y: mouse.y - grab.y))
         if chatOpen, let c = chatPanel { place(c) }
+        if let c = captionPanel, c.isVisible { placeCaption(c) }
     }
 
     func dragEnded() {
@@ -164,8 +257,8 @@ final class OrbHome: ObservableObject {
     }
 
     /// Snapshot runs only: the orb and its chat, as they are.
-    var windowNumbers: (orb: CGWindowID?, chat: CGWindowID?) {
-        (orbPanel.map { CGWindowID($0.windowNumber) }, chatPanel.map { CGWindowID($0.windowNumber) })
+    var windowNumbers: (orb: CGWindowID?, chat: CGWindowID?, caption: CGWindowID?) {
+        (orbPanel.map { CGWindowID($0.windowNumber) }, chatPanel.map { CGWindowID($0.windowNumber) }, captionPanel.map { CGWindowID($0.windowNumber) })
     }
 }
 
@@ -381,5 +474,46 @@ struct OrbChat: View {
             .onChange(of: m.turns.last?.confirm) { _, _ in withAnimation(Theme.spring) { proxy.scrollTo("end", anchor: .bottom) } }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
+    }
+}
+
+/// The caption beside the orb: a live wave and your words while you talk; when you stop, a tick and the exact words
+/// Shua is acting on. It never takes a click.
+struct OrbCaption: View {
+    @ObservedObject var m: NotchModel
+    @ObservedObject var home: OrbHome
+
+    var body: some View {
+        let listening = m.activity == .listening && !home.captionFinal
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                if listening {
+                    VoiceWaveView(tint: Color(red: 0.45, green: 0.7, blue: 1), active: true).transition(.opacity)
+                } else {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.accent)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(width: listening ? 58 : 24, height: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(listening ? "Listening" : "Heard").font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.45))
+                // Solid white words that ease from one reading to the next (no per-word fading, which flickered), the
+                // newest always in view: only the last 150 characters show.
+                Text(home.caption.isEmpty ? "Go ahead, I'm listening…" : String(home.caption.suffix(150)))
+                    .font(Theme.font(15, .medium))
+                    .foregroundStyle(.white.opacity(home.caption.isEmpty ? 0.45 : 1))
+                    .lineLimit(3).truncationMode(.head).fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.interpolate)
+                    .animation(.easeOut(duration: 0.18), value: home.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(red: 0.06, green: 0.065, blue: 0.085).opacity(0.95)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        .padding(10)
+        .animation(Theme.spring, value: listening)
+        .frame(width: OrbHome.captionSize.width, height: OrbHome.captionSize.height)
     }
 }
