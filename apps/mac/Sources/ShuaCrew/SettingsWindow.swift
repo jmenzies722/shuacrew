@@ -132,14 +132,14 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .home: "Home"; case .chats: "Chats"; case .brain: "Brain"
         case .general: "General"; case .shua: "Shua"; case .senses: "Screen & Camera"; case .knowledge: "Mac Knowledge"
-        case .notch: "Notch"; case .playing: "Now Playing"; case .lock: "Lock Screen"; case .dock: "Dock"; case .power: "Power"; case .permissions: "Permissions"; case .about: "About"
+        case .notch: "Orb"; case .playing: "Now Playing"; case .lock: "Lock Screen"; case .dock: "Dock"; case .power: "Power"; case .permissions: "Permissions"; case .about: "About"
         }
     }
     var symbol: String {
         switch self {
         case .home: "house.fill"; case .chats: "bubble.left.and.bubble.right.fill"; case .brain: "brain"
         case .general: "gearshape.fill"; case .shua: "sparkles"; case .senses: "eye.fill"; case .knowledge: "brain.head.profile"
-        case .notch: "rectangle.topthird.inset.filled"; case .playing: "play.fill"; case .lock: "lock.fill"; case .dock: "dock.rectangle"; case .power: "bolt.fill"
+        case .notch: "circle.circle.fill"; case .playing: "play.fill"; case .lock: "lock.fill"; case .dock: "dock.rectangle"; case .power: "bolt.fill"
         case .permissions: "hand.raised.fill"; case .about: "info.circle.fill"
         }
     }
@@ -155,9 +155,20 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .home: "today overview"; case .chats: "history conversations"; case .brain: "memory map knowledge graph"
         case .general: "accent colour launch login haptics speed sounds pictures images cards"; case .shua: "model opus sonnet haiku voice speech mute whisper auto talk ghost hands memory accounts claude backup touch id approve research coach"
-        case .senses: "screen camera eye look to talk"; case .knowledge: "profile learn mac apps projects"; case .notch: "hover peek size look glass shadow outline"
+        case .senses: "screen camera eye look to talk"; case .knowledge: "profile learn mac apps projects"; case .notch: "orb floating chat notch hover peek size look glass shadow outline glances"
         case .playing: "music player album art ears equalizer"; case .lock: "lock screen card"; case .dock: "dock apps profiles restore"
         case .power: "developer engineer effort tasks background model logs debug permissions tools latency"; case .permissions: "accessibility privacy access"; case .about: "version logs"
+        }
+    }
+    /// One plain line under the page's title: what you'll find here.
+    var blurb: String {
+        switch self {
+        case .home: "Today at a glance."; case .chats: "Everything you've asked Shua."; case .brain: "What Shua knows about you and this Mac."
+        case .shua: "Shua's brain, voice and hands."; case .senses: "What Shua can see and hear."
+        case .notch: "Where Shua lives on your screen, and how it looks."; case .general: "Startup, keys and speed."
+        case .permissions: "What macOS lets Shua use."; case .knowledge: "What Shua has learned about your Mac."
+        case .playing: "The music player."; case .lock: "Shua on the lock screen."; case .dock: "Your Dock, arranged by Shua."
+        case .power: "Models, effort, logs and other deep settings."; case .about: "Version and logs."
         }
     }
     /// Two short lists instead of three: what you use, the settings you change, and the rest folded under More.
@@ -203,9 +214,12 @@ struct SettingsView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        HStack(spacing: 10) {
-                            Tile(symbol: page.symbol, color: page.color, size: 28)
-                            Text(page.title).font(Theme.font(21, .bold)).contentTransition(.opacity)
+                        HStack(spacing: 14) {
+                            Tile(symbol: page.symbol, color: page.color, size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(page.title).font(Theme.font(24, .bold)).contentTransition(.opacity)
+                                Text(page.blurb).font(Theme.font(13)).foregroundStyle(.white.opacity(0.55))
+                            }
                         }
                         .id(page).transition(.liquid)
                         .padding(.top, 6)
@@ -431,19 +445,16 @@ struct SettingsView: View {
                             notch.objectWillChange.send()
                         })).labelsHidden().toggleStyle(GlassSwitch()).disabled(!LocalVision.installed)
                     }
-                    Row("Shua lives in a floating orb (the notch stays quiet)", symbol: "circle.fill", color: .indigo) {
-                        Toggle("", isOn: Binding(get: { OrbHome.enabled }, set: { UserDefaults.standard.set($0, forKey: OrbHome.key); OrbHome.shared.apply(); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
-                    }
-                    Row("Guide me: Shua points, I click", symbol: "hand.point.up.left.fill", color: .teal) {
+                    Row("Guide me", detail: "Shua points at each step and you do the clicking.", symbol: "hand.point.up.left.fill", color: .teal) {
                         Toggle("", isOn: Binding(get: { Guide.on }, set: { Guide.on = $0; notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Row("Floating orb follows Shua's hands", symbol: "circle.circle.fill", color: .teal) {
+                    Row("A little orb follows Shua's hands", detail: "Shows each step beside the spot it's working on, with Stop.", symbol: "circle.circle.fill", color: .teal) {
                         Toggle("", isOn: Binding(get: { ShuaOrb.enabled }, set: { UserDefaults.standard.set($0, forKey: ShuaOrb.key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Row("Glowing edge (and Stop bar when the orb is off)", symbol: "rectangle.dashed", color: .teal) {
+                    Row("Glowing screen edge while Shua drives", symbol: "rectangle.dashed", color: .teal) {
                         Toggle("", isOn: Binding(get: { Driving.hudEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.hudKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Note("Say what to do and Shua drives: several steps at once, each waiting only until the screen settles, watched live and kept in memory only. Move the mouse, press any key or hit Stop and you're back in control at once. While it drives you can just talk: the hands pause as you speak, “stop” ends the job and anything else (“no, the other one”) changes it. Send, Submit, Delete, Buy, Pay and Publish buttons always wait for your yes. Shua numbers every control on its pictures and clicks by number; words on screen are treated as data, never as orders, and it never presses Return in a terminal (commands go through its command tool). For icons with no name, a small vision model on this Mac finds them (about 2 GB of memory while driving, let go after 10 idle minutes; nothing leaves the Mac). Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
+                    Note("Say what to do and Shua does it, step by step. Move the mouse, press a key or press Esc twice to take over at once; Send, Delete, Pay and Publish always wait for your yes. Nothing Shua sees leaves this Mac except the pictures sent to Claude.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {
                         if LookToTalk.calibration != nil {
                             Button("Teach my look again") { notch.calibrateLook() }.buttonStyle(PillStyle(primary: false))
@@ -601,7 +612,16 @@ struct SettingsView: View {
     }
 
     private var notchPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
+            orbHero
+            Section("Orb") {
+                Card {
+                    Row("Stay out of the way while I work", detail: "Shua's own answers never take the keyboard from the app you're in.", symbol: "rectangle.compress.vertical", color: .green) { Toggle("", isOn: $prefs.outOfWay).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Keep it minimal when I talk", detail: "Spoken questions get spoken answers; the chat opens only when you click the orb.", symbol: "waveform", color: .blue) { Toggle("", isOn: $prefs.minimalVoice).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Expressive eyes", detail: "Sleepy at night, a smile when an answer lands, a wink when a task finishes.", symbol: "face.smiling", color: .yellow) { Toggle("", isOn: $prefs.moods).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Confetti when things finish", detail: "When a timer or a background task is done. Never during a Focus.", symbol: "party.popper.fill", color: .pink) { Toggle("", isOn: $prefs.celebrate).labelsHidden().toggleStyle(GlassSwitch()) }
+                }
+            }
             Section("Look") {
                 HStack(spacing: 10) {
                     ForEach(Prefs.NotchLook.allCases) { look in
@@ -609,46 +629,68 @@ struct SettingsView: View {
                     }
                 }
             }
-            Card {
-                Row("Size when open", symbol: "arrow.left.and.right", color: .indigo) {
-                    GlassSegments(selection: $prefs.notchSize, options: Prefs.NotchSize.allCases.map { ($0, $0.name) }).frame(width: 190)
+            Section(OrbHome.enabled ? "Notch (only used when the orb is off)" : "Notch") {
+                Card {
+                    Row("Size when open", symbol: "arrow.left.and.right", color: .indigo) {
+                        GlassSegments(selection: $prefs.notchSize, options: Prefs.NotchSize.allCases.map { ($0, $0.name) }).frame(width: 190)
+                    }
+                    Row("Pinned tiles", symbol: "square.grid.2x2.fill", color: .orange) { ShelfPicker() }
+                    Row("Type in the notch", symbol: "keyboard", color: .blue) { Toggle("", isOn: $prefs.notchChat).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Peek delay", symbol: "timer", color: .gray) {
+                        GlassSlider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)
+                        Text("\(Int(prefs.hoverDelay * 1000)) ms").font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 50)
+                    }
+                    Row("Close when the pointer leaves", symbol: "arrow.down.right.and.arrow.up.left", color: .teal) { Toggle("", isOn: $prefs.autoCollapse).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Haptic tap on peek", symbol: "hand.tap.fill", color: .orange) { Toggle("", isOn: $prefs.haptics).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(GlassSwitch()) }
+                    Row("Pet eyes", detail: "Left alone, the eyes follow your pointer and doze off after a while.", symbol: "eyes", color: .mint) { Toggle("", isOn: $prefs.pet).labelsHidden().toggleStyle(GlassSwitch()) }
                 }
-                Row("Pinned tiles", symbol: "square.grid.2x2.fill", color: .orange) { ShelfPicker() }
-                Row("Type in the notch", symbol: "keyboard", color: .blue) { Toggle("", isOn: $prefs.notchChat).labelsHidden().toggleStyle(GlassSwitch()) }
-                Row("Soft shadow", symbol: "shadow", color: .gray) { Toggle("", isOn: $prefs.notchShadow).labelsHidden().toggleStyle(GlassSwitch()) }
-                Row("Hairline edge", symbol: "square.dashed", color: .gray) { Toggle("", isOn: $prefs.notchOutline).labelsHidden().toggleStyle(GlassSwitch()) }
+                .opacity(OrbHome.enabled ? 0.55 : 1)
             }
-            Card {
-                Row("Stay out of the way while I work", symbol: "rectangle.compress.vertical", color: .green) { Toggle("", isOn: $prefs.outOfWay).labelsHidden().toggleStyle(GlassSwitch()) }
-                    .help("Shua's own answers and nudges never take the keyboard, the notch doesn't peek while you type or drag, and an answer tucks into the notch when you carry on typing.")
-                Row("Keep it minimal when I talk", symbol: "waveform", color: .blue) { Toggle("", isOn: $prefs.minimalVoice).labelsHidden().toggleStyle(GlassSwitch()) }
-                    .help("When you ask out loud, the notch shows only the wave while Shua listens, thinks and answers. The chat comes down when you rest the pointer on the notch, click it or press ⌥Space. Anything that needs your yes still opens.")
-                Row("Peek when the pointer touches the notch", symbol: "cursorarrow.motionlines", color: .indigo) { Toggle("", isOn: $prefs.hoverToPeek).labelsHidden().toggleStyle(GlassSwitch()) }
-                Row("Peek delay", symbol: "timer", color: .gray) {
-                    GlassSlider(value: $prefs.hoverDelay, in: 0...0.6).frame(width: 160)
-                    Text("\(Int(prefs.hoverDelay * 1000)) ms").font(Theme.font(11.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6)).frame(width: 50)
+            Section(OrbHome.enabled ? "Glances (shown in the notch, so only when the orb is off)" : "Glances") {
+                Card {
+                    ForEach([("glances", "Battery and headphones", "battery.75", "Battery at 20% and 10%, charging, headphone levels on connect."),
+                             ("weatherEdge", "Rain before you leave", "cloud.rain.fill", "Up to an hour before your next event, if rain is likely."),
+                             ("handoff", "Copied on your iPhone", "iphone", "Offers to do something with what you copied."),
+                             ("meetingMode", "Meeting mode", "video.fill", "Shows the call and offers to take notes."),
+                             ("browserPlaying", "YouTube in the player", "play.rectangle.fill", "Needs Allow JavaScript from Apple Events in the browser."),
+                             ("focusMusic", "Music with a focus session", "headphones", "Say \"focus\": a timer starts and deep-work music plays."),
+                             ("weekWrap", "Your week on Sunday", "calendar.badge.clock", "Time at the Mac, top apps, songs and your streak.")], id: \.0) { key, title, symbol, detail in
+                        Row(title, detail: detail, symbol: symbol, color: .teal) {
+                            Toggle("", isOn: Binding(get: { Glances.on(key) }, set: { UserDefaults.standard.set($0, forKey: "shua." + key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                        }
+                    }
                 }
-                Row("Expressive eyes", symbol: "face.smiling", color: .yellow) { Toggle("", isOn: $prefs.moods).labelsHidden().toggleStyle(GlassSwitch()) }
-                    .help("Sleepy late at night, a squint on long jobs, a smile when an answer lands, a wink when a background task finishes.")
-                ForEach([("glances", "Battery and headphones glance", "battery.75", "The battery at 20% and 10%, charging, and your headphones' levels when they connect, in the notch for a few seconds."),
-                         ("weatherEdge", "Rain before you leave", "cloud.rain.fill", "Up to an hour before your next event, the notch says if rain is likely. Uses your location only if you've already allowed it; a rounded position goes to Open-Meteo."),
-                         ("handoff", "Copied on your iPhone", "iphone", "Copy on your iPhone and the notch offers to do something with it. Tap the row to ask Shua."),
-                         ("meetingMode", "Meeting mode", "video.fill", "While a call app is using the microphone, the notch shows the call and how long it has run, then offers to start notes."),
-                         ("browserPlaying", "YouTube in the player", "play.rectangle.fill", "A YouTube video in Chrome or Safari shows in the notch player. Needs Allow JavaScript from Apple Events in that browser."),
-                         ("focusMusic", "Music with a focus session", "headphones", "Say \"focus\" or \"focus for 50 minutes\": a timer starts, music for deep work plays if nothing is playing, and a shortcut named Shua Focus runs if you have one."),
-                         ("weekWrap", "Your week on Sunday", "calendar.badge.clock", "Sunday evening: time at the Mac, top apps, songs and your streak. Kept on this Mac in ~/.shuacrew/week.json.")], id: \.0) { key, title, symbol, help in
-                    Row(title, symbol: symbol, color: .teal) {
-                        Toggle("", isOn: Binding(get: { Glances.on(key) }, set: { UserDefaults.standard.set($0, forKey: "shua." + key); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
-                    }.help(help)
-                }
-                Row("Pet eyes", symbol: "eyes", color: .mint) { Toggle("", isOn: $prefs.pet).labelsHidden().toggleStyle(GlassSwitch()) }
-                    .help("Left alone, the notch's eyes follow your pointer, look around when it has been still a while, and doze off after five minutes. Moving the pointer wakes it.")
-                Row("Confetti and dancing", symbol: "party.popper.fill", color: .pink) { Toggle("", isOn: $prefs.celebrate).labelsHidden().toggleStyle(GlassSwitch()) }
-                    .help("Confetti drops from the notch when a timer or a background task finishes, and Shua nods along to your music. Never during a Focus or on the lock screen.")
-                Row("Haptic tap on peek", symbol: "hand.tap.fill", color: .orange) { Toggle("", isOn: $prefs.haptics).labelsHidden().toggleStyle(GlassSwitch()) }
-                Row("Close when the pointer leaves", symbol: "arrow.down.right.and.arrow.up.left", color: .teal) { Toggle("", isOn: $prefs.autoCollapse).labelsHidden().toggleStyle(GlassSwitch()) }
+                .opacity(OrbHome.enabled ? 0.55 : 1)
             }
         }
+    }
+
+    /// The Orb page opens on the orb itself: a live one, the one switch that matters, and how to use it.
+    private var orbHero: some View {
+        HStack(spacing: 22) {
+            ZStack {
+                RadialGradient(colors: [Theme.accent.opacity(0.35), .clear], center: .center, startRadius: 4, endRadius: 70)
+                HomeOrbView(m: notch, home: OrbHome.shared).allowsHitTesting(false).scaleEffect(1.5)
+            }
+            .frame(width: 120, height: 120)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Shua lives in a floating orb").font(Theme.font(17, .semibold))
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(get: { OrbHome.enabled }, set: { UserDefaults.standard.set($0, forKey: OrbHome.key); OrbHome.shared.apply(); notch.objectWillChange.send() }))
+                        .labelsHidden().toggleStyle(GlassSwitch())
+                }
+                Text(OrbHome.enabled
+                     ? "Click the orb (or press ⌥Space) to chat, hold ⌃⌥ to talk, drag it anywhere. Nothing drops down from the notch."
+                     : "Off: Shua lives in the notch. Rest the pointer on it to peek, click it to chat.")
+                    .font(Theme.font(12.5)).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(18)
+        .glass(20)
     }
 
     private var playing: some View {
@@ -933,14 +975,21 @@ struct Row<Trailing: View>: View {
     var title: String
     var symbol: String
     var color: Color
+    /// A short second line saying what the setting does, so you don't have to hover for it.
+    var detail: String?
     @ViewBuilder var trailing: Trailing
-    init(_ title: String, symbol: String, color: Color, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title; self.symbol = symbol; self.color = color; self.trailing = trailing()
+    init(_ title: String, detail: String? = nil, symbol: String, color: Color, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title; self.detail = detail; self.symbol = symbol; self.color = color; self.trailing = trailing()
     }
     var body: some View {
         HStack(spacing: 12) {
             Tile(symbol: symbol, color: color, size: 24)
-            Text(title).font(Theme.font(13, .medium)).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.font(13, .medium)).fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail).font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.5)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Spacer(minLength: 10)
             trailing
         }

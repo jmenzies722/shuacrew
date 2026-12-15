@@ -415,3 +415,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   windows are `sharingType = .none` outside snapshot runs. Design run writes `notch-home-{orb,chat,chat-empty}.png`.
   App window: Home's eight shortcut tiles became one "Ask Shua anything" bar (opens the orb chat); the Chats page
   dropped its idea chips. `SHUACREW_SNAPSHOT_SETTINGS=1` only runs when DESIGN isn't also set.
+- Settings redesign (2026-12-15): each page's header is a 40 pt tile, a 24 pt title and `SettingsPage.blurb` (one plain
+  line). `Row` takes an optional `detail:` second line (use it instead of `.help` for anything that needs explaining).
+  The Notch page is now "Orb" (`case .notch` kept for links/search): a live orb hero with the `shua.orbHome` switch,
+  Orb rows, Look, then the notch-only rows and Glances (dimmed with a "only used when the orb is off" header while
+  the orb is on). The orb switch left the Hands section; the Hands note is two sentences.
