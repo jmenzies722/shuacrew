@@ -25,6 +25,9 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     private var recorder: SpeechRecorder?
     private var words = ""
     private var lastChange = Date()
+    /// Whisper's reading started during the pause, before the turn ended: if nothing more was said after it began,
+    /// it's the final words and the second of waiting for Whisper is already spent.
+    private var draft: (task: Task<String?, Never>, at: Date)?
     private var silenceTimer: Timer?
     private(set) var listening = false
     /// Push-to-talk: while the keys are held, silence never ends the turn; letting go does.
@@ -85,6 +88,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
         self.request = request
         words = ""
+        draft = nil
         lastChange = Date(); lastLoud = .distantPast; loudPeak = 0
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -127,7 +131,8 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
                 // Apple's live words lag and miss quiet ones: while your voice is still clearly there the turn stays
                 // open (up to 1.5 s more), so the end of a sentence isn't cut off before Whisper reads it.
                 let voiced = Date().timeIntervalSince(self.lastLoud) < 0.6
-                if (!self.words.isEmpty && quiet > 1.1 && (!voiced || quiet > 2.6)) || (self.words.isEmpty && quiet > self.patience) { self.finish() }
+                if (!self.words.isEmpty && quiet > 1.1 && (!voiced || quiet > 2.6)) || (self.words.isEmpty && quiet > self.patience) { self.finish(); return }
+                self.startDraft(quiet: quiet, voiced: voiced)
             }
         }
     }
@@ -150,13 +155,31 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         // Apple's recognizer doubles as the voice detector: nothing heard means nothing said (Whisper would invent a
         // "Thank you." from room noise). Otherwise Whisper's more accurate reading of the same audio wins.
         // An instant command (volume, music, a timer…) is already understood: it doesn't wait a second for Whisper.
-        guard !heard.isEmpty, Whisper.enabled, Whisper.shared.ready, !isInstant(heard) else { onFinished?(heard); return }
+        let early = draft.flatMap { usable($0.at) ? $0.task : nil }
+        draft = nil
+        guard !heard.isEmpty, Whisper.enabled, Whisper.shared.ready, !isInstant(heard) else { early?.cancel(); onFinished?(heard); return }
         Task { @MainActor in
-            let better = await Whisper.shared.transcribe(audio)
+            let better: String?
+            if let early { better = await early.value; Log.line("whisper: used the reading started in the pause") }
+            else { better = await Whisper.shared.transcribe(audio) }
             if let better, better != heard { self.onWords?(better) }
             self.onFinished?(better ?? heard)
         }
     }
+
+    /// Half a second of quiet after words: start Whisper on what's been said so far. If you carry on, it's dropped
+    /// and the next pause starts another.
+    private func startDraft(quiet: TimeInterval, voiced: Bool) {
+        guard !held, !words.isEmpty, quiet > 0.45, !voiced, Whisper.enabled, Whisper.shared.ready, !isInstant(words),
+              let audio = recorder?.audio else { return }
+        if let draft, usable(draft.at) { return }
+        draft?.task.cancel()
+        let at = Date()
+        draft = (Task { @MainActor in await Whisper.shared.transcribe(audio) }, at)
+    }
+
+    /// A reading started at `at` is the whole of what you said when no new words and no voice came after it began.
+    private func usable(_ at: Date) -> Bool { lastChange <= at && lastLoud <= at }
 
     /// True when what was heard can run without the brain (set by the notch).
     var isInstant: (String) -> Bool = { _ in false }
@@ -185,6 +208,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         engine.stop()
         task?.cancel(); task = nil; request = nil
         recorder = nil
+        draft?.task.cancel(); draft = nil
         onLevel?(0)
     }
 

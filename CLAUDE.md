@@ -328,3 +328,20 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `SHUACREW_SNAPSHOT_STOP=drive` (with DESIGN) = HUD picture + live-eyes timings; `SHUACREW_SNAPSHOT_SETTINGS=1` =
   only the app window's pages. Sidebar is now Home/Chats/Brain, Settings (Shua, Screen & Camera, Notch, General,
   Permissions) and a folded More; Home shows four tips; finished answers drop research step chips when sources show.
+
+## Local eyes and talking while driving (2026-12-15, branch feat/local-eyes)
+- `ScreenText` (Vision OCR on the live frame, on this Mac: fast ~110 ms, accurate ~360-540 ms at 1568 px) +
+  `ShuaCrewCore/TextFind` (words matched along screen rows across OCR pieces, each word's own box; tested).
+- `do` steps: `{do:'wait', for:text, ms}` watches the screen until the text shows (fast/careful reads alternate; app
+  control names from round 3); any step may carry `expect` (+`expect_ms`, default 3000): missing → the batch stops there.
+- Click/mark by label: control name first; if none or only a partial name ("Sable" for "Sable File"), the exact words
+  read off the screen are clicked via the x/y path (ClickCheck + RiskyControl still apply), "(found by reading the screen)".
+- Talk while driving (`shua.driveEars`, Settings → Shua → Hands, default on): the ears open in barge mode while
+  `Driving.active`; your voice → `Driving.hold()` (hands pause between steps, HUD "Listening…", 20 s cap); then
+  stop/steer → `Driving.abort` (batch ends before its next step) and `ask` steers the running job; noise, echo or a
+  yes/no → `release()`.
+- Voice: Whisper starts reading during the pause (0.45 s quiet, no voice) and the result is used when nothing was said
+  after it began ("whisper: used the reading started in the pause"), saving ~1 s per spoken turn (not yet measured live).
+- Testing staged copies: launch with `open -n --env …`, never the bare binary from a shell (TCC kills it on speech
+  access: the shell is the responsible process). `SHUACREW_SNAPSHOT_STOP=drive` (+`SHUACREW_CLICK_DRY=1`) rehearses
+  OCR, wait-for, expect, dry click-by-text and talk-while-driving; kill the staged copy by path afterwards.

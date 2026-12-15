@@ -418,10 +418,13 @@ struct SettingsView: View {
                     Row("Live eyes while driving", symbol: "eye.circle.fill", color: .teal) {
                         Toggle("", isOn: Binding(get: { Driving.liveEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.liveKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
+                    Row("Talk to Shua while it drives", symbol: "waveform.badge.mic", color: .teal) {
+                        Toggle("", isOn: Binding(get: { Driving.earsEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.earsKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
                     Row("Glowing edge and Stop bar while driving", symbol: "rectangle.dashed", color: .teal) {
                         Toggle("", isOn: Binding(get: { Driving.hudEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.hudKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Note("Say what to do and Shua drives: several steps at once, each waiting only until the screen settles, watched live and kept in memory only. Move the mouse, press any key or hit Stop and you're back in control at once. Send, Submit, Delete, Buy, Pay and Publish buttons always wait for your yes. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
+                    Note("Say what to do and Shua drives: several steps at once, each waiting only until the screen settles, watched live and kept in memory only. Move the mouse, press any key or hit Stop and you're back in control at once. While it drives you can just talk: the hands pause as you speak, “stop” ends the job and anything else (“no, the other one”) changes it. Send, Submit, Delete, Buy, Pay and Publish buttons always wait for your yes. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {
                         if LookToTalk.calibration != nil {
                             Button("Teach my look again") { notch.calibrateLook() }.buttonStyle(PillStyle(primary: false))

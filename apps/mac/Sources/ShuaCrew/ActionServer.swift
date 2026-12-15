@@ -175,7 +175,7 @@ final class ActionServer {
             await Driving.shared.begin((a["label"] as? String).map { "Clicking \($0)" } ?? "Clicking", on: screen)
             return await click(a)
         case "do": return await drive(a)
-        case "mark": return mark(a)
+        case "mark": return await mark(a)
         case "hands": // the brain is about to click or type some other way (AppleScript)
             await GhostHands.shared.clearTheWay()
             return ["ok": true, "message": "Clear."]
@@ -342,34 +342,68 @@ final class ActionServer {
             return ["ok": false, "message": "Shua needs Screen Recording: System Settings → Privacy & Security → Screen & System Audio Recording → turn on ShuaCrew."]
         }
         let screen = self.screen
-        // Driving: the newest frame from the live stream is already here (no capture, no wait).
-        if let live = Driving.shared.frame(), let liveScreen = Driving.shared.live.screen, liveScreen == screen {
-            guard let jpeg = await Task.detached(operation: { NSBitmapImageRep(cgImage: live).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) }).value else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
-            let w = Double(live.width), h = Double(live.height)
-            lastLook = (screen, w, h)
-            return ["ok": true, "image": jpeg.base64EncodedString(), "summary": wanted ? summary(on: screen, width: w, height: h) : "", "live": true]
+        let grabbed: (image: CGImage, live: Bool)
+        do { grabbed = try await frameNow() } catch { return ["ok": false, "message": "Couldn't capture the screen: \(error.localizedDescription)"] }
+        let image = grabbed.image
+        // Encoded off the main thread: a full-screen JPEG is tens of milliseconds the notch would otherwise wait.
+        guard let jpeg = await Task.detached(operation: { NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) }).value else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
+        let w = Double(image.width), h = Double(image.height)
+        lastLook = (screen, w, h)
+        var out: [String: Any] = ["ok": true, "image": jpeg.base64EncodedString(), "summary": wanted ? summary(on: screen, width: w, height: h) : ""]
+        if grabbed.live { out["live"] = true }
+        return out
+    }
+
+    struct CaptureFailed: LocalizedError { let errorDescription: String? }
+    /// The screen as it is now, 1568 px on its long side: while driving, the live stream's newest frame (no capture,
+    /// no wait); otherwise one fresh capture. Shua's own windows are never in it.
+    private func frameNow() async throws -> (image: CGImage, live: Bool) {
+        let screen = self.screen
+        if let live = Driving.shared.frame(), let liveScreen = Driving.shared.live.screen, liveScreen == screen { return (live, true) }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        guard let display = content.displays.first(where: { $0.displayID == number }) ?? content.displays.first else { throw CaptureFailed(errorDescription: "no display") }
+        let mine = Set(ownWindows())
+        let skip = content.windows.filter { mine.contains(Int($0.windowID)) }
+        let longest = 1568.0
+        let scale = min(1, longest / Double(max(display.width, display.height)))
+        let config = SCStreamConfiguration()
+        config.width = Int(Double(display.width) * scale)
+        config.height = Int(Double(display.height) * scale)
+        config.showsCursor = true
+        return (try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: skip), configuration: config), false)
+    }
+
+    /// Is `want` on screen now? A control the front app names (checked when `names`: it walks the app's tree on the
+    /// main thread), or words read off the screen on this Mac.
+    private func onScreen(_ want: String, accurate: Bool, names: Bool) async -> Bool {
+        if names, AXIsProcessTrusted(), let found = SparkPress.find(want), TextFind.contains(want, in: [found.name]) { return true }
+        guard ScreenAccess.granted(), let image = try? await frameNow().image else { return false }
+        return await ScreenText.find(want, in: image, accurate: accurate) != nil
+    }
+
+    /// Watch for `want` to appear, up to `limit` ms: fast reads while waiting, one careful read at the end.
+    private func waitFor(_ want: String, ms limit: Int) async -> (found: Bool, ms: Int) {
+        let started = Date()
+        var round = 0
+        while true {
+            let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+            let last = elapsed >= limit
+            // Fast reads catch big text in ~130 ms; every other round is a careful read (~0.5 s) for small type the
+            // fast one misreads. The app's own control names (a slower main-thread walk) only from the third round, and last.
+            if await onScreen(want, accurate: last || round % 2 == 1, names: round == 2 || last) { return (true, Int(Date().timeIntervalSince(started) * 1000)) }
+            if last || GhostHands.shared.refusing || Driving.shared.aborting { return (false, elapsed) }
+            round += 1
+            try? await Task.sleep(for: .milliseconds(80))
         }
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-            guard let display = content.displays.first(where: { $0.displayID == number }) ?? content.displays.first else { return ["ok": false, "message": "No display."] }
-            let mine = Set(ownWindows())
-            let skip = content.windows.filter { mine.contains(Int($0.windowID)) }
-            let longest = 1568.0
-            let scale = min(1, longest / Double(max(display.width, display.height)))
-            let config = SCStreamConfiguration()
-            config.width = Int(Double(display.width) * scale)
-            config.height = Int(Double(display.height) * scale)
-            config.showsCursor = true
-            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: skip), configuration: config)
-            // Encoded off the main thread: a full-screen JPEG is tens of milliseconds the notch would otherwise wait.
-            guard let jpeg = await Task.detached(operation: { NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) }).value else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
-            let w = Double(image.width), h = Double(image.height)
-            lastLook = (screen, w, h)
-            return ["ok": true, "image": jpeg.base64EncodedString(), "summary": wanted ? summary(on: screen, width: w, height: h) : ""]
-        } catch {
-            return ["ok": false, "message": "Couldn't capture the screen: \(error.localizedDescription)"]
-        }
+    }
+
+    /// Where `label` is written on screen, in the current picture's pixels, for apps that don't name their controls.
+    private func textSpot(_ label: String) async -> (x: Double, y: Double, width: Double, height: Double, line: String, box: CGRect)? {
+        guard ScreenAccess.granted(), let image = try? await frameNow().image else { return nil }
+        guard let hit = await ScreenText.find(label, in: image, accurate: true) else { return nil }
+        let w = Double(image.width), h = Double(image.height)
+        return (hit.box.midX * w, hit.box.midY * h, w, h, hit.line, hit.box)
     }
 
     private func summary(on screen: NSScreen, width: Double, height: Double) -> String {
@@ -398,7 +432,24 @@ final class ActionServer {
         let force = a["force"] as? Bool ?? false
         if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, a["x"] == nil {
             guard AXIsProcessTrusted() else { SparkHands.askForAccess(); return ["ok": false, "message": "Shua needs Accessibility access to click: Privacy & Security → Accessibility → ShuaCrew."] }
-            guard let found = SparkPress.find(label) else { return ["ok": false, "message": "Couldn't find “\(label)” on screen. Look first, then click by x/y."] }
+            let named = SparkPress.find(label)
+            // The app names no such control (a web page, an Electron app), or only part of it ("Sable" for "Sable
+            // File"): read the screen and click the exact words if they're written there.
+            if named == nil || !TextFind.contains(label, in: [named!.name]) {
+                if let spot = await textSpot(label) {
+                    if let risky = RiskyControl.slipped(asked: label, found: spot.line) { return Self.riskyRefusal(risky) }
+                    let saved = lastLook
+                    lastLook = (screen, spot.width, spot.height)
+                    var byText = a
+                    byText["x"] = spot.x; byText["y"] = spot.y; byText["label"] = label
+                    var r = await click(byText)
+                    lastLook = saved
+                    if r["ok"] as? Bool == true, let m = r["message"] as? String { r["message"] = m + " (found by reading the screen)" }
+                    Log.line("click by text: \(label.prefix(40)) → \(r["ok"] as? Bool == true ? "ok" : "refused")")
+                    return r
+                }
+            }
+            guard let found = named else { return ["ok": false, "message": "Couldn't find “\(label)” on screen, by name or by reading it. Look first, then click by x/y."] }
             if let risky = RiskyControl.slipped(asked: label, found: found.name) { return Self.riskyRefusal(risky) }
             let before = ClickCheck.state(at: found.center)
             let pressed = await GhostHands.shared.act(at: found.center, found.name, target: ClickCheck.frame(of: found.element)) { () -> Bool in
@@ -462,14 +513,25 @@ final class ActionServer {
         let started = Date()
         var lines: [String] = []
         var ok = true
+        Driving.shared.clearAbort()
         for (i, step) in steps.enumerated() {
+            // You're talking: wait to hear whether it's for the hands.
+            await Driving.shared.waitIfHeld()
+            if let why = Driving.shared.takeAbort() { lines.append("Step \(i + 1)+: not run, \(why)."); ok = false; break }
             if GhostHands.shared.refusing { lines.append("Step \(i + 1)+: not run, the owner took over."); ok = false; break }
             var args: [String: Any] = [:]
             for (k, v) in step.args { args[k] = Double(v).map { $0 as Any } ?? v }
             if let b = step.args["double"] { args["double"] = b == "1" || b == "true" }
             if let b = step.args["right"] { args["right"] = b == "1" || b == "true" }
-            let r: [String: Any]
+            var r: [String: Any]
             switch step.kind {
+            case .wait where !(step.args["for"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty:
+                // Wait for something to appear (a page to load, a dialog, a reply), watching the screen, not a clock.
+                let want = step.args["for"]!.trimmingCharacters(in: .whitespaces)
+                await Driving.shared.begin("Waiting for “\(want)”", on: screen)
+                let limit = min(20_000, max(500, Int(Double(step.args["ms"] ?? "") ?? 8000)))
+                let w = await waitFor(want, ms: limit)
+                r = w.found ? ["ok": true, "message": "“\(want)” is on screen (\(w.ms) ms)"] : ["ok": false, "message": "“\(want)” didn't appear within \(String(format: "%.1f", Double(limit) / 1000)) s"]
             case .wait:
                 let ms = min(5000, max(50, Int(Double(step.args["ms"] ?? "") ?? 500)))
                 try? await Task.sleep(for: .milliseconds(ms))
@@ -482,6 +544,12 @@ final class ActionServer {
                 r = await act(step.kind.rawValue, args)
             }
             let settled = step.kind == .wait ? (moved: false, ms: 0) : await Driving.shared.settle()
+            // The step says what should be on screen after it: checked here, so a wrong turn stops the batch at once.
+            if r["ok"] as? Bool != false, let want = step.args["expect"]?.trimmingCharacters(in: .whitespaces), !want.isEmpty {
+                let w = await waitFor(want, ms: min(10_000, max(300, Int(Double(step.args["expect_ms"] ?? "") ?? 3000))))
+                if w.found { r["message"] = "\((r["message"] as? String) ?? "done"); checked: “\(want)” is on screen" }
+                else { r = ["ok": false, "message": "\((r["message"] as? String) ?? "done"), but “\(want)” isn't on screen afterwards"] }
+            }
             let message = (r["message"] as? String) ?? (r["ok"] as? Bool == false ? "failed" : "done")
             lines.append("\(i + 1). \(step.kind.rawValue)\(step.args["label"].map { " “\($0)”" } ?? ""): \(message)\(settled.ms > 0 ? " (settled in \(settled.ms) ms\(settled.moved ? "" : ", screen didn't move"))" : "")")
             if r["ok"] as? Bool == false {
@@ -493,12 +561,12 @@ final class ActionServer {
         let seen = await look(summary: a["summary"] as? Bool ?? true)
         var out: [String: Any] = ["ok": true, "message": (ok ? "All steps ran" : "Not all steps ran") + " in \(String(format: "%.1f", Date().timeIntervalSince(started))) s.\n" + lines.joined(separator: "\n")]
         if seen["ok"] as? Bool == true { out["image"] = seen["image"]; out["summary"] = seen["summary"] }
-        Log.line("do: \(steps.count) steps, \(ok ? "all ran" : "stopped"), \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        Log.line("do: \(steps.count) steps, \(ok ? "all ran" : "stopped"), \(Int(Date().timeIntervalSince(started) * 1000)) ms\(ok ? "" : " · " + (lines.last(where: { !$0.hasPrefix("Stopped here") }) ?? "").prefix(160))")
         return out
     }
 
     /// `mark`: draw on the screen to show the owner something. Nothing is clicked.
-    private func mark(_ a: [String: Any]) -> [String: Any] {
+    private func mark(_ a: [String: Any]) async -> [String: Any] {
         if (a["op"] as? String) == "clear" { Marks.shared.clear(); return ["ok": true, "message": "Cleared."] }
         let raw = a["marks"] as? [[String: Any]] ?? [a]
         var marks: [Marks.Mark] = []
@@ -508,7 +576,15 @@ final class ActionServer {
             let text = m["text"] as? String
             var rect: CGRect?
             if let label = (m["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, m["x"] == nil, AXIsProcessTrusted() {
-                if let found = SparkPress.find(label) {
+                let named = SparkPress.find(label)
+                if let found = named, TextFind.contains(label, in: [found.name]) {
+                    rect = ClickCheck.frame(of: found.element) ?? CGRect(x: found.center.x - 30, y: found.center.y - 14, width: 60, height: 28)
+                } else if let spot = await textSpot(label) {
+                    // Written on screen but not a named control: mark the words themselves.
+                    let tl = SparkHands.eventPoint(x: spot.box.minX, y: spot.box.minY, on: screen)
+                    let br = SparkHands.eventPoint(x: spot.box.maxX, y: spot.box.maxY, on: screen)
+                    rect = CGRect(x: tl.x, y: tl.y, width: br.x - tl.x, height: br.y - tl.y).insetBy(dx: -6, dy: -4)
+                } else if let found = named {
                     rect = ClickCheck.frame(of: found.element) ?? CGRect(x: found.center.x - 30, y: found.center.y - 14, width: 60, height: 28)
                 } else { missing.append(label) }
             } else if let x = Self.number(m["x"]), let y = Self.number(m["y"]), let look = lastLook {

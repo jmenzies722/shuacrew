@@ -198,7 +198,7 @@ enum Snapshots {
 
     /// Driving: the HUD, the glowing edge and marks as they look mid-task, plus live eyes measured (start time, frame
     /// size, how long a still screen takes to count as settled, a look straight from the stream). Nothing is clicked.
-    private static func driveRehearsal(_ base: String) async {
+    private static func driveRehearsal(_ notch: NotchController, _ base: String) async {
         let pause = { (ms: Int) async in try? await Task.sleep(for: .milliseconds(ms)) }
         let windows = await Driving.shared.demo()
         await pause(500)
@@ -219,6 +219,39 @@ enum Snapshots {
             await pause(400)
             Log.line("drive rehearsal: marks drawn")
         }
+        // Local eyes: read the screen on this Mac, then wait for and check text through the real `do` path.
+        if let frame = Driving.shared.frame() {
+            var t = Date()
+            let fast = await ScreenText.read(frame, accurate: false)
+            let fastMs = Int(Date().timeIntervalSince(t) * 1000)
+            t = Date()
+            let careful = await ScreenText.read(frame, accurate: true)
+            let carefulMs = Int(Date().timeIntervalSince(t) * 1000)
+            Log.line("drive rehearsal: screen text fast \(fast.count) lines in \(fastMs) ms, accurate \(careful.count) lines in \(carefulMs) ms")
+            if let sample = careful.map(\.text).first(where: { $0.split(separator: " ").count >= 2 && $0.filter(\.isLetter).count >= 8 && !$0.contains(where: \.isNumber) }) {
+                let r = await notch.rehearseAct("do", ["steps": [["do": "wait", "for": sample, "ms": 3000]], "summary": false])
+                Log.line("drive rehearsal: wait for “\(sample.prefix(30))” → \((r["message"] as? String ?? "").replacingOccurrences(of: "\n", with: " | "))")
+            }
+            // Clicking by what's written (dry: everything but the click itself), on text that's really there now.
+            if ProcessInfo.processInfo.environment["SHUACREW_CLICK_DRY"] != nil {
+                for line in careful.map(\.text).filter({ $0.split(separator: " ").count >= 2 && $0.filter(\.isLetter).count >= 8 && !$0.contains(where: \.isNumber) }).prefix(3) {
+                    let words = line.split(separator: " ").prefix(3).joined(separator: " ")
+                    let r = await notch.rehearseAct("do", ["steps": [["do": "click", "label": words, "expect": words]], "summary": false])
+                    Log.line("drive rehearsal: click “\(words.prefix(30))” → \((r["message"] as? String ?? "").replacingOccurrences(of: "\n", with: " | ").prefix(260))")
+                }
+            }
+            let miss = await notch.rehearseAct("do", ["steps": [["do": "wait", "ms": 50, "expect": "Missing " + UUID().uuidString.prefix(8), "expect_ms": 600], ["do": "wait", "ms": 50]], "summary": false])
+            Log.line("drive rehearsal: expect missing text → \((miss["message"] as? String ?? "").replacingOccurrences(of: "\n", with: " | "))")
+        }
+        // Talking while Shua drives: the hands pause as you speak, and what you said stops the batch.
+        let batch = Task { @MainActor in await notch.rehearseAct("do", ["steps": [["do": "wait", "ms": 300], ["do": "wait", "ms": 300], ["do": "wait", "ms": 300]], "summary": false]) }
+        await pause(150)
+        Driving.shared.hold()
+        let heldNow = Driving.shared.held
+        await pause(900)
+        Driving.shared.abort("the owner spoke to change the job")
+        let stopped = await batch.value
+        Log.line("drive rehearsal: talk while driving held \(heldNow) → \((stopped["message"] as? String ?? "").replacingOccurrences(of: "\n", with: " | "))")
         Driving.shared.end()
         await pause(500)
         Log.line("drive rehearsal: after end live \(live.running), active \(Driving.shared.active)")
@@ -227,7 +260,7 @@ enum Snapshots {
     private static func design(_ notch: NotchController, _ base: String) async {
         let m = notch.model
         let pause = { (ms: Int) async in try? await Task.sleep(for: .milliseconds(ms)) }
-        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_STOP"] == "drive" { await driveRehearsal(base); Log.line("design snapshots written (drive only)"); exit(0) }
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_STOP"] == "drive" { await driveRehearsal(notch, base); Log.line("design snapshots written (drive only)"); exit(0) }
         m.activity = .thinking("Thinking"); await pause(700)
         await shot(notch, "\(base)-live.png")
         m.activity = .idle
@@ -514,7 +547,7 @@ enum Snapshots {
         let ghost = await GhostHands.shared.demo()
         await pause(250)
         _ = await capture(ghost, "\(base)-cursor.png")
-        await driveRehearsal(base)
+        await driveRehearsal(notch, base)
         Log.line(Desk.rehearse())
         Log.line(await ScreenRewind.shared.rehearse())
         SettingsWindow.shared.hide()

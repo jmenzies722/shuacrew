@@ -59,4 +59,38 @@ final class DriveTests: XCTestCase {
         XCTAssertTrue(DriveStep(kind: .key, args: ["keys": "cmd + return"]).sendsByKey)
         XCTAssertFalse(DriveStep(kind: .key, args: ["keys": "return"]).sendsByKey)
     }
+
+    func testTextFindPrefersExactLineAndSplitsToolbarLines() {
+        let lines: [(text: String, box: CGRect)] = [
+            ("Compose a new message to send", CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.02)),
+            ("Compose  Inbox  Sent", CGRect(x: 0.0, y: 0.5, width: 0.2, height: 0.02)),
+            ("Inbox", CGRect(x: 0.6, y: 0.3, width: 0.05, height: 0.02)),
+        ]
+        // An exact line wins over a longer one holding the same word.
+        XCTAssertEqual(TextFind.find("inbox", in: lines)?.index, 2)
+        // Several words, case and punctuation ignored.
+        XCTAssertEqual(TextFind.find("New message", in: lines)?.index, 0)
+        // Inside a toolbar line, the box is the word's share of the line, not the whole line.
+        let compose = TextFind.find("Sent", in: lines)!
+        XCTAssertEqual(compose.index, 1)
+        XCTAssertGreaterThan(compose.box.minX, 0.15)
+        XCTAssertLessThan(compose.box.width, 0.06)
+        // Whole words only: "end" is not "send", and nothing missing is found.
+        XCTAssertNil(TextFind.find("end", in: lines))
+        XCTAssertNil(TextFind.find("Archive", in: lines))
+        XCTAssertNil(TextFind.find("  ", in: lines))
+        XCTAssertTrue(TextFind.contains("a new message", in: lines.map { $0.text }))
+        // A row read in pieces: "Sable" and "File Edit" side by side still hold "Sable File".
+        let split: [(text: String, box: CGRect)] = [
+            ("Sable", CGRect(x: 0.03, y: 0.002, width: 0.025, height: 0.012)),
+            ("File Edit View", CGRect(x: 0.062, y: 0.003, width: 0.07, height: 0.012)),
+            ("File", CGRect(x: 0.5, y: 0.6, width: 0.02, height: 0.012)),
+        ]
+        let sable = TextFind.find("Sable File", in: split)
+        XCTAssertNotNil(sable)
+        XCTAssertLessThan(sable!.box.maxX, 0.09)
+        // Words far apart on the same row are not one label.
+        let apart: [(text: String, box: CGRect)] = [("Sable", CGRect(x: 0.03, y: 0.5, width: 0.025, height: 0.012)), ("File", CGRect(x: 0.8, y: 0.5, width: 0.02, height: 0.012))]
+        XCTAssertNil(TextFind.find("Sable File", in: apart))
+    }
 }

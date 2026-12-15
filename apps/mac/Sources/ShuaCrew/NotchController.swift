@@ -770,6 +770,8 @@ final class NotchController {
     /// When each recent answer was talked over. Three in a row inside a minute is not a person, it is Shua hearing
     /// itself and answering itself: the ears stay shut during answers until you use the talk keys or a minute passes.
     private var talkOvers: [Date] = []
+    /// You started talking while Shua's hands were working (they're paused until you finish).
+    private var talkWhileDriving = false
     private var earsRested = false
     private func talkedOverTooOften() -> Bool {
         talkOvers.removeAll { Date().timeIntervalSince($0) > 60 }
@@ -821,10 +823,15 @@ final class NotchController {
         var want = Ears.Mode.off
         if !test, !Ears.micIsBluetooth(), !voice.listening, !model.locked, !model.guest, !model.muted || Prefs.shared.heyShua {
             if voice.speaking, spokenTurn, Prefs.shared.bargeIn, !model.muted, !talkedOverTooOften() { want = .barge }
+            // Shua's hands are working: the ears stay open so you can say "stop" or change the job as it goes.
+            else if Driving.shared.active, Driving.earsEnabled, !model.muted, !talkedOverTooOften() { want = .barge }
             else if Prefs.shared.heyShua, !voice.speaking, model.activity == .idle, model.dictating == nil { want = .wake }
         }
         ears.set(want)
     }
+
+    /// Snapshot runs only: an action straight to the action server, as the brain would send it.
+    func rehearseAct(_ name: String, _ a: [String: Any]) async -> [String: Any] { await actions.act(name, a) }
 
     /// Snapshot runs only: opens the mic the way the talk keys do, twice, and closes it at once without handing
     /// anything on. The log's "mic: listening" lines say how long each start held the app up.
@@ -1330,7 +1337,15 @@ final class NotchController {
             guard let self else { return }
             Log.line(mode == .barge ? "ears: you talked over Shua" : "ears: heard the name")
             self.collapseTimer?.cancel()
-            if mode == .barge { self.model.stop() }
+            if mode == .barge {
+                if Driving.shared.active {
+                    // Talking while Shua drives: the hands pause before their next step (nothing is stopped yet);
+                    // what you say decides whether the job stops, changes or carries on.
+                    self.talkWhileDriving = true
+                    Driving.shared.hold()
+                    self.voice.stopSpeaking()
+                } else { self.model.stop() }
+            }
             self.model.heard = ""
             self.startListenIsland()
             self.model.activity = .listening
@@ -1338,6 +1353,13 @@ final class NotchController {
         ears.onDone = { [weak self] mode, words in
             guard let self else { return }
             self.model.heard = ""
+            let drove = self.talkWhileDriving
+            self.talkWhileDriving = false
+            // Not for the hands after all (nothing said, a yes/no, Shua's own voice): they carry on. Otherwise the
+            // running batch stops before its next step and what you said stops or steers the job.
+            let forHands = !words.isEmpty && !(self.model.turns.last?.confirm != nil && SpokenAnswer.yesOrNo(words) != nil)
+                && !(mode == .barge && self.model.turns.last.map { BargeIn.echo(heard: words, spoken: $0.reply) } == true)
+            if drove { if forHands { Driving.shared.abort("the owner spoke to change the job") } else { Driving.shared.release() } }
             if self.model.activity == .listening { self.model.activity = .idle }
             if words.isEmpty {
                 // Just the name: over to the usual listening (a chime, the wave, your question).
@@ -1575,7 +1597,7 @@ final class NotchController {
 
     func ask(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
         // Said or typed while Shua is in the middle of doing something: "stop" ends it, anything else steers it.
-        let working = model.turns.last.map { !$0.done && (!$0.steps.isEmpty || $0.step != nil || $0.plan != nil) } ?? false
+        let working = model.turns.last.map { !$0.done && (!$0.steps.isEmpty || $0.step != nil || $0.plan != nil || Driving.shared.active) } ?? false
         switch Steer.kind(text, running: working) {
         case .stop:
             Log.line("steer: stop")

@@ -23,7 +23,17 @@ final class Driving {
     static let hudKey = "shua.driveHUD"
     static var hudEnabled: Bool { UserDefaults.standard.object(forKey: hudKey) as? Bool ?? true }
 
+    /// Talk while Shua drives (Settings → Shua → Hands): the mic stays open on this Mac while the hands work, so
+    /// you can say "stop" or "no, the other one" at any moment. On by default.
+    static let earsKey = "shua.driveEars"
+    static var earsEnabled: Bool { UserDefaults.standard.object(forKey: earsKey) as? Bool ?? true }
+
     private(set) var active = false
+    /// You've started talking: the hands wait between steps until it's clear what you said.
+    private(set) var held = false
+    private var aborted: String?
+    private var heldText = ""
+    private var holdLimit: DispatchWorkItem?
     private let hud = DriveHUD()
     private var hudPanel: NSPanel?
     private var edgePanel: NSPanel?
@@ -62,8 +72,52 @@ final class Driving {
     /// The newest frame from the stream, or nil when it isn't running.
     func frame() -> CGImage? { live.running ? live.frame() : nil }
 
+    /// You started talking while Shua drives: the hands pause before their next step. Up to 20 s, then they carry on.
+    func hold() {
+        guard active, !held else { return }
+        held = true
+        heldText = hud.text
+        hud.text = "Listening…"
+        armIdle()
+        holdLimit?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.release() }
+        holdLimit = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+        Log.line("driving: paused, you're talking")
+    }
+
+    /// What you said wasn't for the hands (noise, Shua's own voice, a yes to a question): carry on.
+    func release() {
+        holdLimit?.cancel(); holdLimit = nil
+        guard held else { return }
+        held = false
+        hud.text = heldText
+        armIdle()
+    }
+
+    /// What you said changes or stops the job: the batch running now ends before its next step.
+    func abort(_ why: String) {
+        aborted = why
+        release()
+        Log.line("driving: batch stopped, \(why)")
+    }
+
+    /// Between steps: wait while you're talking.
+    func waitIfHeld() async {
+        while held { try? await Task.sleep(for: .milliseconds(80)) }
+    }
+
+    /// Why the running batch must stop, once (nil: carry on).
+    func takeAbort() -> String? { defer { aborted = nil }; return aborted }
+    /// Something you said is stopping the running batch.
+    var aborting: Bool { aborted != nil }
+    /// A new batch starts clean.
+    func clearAbort() { aborted = nil }
+
     func end() {
         idle?.cancel(); idle = nil
+        holdLimit?.cancel(); holdLimit = nil
+        held = false
         guard active else { return }
         active = false
         live.stop()

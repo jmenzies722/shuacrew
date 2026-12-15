@@ -128,3 +128,81 @@ public struct DriveStep: Equatable, Sendable {
         return ["cmd+return", "cmd+enter", "command+return", "command+enter", "cmd+shift+d"].contains(keys)
     }
 }
+
+/// Finding words in the text read off the screen (Vision's lines of text, each with its box). Used where an app
+/// doesn't name its controls to the Mac (web pages, Electron apps, games): Shua can still wait for, check and click
+/// what's written on screen.
+public enum TextFind {
+    /// Lowercased letters and digits, split into words.
+    static func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+
+    /// Where `want` is written on screen: which line, and the box its words take up. The text reader splits a row
+    /// unpredictably ("Sable File Edit" one time, "Sable" + "File Edit" the next), so words are matched along each
+    /// row of the screen, across pieces, and each word's box is its share of its piece (a piece can hold several
+    /// toolbar items, so a click goes to the words, not the middle of the piece). Best is words that make up whole
+    /// pieces exactly; then the fewest other words in the pieces they're in. Nil when it isn't there.
+    public static func find(_ want: String, in lines: [(text: String, box: CGRect)]) -> (index: Int, box: CGRect)? {
+        let w = words(want)
+        guard !w.isEmpty else { return nil }
+        // Every word on screen with its piece and its own box.
+        struct Word { let text: String; let line: Int; let box: CGRect }
+        var all: [Word] = []
+        for (i, line) in lines.enumerated() {
+            let ws = words(line.text)
+            for (k, word) in ws.enumerated() { all.append(Word(text: word, line: i, box: part(of: line.box, text: line.text, words: [word], from: k))) }
+        }
+        // Rows: pieces whose middles sit at the same height, read left to right.
+        var rows: [[Word]] = []
+        for word in all.sorted(by: { $0.box.midY < $1.box.midY }) {
+            if let r = rows.indices.last, let first = rows[r].first, abs(first.box.midY - word.box.midY) < max(first.box.height, word.box.height) * 0.5 { rows[r].append(word) }
+            else { rows.append([word]) }
+        }
+        var best: (index: Int, extra: Int, box: CGRect)?
+        for row in rows {
+            let r = row.sorted { $0.box.minX < $1.box.minX }
+            guard r.count >= w.count else { continue }
+            for at in 0...(r.count - w.count) where (0..<w.count).allSatisfy({ r[at + $0].text == w[$0] }) {
+                let hit = r[at..<(at + w.count)]
+                // Neighbouring words must be close (same control or label), not across the screen.
+                let gaps = zip(hit.dropLast(), hit.dropFirst()).map { $1.box.minX - $0.box.maxX }
+                if let widest = gaps.max(), widest > max(hit.map(\.box.height).max() ?? 0, 0.002) * 4 { continue }
+                let pieces = Set(hit.map(\.line))
+                let extra = pieces.reduce(0) { $0 + words(lines[$1].text).count } - w.count
+                if let b = best, b.extra <= extra { continue }
+                let box = hit.dropFirst().reduce(hit.first!.box) { $0.union($1.box) }
+                best = (hit.first!.line, extra, box)
+            }
+        }
+        return best.map { ($0.index, $0.box) }
+    }
+
+    /// Is `want` written anywhere in these lines (whole words, in order)?
+    public static func contains(_ want: String, in lines: [String]) -> Bool {
+        let w = words(want)
+        guard !w.isEmpty else { return false }
+        return lines.contains { line in
+            let l = words(line)
+            return l.count >= w.count && (0...(l.count - w.count)).contains { Array(l[$0..<($0 + w.count)]) == w }
+        }
+    }
+
+    /// The share of the line's box the matched words cover, by character position (Vision's boxes are per line).
+    static func part(of box: CGRect, text: String, words w: [String], from index: Int) -> CGRect {
+        let chars = Array(text.lowercased())
+        guard !chars.isEmpty else { return box }
+        // Character offsets of each word in the line.
+        var spans: [(Int, Int)] = []
+        var i = 0
+        while i < chars.count {
+            if chars[i].isLetter || chars[i].isNumber {
+                let s = i
+                while i < chars.count, chars[i].isLetter || chars[i].isNumber { i += 1 }
+                spans.append((s, i))
+            } else { i += 1 }
+        }
+        guard index + w.count - 1 < spans.count else { return box }
+        let start = Double(spans[index].0) / Double(chars.count)
+        let end = Double(spans[index + w.count - 1].1) / Double(chars.count)
+        return CGRect(x: box.minX + box.width * start, y: box.minY, width: max(box.width * (end - start), 1e-4), height: box.height)
+    }
+}
