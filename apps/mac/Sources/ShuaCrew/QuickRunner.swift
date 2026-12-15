@@ -5,6 +5,14 @@ import ShuaCrewCore
 /// words, or nil when it can't be done this way (no such app…), and the question then goes to Shua's brain as usual.
 @MainActor
 enum QuickRunner {
+    /// Owner, 2026-12-15: "everything goes through the models". The only command still run on the Mac is guest mode,
+    /// a privacy switch that shouldn't itself be sent to Claude. Music, volume, timers, reminders, undo and the rest go
+    /// to the brain, which has a tool for each, and Whisper's careful reading is never skipped for an "instant" one.
+    static func local(_ c: QuickCommand) -> Bool {
+        if case .guest = c { return true }
+        return false
+    }
+
     /// Allowed from the lock screen too (the same as the brain's locked mode: music, volume, plus the time).
     static func allowedLocked(_ c: QuickCommand) -> Bool {
         switch c {

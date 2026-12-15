@@ -109,7 +109,7 @@ final class NotchController {
             guard let self, let i = self.model.turns.indices.last else { return "There's no answer to attach the card to." }
             withAnimation(Theme.spring) { self.model.turns[i].cards.append(card) }
             SpeedLog.shared.card()
-            if card.kind == "brief", !self.model.locked {
+            if card.kind == "brief", !self.model.locked, !OrbHome.enabled {
                 // The morning brief slides down from the notch as its own sheet, not into the chat.
                 self.model.wakeGlance = false
                 withAnimation(Theme.island) { self.model.brief = card }
@@ -594,6 +594,22 @@ final class NotchController {
     /// showing, Shua idle, no Focus, and you're not mid-sentence at the keyboard. It leaves by itself after 20 s
     /// unless the pointer is on it. False: not now.
     func showSheet(_ card: AnswerCard, force: Bool = false) -> Bool {
+        // With the orb, nothing drops from the notch: the sheet goes into the orb's chat. Asked for ("what can I
+        // say", "my day"), it rides on that answer; offered by Shua (the evening review), it's a turn of its own.
+        // Before this, Shua said "Here are a few things to try" and the list showed nowhere.
+        if OrbHome.enabled && !model.locked {
+            guard force || (model.activity == .idle && FocusWatch.shared.tint == nil && Date().timeIntervalSince(lastKey) > 20) else { return false }
+            if runningQuick {
+                orbSheet = card
+            } else {
+                var t = NotchModel.Turn(asked: "")
+                t.cards = [card]; t.done = true
+                withAnimation(Theme.spring) { model.turns.append(t) }
+            }
+            OrbHome.shared.showChat(focus: false)
+            if !force { Sounds.play(.arrive) }
+            return true
+        }
         guard force || (!model.locked && model.mode == .rest && model.activity == .idle && model.brief == nil && FocusWatch.shared.tint == nil
                         && Date().timeIntervalSince(lastKey) > 20) else { return false }
         model.wakeGlance = false
@@ -659,6 +675,10 @@ final class NotchController {
         if model.mode == .open { close() }
         _ = showSheet(card, force: true)
     }
+
+    /// An instant command is running: a sheet it opens belongs on its own answer.
+    private var runningQuick = false
+    private var orbSheet: AnswerCard?
 
     private var planWork: DispatchWorkItem?
     private var volumeWork: DispatchWorkItem?
@@ -1356,7 +1376,7 @@ final class NotchController {
             if self.autoListening, let said = self.model.turns.last?.reply, BargeIn.echo(heard: words, spoken: said) { return }
             self.model.heard = words
         }
-        voice.isInstant = { [weak self] words in self?.model.attachments.isEmpty == true && QuickCommand.parse(words) != nil }
+        voice.isInstant = { [weak self] words in self?.model.attachments.isEmpty == true && QuickCommand.parse(words).map(QuickRunner.local) == true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.voice.warm() }
         voice.onLevel = { [weak self] level in self?.model.level = level; VoiceWave.shared.push(level) }
         voice.onSpeechLevel = { [weak self] level in
@@ -1684,13 +1704,18 @@ final class NotchController {
         default: break
         }
         // Instant commands (music, volume, timers, opening an app…) run right here, with no trip to Claude.
-        if model.attachments.isEmpty, let quick = QuickCommand.parse(text), !model.locked || QuickRunner.allowedLocked(quick) {
+        if model.attachments.isEmpty, let quick = QuickCommand.parse(text), QuickRunner.local(quick), !model.locked || QuickRunner.allowedLocked(quick) {
             let started = Date()
             collapseTimer?.cancel()
             voice.stopSpeaking()
             Task { @MainActor in
-                guard let done = await QuickRunner.run(quick, timer: { [weak self] s, l in self?.startTimer(s, l) ?? "" },
-                                                        remind: { [weak self] t, at in self?.proactive.add(t, at: at) ?? "" }) else {
+                self.runningQuick = true
+                let result = await QuickRunner.run(quick, timer: { [weak self] s, l in self?.startTimer(s, l) ?? "" },
+                                                   remind: { [weak self] t, at in self?.proactive.add(t, at: at) ?? "" })
+                self.runningQuick = false
+                let sheet = self.orbSheet
+                self.orbSheet = nil
+                guard let done = result else {
                     Log.line("quick: \(quick) not handled, asking the brain")
                     self.askBrain(text, spoken: spoken, panel: showPanel)
                     return
@@ -1700,6 +1725,7 @@ final class NotchController {
                 SpeedLog.shared.add(quick: ms)
                 var turn = NotchModel.Turn(asked: text, spoken: spoken)
                 turn.reply = done; turn.done = true; turn.ms = ms; turn.onLock = self.model.locked
+                if let sheet { turn.cards = [sheet] }
                 withAnimation(Theme.spring) { self.model.turns.append(turn) }
                 if self.model.turns.count > 30 { self.model.turns.removeFirst(self.model.turns.count - 30) }
                 self.model.activity = .idle

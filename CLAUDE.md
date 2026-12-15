@@ -439,3 +439,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   while This week is open) shows each branch with its count; a tap flies to that hub and selects it. At "Now" every
   node shows: upcoming calendar events have future dates and the timeline used to hide them. The map grows in over
   about 1.4 s, so the settings snapshot waits 2 s on Brain (at 0.7 s the last hubs looked dim and Calendar missing).
+- Everything goes through the models (owner, 2026-12-15): `QuickRunner.local` lets only guest mode run on the Mac
+  (a privacy switch); music, volume, timers, reminders, undo, tips and the rest go to the brain, which has a tool for
+  each, and Whisper's final reading is never skipped for an "instant" command. With the orb on, `showSheet` (evening
+  review, week wrap, day plan) and the brain's brief cards go into the orb's chat; nothing drops from the notch.
