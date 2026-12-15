@@ -649,13 +649,13 @@ struct PeekCard: View {
                         Spacer(minLength: 8)
                         Text("⌥Space").font(Theme.font(11, .medium)).foregroundStyle(.white.opacity(0.4))
                     }
-                    .padding(.horizontal, 14).frame(height: 36)
+                    .padding(.horizontal, 13).frame(height: 32)
                     .glassCapsule(interactive: true)
                 }
                 .buttonStyle(PressStyle())
                 Button(action: m.talk) {
-                    Image(systemName: "waveform").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
+                    Image(systemName: "waveform").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
                         .glassCircle(tint: Theme.accent, interactive: true)
                 }
                 .buttonStyle(PressStyle()).help("Talk (or hold ⌃⌥)")

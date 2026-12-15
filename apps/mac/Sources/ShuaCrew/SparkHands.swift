@@ -678,7 +678,17 @@ enum SparkHands {
     }
     nonisolated(unsafe) private static var artCache: (id: String, url: String)?
     nonisolated static func nowPlaying() -> [String: Any]? {
-        guard let app = runningPlayer() else { return nil }
+        // Both players open: the one actually playing wins (Spotify used to win just for being open).
+        let apps = runningPlayers()
+        var paused: [String: Any]?
+        for app in apps {
+            guard let now = nowPlaying(in: app) else { continue }
+            if now["playing"] as? Bool == true { return now }
+            if paused == nil { paused = now }
+        }
+        return paused
+    }
+    nonisolated private static func nowPlaying(in app: String) -> [String: Any]? {
         let script = app == "Spotify" ? """
             tell application "Spotify"
               if player state is stopped then return "stopped"
@@ -693,11 +703,13 @@ enum SparkHands {
             end tell
             """
         guard let out = timed(app, script), out != "stopped" else { return nil }
+        // The position is true as of now: the clock runs on from here, not from whenever the cover finishes loading.
+        let readAt = Date().timeIntervalSinceReferenceDate
         let f = out.components(separatedBy: "\t")
         guard f.count >= 8, !f[1].isEmpty else { return nil }
         let number = { (s: String) in Double(s.replacingOccurrences(of: ",", with: ".")) ?? 0 }
         if artCache?.id != f[6] { artCache = (f[6], app == "Spotify" ? f[7] : musicArtwork() ?? "") }
-        return ["app": app, "playing": f[0] == "playing", "title": f[1], "artist": f[2], "album": f[3], "position": number(f[4]), "duration": number(f[5]), "art": artCache?.url ?? ""]
+        return ["app": app, "playing": f[0] == "playing", "title": f[1], "artist": f[2], "album": f[3], "position": number(f[4]), "duration": number(f[5]), "art": artCache?.url ?? "", "readAt": readAt]
     }
     nonisolated private static func musicArtwork() -> String? {
         var error: NSDictionary?
@@ -711,9 +723,34 @@ enum SparkHands {
         return "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
     }
 
+    /// The player commands go to: the only one open, or, with both open, the one that's playing.
     nonisolated private static func runningPlayer() -> String? {
-        let ids = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-        return ids.contains("com.spotify.client") ? "Spotify" : ids.contains("com.apple.Music") ? "Music" : nil
+        let apps = runningPlayers()
+        guard apps.count > 1 else { return apps.first }
+        return apps.first { timed($0, "tell application \"\($0)\" to return player state as string") == "playing" } ?? apps.first
+    }
+    /// Music first: it's the owner's player; Spotify is checked too when it's open.
+    nonisolated private static func runningPlayers() -> [String] {
+        let ids = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        return [("com.apple.Music", "Music"), ("com.spotify.client", "Spotify")].filter { ids.contains($0.0) }.map(\.1)
+    }
+    /// Apple Music streams (not in your library) often have no artwork Music will hand over by script: the cover comes
+    /// from Apple's public catalogue search instead (title and artist only, cached per song).
+    nonisolated(unsafe) private static var catalogArt: [String: URL] = [:]
+    static func catalogCover(title: String, artist: String) async -> URL? {
+        let key = "\(title)\u{1}\(artist)"
+        if let hit = catalogArt[key] { return hit }
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [.init(name: "term", value: "\(artist) \(title)"), .init(name: "entity", value: "song"), .init(name: "limit", value: "5")]
+        guard let url = c.url, let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]] else { return nil }
+        let wanted = title.lowercased()
+        let pick = results.first { ($0["trackName"] as? String)?.lowercased() == wanted } ?? results.first
+        guard let small = pick?["artworkUrl100"] as? String,
+              let big = URL(string: small.replacingOccurrences(of: "100x100bb", with: "600x600bb")) else { return nil }
+        catalogArt[key] = big
+        return big
     }
     /// Volume goes where the sound is: the HomePod/AirPlay speakers Music is playing to, or else this Mac's output
     /// (which already covers Bluetooth speakers and AirPods connected to it).

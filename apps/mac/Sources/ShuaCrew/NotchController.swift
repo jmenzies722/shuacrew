@@ -1863,6 +1863,14 @@ final class NotchController {
     // MARK: music: told by the players when something changes, never polled
 
     private func watchMusic() {
+        // While the player is on screen, read it again every 4 s: a scrub in Music itself, buffering or AirPlay lag
+        // don't always send a notification, and the scrubber would drift.
+        Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.frozen, self.model.playing?.playing == true, self.model.mode == .peek || self.model.mode == .open else { return }
+                self.refreshMusic()
+            }
+        }
         let center = DistributedNotificationCenter.default()
         for name in ["com.apple.Music.playerInfo", "com.spotify.client.PlaybackStateChanged"] {
             center.addObserver(forName: NSNotification.Name(name), object: nil, queue: .main) { [weak self] _ in
@@ -1883,6 +1891,7 @@ final class NotchController {
             let title = now["title"] as? String ?? "", artist = now["artist"] as? String ?? ""
             let sameTrack = model.playing?.title == title && model.playing?.artist == artist
             var art: NSImage? = sameTrack ? model.playing?.art : nil
+            let readAt = (now["readAt"] as? Double).map(Date.init(timeIntervalSinceReferenceDate:)) ?? Date()
             if art == nil, let raw = now["art"] as? String, !raw.isEmpty {
                 if raw.hasPrefix("data:"), let comma = raw.firstIndex(of: ","), let data = Data(base64Encoded: String(raw[raw.index(after: comma)...])) {
                     art = NSImage(data: data)
@@ -1890,8 +1899,13 @@ final class NotchController {
                     art = NSImage(data: data)
                 }
             }
+            if art == nil, now["app"] as? String == "Music", let url = await SparkHands.catalogCover(title: title, artist: artist),
+               let (data, _) = try? await URLSession.shared.data(from: url) {
+                art = NSImage(data: data)
+            }
             var playing = NotchModel.Playing(title: title, artist: artist, app: now["app"] as? String ?? "",
                                              playing: now["playing"] as? Bool ?? false, art: art)
+            playing.stamp = readAt
             playing.tint = sameTrack && model.playing?.art != nil ? model.playing!.tint : art.map(Theme.tint(of:)) ?? Theme.accent
             playing.position = now["position"] as? Double ?? 0
             playing.duration = now["duration"] as? Double ?? 0

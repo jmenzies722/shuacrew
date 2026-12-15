@@ -266,15 +266,15 @@ final class NotchModel: ObservableObject {
         if wakeGlance { return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + 84 + (offer == nil ? 0 : 62)) }
         let extra = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52)
         if peekCompact {
-            return CGSize(width: max(notch.width + Self.ear * 2 + 70, 420), height: notch.height + extra + (playing == nil ? 70 : IslandMini.height + 12))
+            return CGSize(width: max(notch.width + Self.ear * 2 + 40, 380), height: notch.height + extra + (playing == nil ? 64 : IslandMini.height + 10))
         }
         if playing == nil {
-            return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + extra + 70)
+            return CGSize(width: max(notch.width + Self.ear * 2 + 80, 420), height: notch.height + extra + 64)
         }
         if playing != nil {
             // The cover starts in the band, so the player's height counts from the top of the panel.
-            let player = max(IslandPlayer.height(more: playerMore, lyrics: showLyrics && LyricsStore.enabled), notch.height + 120)
-            return CGSize(width: max(notch.width + Self.ear * 2 + 150, 500), height: player + extra + (extra > 0 ? 8 : 0))
+            let player = max(IslandPlayer.height(more: playerMore, lyrics: showLyrics && LyricsStore.enabled), notch.height + 100)
+            return CGSize(width: max(notch.width + Self.ear * 2 + 90, 430), height: player + extra + (extra > 0 ? 8 : 0))
         }
         let rows = CGFloat(min(activities.count, 3)) * 42 + (timer == nil ? 0 : 52) + (shelfShown ? Shelf.height : 0)
         return CGSize(width: max(notch.width + Self.ear * 2 + 130, 490), height: notch.height + rows + (playing == nil ? 112 : 206 + (showLyrics && LyricsStore.enabled ? 210 : 0)))
@@ -284,11 +284,11 @@ final class NotchModel: ObservableObject {
     var openSize: CGSize {
         // Input bar + padding, plus whatever sits above it: the now-playing strip, then suggestions or the answer.
         var body = openChrome
-        if showClips { return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
+        if showClips { return CGSize(width: max(notch.width + 250, 520, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body + 280) }
         // Only the latest exchange lives here (the app keeps the rest), so the notch stays small.
         // No suggestion chips: an empty conversation is just the field.
         body += turns.isEmpty ? 0 : min(max(talkHeight, 40), answerLimit) + 10
-        return CGSize(width: max(notch.width + 310, 580, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
+        return CGSize(width: max(notch.width + 250, 520, notch.width - 16 + 2 * Self.openSide) + Prefs.shared.notchSize.extra, height: notch.height + body)
     }
     var openWidth: CGFloat { openSize.width }
 

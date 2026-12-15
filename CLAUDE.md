@@ -391,3 +391,9 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   No talk/Chat foot in the talk-only notch (`NotchFooter` unused; Stop shows in the ear while Shua thinks or talks).
   One way in: a click on the resting notch shows the same full peek as hovering (a tucked answer comes back
   instead); the long panel only opens for an answer, a card, a confirm or the menu.
+- Music accuracy + compact notch (2026-12-15): `SparkHands.nowPlaying` checks every open player and prefers the one
+  playing (Spotify used to win just for being open; media commands follow the same rule); the position's clock starts
+  when the script answered (`readAt` → `Playing.stamp`), not after the cover loads; while the peek/open notch shows a
+  playing song it re-reads every 4 s (scrubs in Music and AirPlay lag send no notification); Music streams with no
+  scriptable artwork get the cover from Apple's public catalogue search (title + artist, cached). The player peek has
+  a chat button beside the wave. Sizes: full player 430×138 (was 500×206), slim 380×82, idle 420×102, open 520+ wide.

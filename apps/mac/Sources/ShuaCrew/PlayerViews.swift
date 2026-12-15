@@ -240,53 +240,61 @@ struct IslandPlayer: View {
     @ObservedObject var m: NotchModel
     /// The black band's height (the hardware notch).
     var band: CGFloat
-    static let art: CGFloat = 64
-    /// Panel height without extras: art from 10 pt, then scrubber and transport.
-    static func height(more: Bool, lyrics: Bool) -> CGFloat { 10 + art + 12 + 22 + 46 + 12 + (more ? 40 : 0) + (lyrics ? 210 : 0) }
+    static let art: CGFloat = 52
+    /// Panel height without extras: art from 8 pt, then scrubber and transport.
+    static func height(more: Bool, lyrics: Bool) -> CGFloat { 8 + art + 8 + 22 + 38 + 10 + (more ? 36 : 0) + (lyrics ? 190 : 0) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
                 Button(action: m.openPlayer) {
                     TimelineView(.animation(minimumInterval: 1 / 30, paused: !p.playing)) { ctx in
                         let beat = p.playing ? MusicLevels.shared.pulse(ctx.date.timeIntervalSinceReferenceDate) : 0
-                        CoverArt(image: p.art, size: Self.art, radius: 15)
-                            .shadow(color: p.tint.opacity(0.35 + 0.3 * beat), radius: 14 + 6 * beat, y: 5)
+                        CoverArt(image: p.art, size: Self.art, radius: 13)
+                            .shadow(color: p.tint.opacity(0.35 + 0.3 * beat), radius: 10 + 5 * beat, y: 4)
                             .scaleEffect(p.playing ? 1 : 0.93)
                     }
                     .animation(Theme.spring, value: p.playing)
                 }
                 .buttonStyle(PressStyle()).help("Open \(p.app)")
                 VStack(alignment: .leading, spacing: 2) {
-                    Color.clear.frame(height: max(0, band - 6))
-                    Marquee(text: p.title, font: Theme.font(16, .semibold), color: .white)
-                    Marquee(text: p.artist, font: Theme.font(13, .medium), color: .white.opacity(0.6))
+                    Color.clear.frame(height: max(0, band - 10))
+                    Marquee(text: p.title, font: Theme.font(14, .semibold), color: .white)
+                    Marquee(text: p.artist, font: Theme.font(12, .medium), color: .white.opacity(0.6))
                 }
-                Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint)
-                    .opacity(p.playing ? 1 : 0.35)
-                    .padding(.top, max(0, band / 2 - 16))
+                HStack(spacing: 10) {
+                    Bars(activity: .idle, level: 0, music: p.playing, tint: p.tint)
+                        .opacity(p.playing ? 1 : 0.35)
+                    // The way into chat from the player (the idle peek has its own "Ask Shua anything").
+                    Button(action: { Prefs.shared.notchChat ? m.open() : m.openChat() }) {
+                        Image(systemName: "bubble.left.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 26, height: 26).glassCircle(interactive: true)
+                    }
+                    .buttonStyle(PressStyle()).help("Chat with Shua (⌥Space)")
+                }
+                .padding(.top, max(0, band / 2 - 16))
             }
-            Scrubber(p: p, seek: m.seek).padding(.top, 12)
+            Scrubber(p: p, seek: m.seek).padding(.top, 8)
             HStack(spacing: 0) {
-                Control(symbol: m.playerMore ? "ellipsis.circle.fill" : "ellipsis.circle", size: 16, width: 40, tint: m.playerMore ? p.tint : .white.opacity(0.55), help: "More") {
+                Control(symbol: m.playerMore ? "ellipsis.circle.fill" : "ellipsis.circle", size: 15, width: 34, tint: m.playerMore ? p.tint : .white.opacity(0.55), help: "More") {
                     withAnimation(Theme.spring) { m.playerMore.toggle() }
                 }
                 Spacer(minLength: 0)
                 if case .seconds(let back, _) = MediaSmart.skip(duration: p.duration) {
-                    Control(symbol: "gobackward.15", size: 20, width: 52, help: "Back 15 seconds") { m.seek(MediaSmart.jump(from: p.elapsed(at: Date()), by: -back, duration: p.duration)) }
+                    Control(symbol: "gobackward.15", size: 17, width: 46, help: "Back 15 seconds") { m.seek(MediaSmart.jump(from: p.elapsed(at: Date()), by: -back, duration: p.duration)) }
                 } else {
-                    Control(symbol: "backward.fill", size: 20, width: 52, help: "Previous") { m.media("previous") }
+                    Control(symbol: "backward.fill", size: 17, width: 46, help: "Previous") { m.media("previous") }
                 }
-                Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 30, width: 64, tint: .white, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
+                Control(symbol: p.playing ? "pause.fill" : "play.fill", size: 25, width: 54, tint: .white, help: p.playing ? "Pause" : "Play") { m.media("toggle") }
                 if case .seconds(_, let forward) = MediaSmart.skip(duration: p.duration) {
-                    Control(symbol: "goforward.30", size: 20, width: 52, help: "Forward 30 seconds") { m.seek(MediaSmart.jump(from: p.elapsed(at: Date()), by: forward, duration: p.duration)) }
+                    Control(symbol: "goforward.30", size: 17, width: 46, help: "Forward 30 seconds") { m.seek(MediaSmart.jump(from: p.elapsed(at: Date()), by: forward, duration: p.duration)) }
                 } else {
-                    Control(symbol: "forward.fill", size: 20, width: 52, help: "Next") { m.media("next") }
+                    Control(symbol: "forward.fill", size: 17, width: 46, help: "Next") { m.media("next") }
                 }
                 Spacer(minLength: 0)
-                OutputButton(menu: true).frame(width: 40)
+                OutputButton(menu: true).frame(width: 34)
             }
-            .frame(height: 46)
+            .frame(height: 38)
             if m.playerMore {
                 HStack(spacing: 4) {
                     if LyricsStore.enabled {
@@ -296,12 +304,12 @@ struct IslandPlayer: View {
                     }
                     SmartRow(p: p, m: m)
                 }
-                .frame(height: 40)
+                .frame(height: 36)
                 .transition(.opacity.combined(with: .offset(y: -6)))
             }
             if m.showLyrics && LyricsStore.enabled {
-                LyricsView(p: p, seek: m.seek, size: 20)
-                    .frame(height: 200).padding(.top, 10)
+                LyricsView(p: p, seek: m.seek, size: 18)
+                    .frame(height: 180).padding(.top, 10)
                     .transition(.opacity.combined(with: .offset(y: 12)))
             }
         }
