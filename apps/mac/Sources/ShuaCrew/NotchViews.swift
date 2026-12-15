@@ -285,6 +285,11 @@ struct NotchView: View {
     }
 
     private var showsEars: Bool { m.mode != .rest || m.live }
+    /// Shua is thinking or talking with the notch open: the ear offers Stop.
+    private var openBusy: Bool {
+        if case .thinking = m.activity { return true }
+        return m.activity == .speaking
+    }
     /// The peek is the music player (not a sheet, the wake glance or a lesson).
     private var musicPeek: Bool { m.mode == .peek && m.playing != nil && m.brief == nil && !m.wakeGlance && m.lookLesson == nil }
     /// Resting with music on and Shua quiet: the ears are the song (cover left, its beat right), like a living island.
@@ -315,6 +320,10 @@ struct NotchView: View {
             Color.clear.frame(width: m.notch.width - (resting ? 0 : 16))
             HStack(spacing: 6) {
                 if m.mode == .open {
+                    if openBusy {
+                        IconButton(symbol: "stop.fill", help: "Stop", tint: .red) { m.stop() }
+                            .transition(.scale.combined(with: .opacity))
+                    }
                     // Two quiet glass buttons; everything else lives one click away in the menu. Esc or a click outside closes.
                     // Shua's voice, on or off: one tap. Turning it back on, Shua says so out loud.
                     IconButton(symbol: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: m.muted ? "Turn Shua's voice on" : "Mute Shua's voice", tint: m.muted ? Theme.dim : Theme.accent) {
@@ -905,8 +914,9 @@ struct OpenPanel: View {
             }
             // In its own island: the panel moves the island, and the text field inside never moves within it, so
             // AppKit doesn't redraw the field on every frame of the panel growing.
+            // Talk-only: no foot at all (owner, 2026-12-15). You talk with the keys, Stop sits in the ear while Shua
+            // works, and the chat window is ⌥Space or the menu.
             if Prefs.shared.notchChat { Island { InputBar(m: m).environment(\.colorScheme, .dark) }.frame(height: 42) }
-            else { NotchFooter(m: m).frame(height: NotchFooter.height) }
         }
         .padding(.top, 8)
         .padding(.bottom, 14)

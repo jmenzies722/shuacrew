@@ -231,7 +231,7 @@ final class NotchModel: ObservableObject {
     /// Everything in the open panel that isn't the answer: the input bar and padding, plus the strips above it.
     private var openChrome: CGFloat {
         // Top padding, the foot (a typing bar, or just the talk and Chat buttons), bottom padding.
-        var body: CGFloat = 8 + (Prefs.shared.notchChat ? 44 : NotchFooter.height + 2) + 14
+        var body: CGFloat = 8 + (Prefs.shared.notchChat ? 44 : 0) + 14
         if playing != nil { body += 40 }
         if !attachments.isEmpty { body += 34 + 38 }
         if !shelfJobs.isEmpty { body += 34 }

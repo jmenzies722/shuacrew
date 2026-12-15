@@ -388,3 +388,6 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   No suggestion chips in the open notch, no QuickActions or pinned tiles in the peek (`LateShelf` no longer shown
   there); the idle peek is the next event plus one "Ask Shua anything" field and the talk button. Clipboard and New
   Conversation moved into the open notch's menu (only mute and ••• stay in the ear). Supersedes `MiniPlayer`.
+  No talk/Chat foot in the talk-only notch (`NotchFooter` unused; Stop shows in the ear while Shua thinks or talks).
+  One way in: a click on the resting notch shows the same full peek as hovering (a tucked answer comes back
+  instead); the long panel only opens for an answer, a card, a confirm or the menu.

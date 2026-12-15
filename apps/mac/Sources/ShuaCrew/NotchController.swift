@@ -416,7 +416,16 @@ final class NotchController {
             if e.type == .rightMouseDown { Task { @MainActor in self.showMenu(e) }; return nil }
             // Resting: a click opens Shua. Peeking: the click goes to the controls (play, skip, scrub…) and never opens
             // the chat by itself; the chat has its own button there.
-            if self.model.mode == .rest || (self.model.mode == .listen && self.model.dictating == nil) { Task { @MainActor in self.openPanel() }; return nil }
+            // One way in (owner, 2026-12-15): a click shows the same peek as resting the pointer there, at once;
+            // the long panel only comes down for an answer (a tucked one comes back the same way).
+            if self.model.mode == .rest {
+                Task { @MainActor in
+                    self.hoverTimer?.cancel()
+                    if self.model.tucked { self.openPanel(.card) } else { self.set(.peek); withAnimation(Theme.spring) { self.model.peekCompact = false } }
+                }
+                return nil
+            }
+            if self.model.mode == .listen && self.model.dictating == nil { Task { @MainActor in self.openPanel() }; return nil }
             return e
         }) { monitors.append(l) }
     }
