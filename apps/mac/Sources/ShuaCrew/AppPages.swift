@@ -282,120 +282,190 @@ struct HomePane: View {
     @ObservedObject var profile: MacProfile
 
 
-    /// Things you can say that you might not know about; a tap runs one.
+    /// Things you can say that you might not know about, as cards two across; a tap runs one.
     private var trySaying: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("Try saying", systemImage: "quote.bubble").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
-                    Spacer()
-                    Button(allTips ? "Fewer" : "All \(Tips.all.count)") { withAnimation(Theme.snappy) { allTips.toggle() } }
-                        .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
-                }
-                // Four at a time keeps Home a glance; the rest are one tap away.
+        VStack(alignment: .leading, spacing: 10) {
+            heading("Try saying") {
+                Button(allTips ? "Fewer" : "All \(Tips.all.count)") { withAnimation(Theme.snappy) { allTips.toggle() } }
+                    .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: width < 600 ? 1 : 2), spacing: 10) {
                 ForEach(Array(Tips.all.prefix(allTips ? Tips.all.count : 4).enumerated()), id: \.offset) { _, tip in
                     Button { notch.submit(tip.say) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: tip.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).frame(width: 18)
-                            Text("\u{201C}\(tip.say)\u{201D}").font(Theme.font(13, .medium)).foregroundStyle(.white).lineLimit(1)
-                            Text(tip.does).font(Theme.font(12)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                        HStack(alignment: .top, spacing: 11) {
+                            Image(systemName: tip.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
+                                .frame(width: 30, height: 30).background(Circle().fill(Theme.accent.opacity(0.14)))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\u{201C}\(tip.say)\u{201D}").font(Theme.font(13, .semibold)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                Text(tip.does).font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            }
                             Spacer(minLength: 0)
                         }
-                        .contentShape(Rectangle())
+                        .padding(12).frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
+                        .glass(16, interactive: true)
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
         }
     }
 
+    /// An answer as one plain line: no markdown marks, no line breaks.
+    static func oneLine(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "\n", with: " ")
+        for mark in ["**", "__", "`", "# ", "## ", "### "] { t = t.replacingOccurrences(of: mark, with: "") }
+        t = t.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A quiet section title with an optional action on the right.
+    private func heading<A: View>(_ title: String, @ViewBuilder action: () -> A) -> some View {
+        HStack {
+            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(.white.opacity(0.55))
+            Spacer()
+            action()
+        }
+        .padding(.horizontal, 4)
+    }
+
     @State private var allTips = false
-    /// The page's own width: eight shortcuts sit four across, or two across in a narrow window (never a ragged row).
+    /// The page's own width: tips sit two across, or one across in a narrow window.
     @State private var width: CGFloat = 700
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
             Color.clear.frame(height: 0).frame(maxWidth: .infinity)
                 .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in if (w < 600) != (width < 600) { width = w } } })
-            HStack(alignment: .center, spacing: 18) {
-                ShuaFace(activity: notch.activity, level: notch.level, size: 40)
-                    .frame(width: 76, height: 76)
-                    .background(Circle().fill(Color.black))
-                    .overlay(Circle().strokeBorder(Theme.rim, lineWidth: 1))
-                    .shadow(color: Theme.accent.opacity(0.35), radius: 18)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(greeting).font(Theme.font(24, .bold))
-                    Text(subtitle).font(Theme.font(13)).foregroundStyle(.white.opacity(0.6))
-                }
-            }
-
+            hero
             if let turn = notch.turns.last, !turn.asked.isEmpty { rightNow(turn) }
             else { trySaying }
+            HStack(alignment: .top, spacing: 12) {
+                upNext
+                thisMac
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if !history.items.isEmpty { recent }
+        }
+    }
 
+    /// The top of Home: Shua, a greeting, and the one way in, on softly lit glass.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 18) {
+                ZStack {
+                    Circle().fill(RadialGradient(colors: [Theme.accent.opacity(0.45), .clear], center: .center, startRadius: 2, endRadius: 58))
+                        .frame(width: 116, height: 116)
+                    ShuaFace(activity: notch.activity, level: notch.level, size: 36)
+                        .frame(width: 70, height: 70)
+                        .background(Circle().fill(Color.black))
+                        .overlay(Circle().strokeBorder(Theme.rim, lineWidth: 1))
+                }
+                .frame(width: 76, height: 76)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(greeting).font(Theme.font(28, .bold))
+                    HStack(spacing: 6) {
+                        Circle().fill(notch.brainReady ? Color(red: 0.3, green: 0.85, blue: 0.5) : Color(red: 1, green: 0.75, blue: 0.3)).frame(width: 7, height: 7)
+                        Text(subtitle).font(Theme.font(13.5)).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+            }
             // One way in, no shortcut tiles: the same chat as the orb.
             Button { OrbHome.enabled ? OrbHome.shared.showChat(focus: true) : notch.openChat() } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "sparkle").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.accent)
-                    Text("Ask Shua anything").font(Theme.font(15, .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text("Ask Shua anything").font(Theme.font(15, .medium)).foregroundStyle(.white.opacity(0.7))
                     Spacer(minLength: 8)
                     Text("⌥Space").font(Theme.font(12, .medium)).foregroundStyle(.white.opacity(0.4))
-                    Image(systemName: "mic.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.8))
-                        .frame(width: 32, height: 32).glassCircle(tint: Theme.accent)
+                    Image(systemName: "mic.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 34, height: 34).glassCircle(tint: Theme.accent)
                 }
                 .padding(.leading, 18).padding(.trailing, 8).frame(height: 52)
-                .glass(26, interactive: true)
+                .glassCapsule(level: .inset, interactive: true)
+                .contentShape(Capsule())
             }
             .buttonStyle(PressStyle())
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                RadialGradient(colors: [Theme.accent.opacity(0.22), .clear], center: UnitPoint(x: 0.06, y: 0.12), startRadius: 0, endRadius: 440)
+                LinearGradient(colors: [.white.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .allowsHitTesting(false)
+        }
+        .glass(26)
+    }
 
-            HStack(alignment: .top, spacing: 12) {
-                Card {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Up next", systemImage: "calendar").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
-                        if let next = lock.next {
-                            Text(next.title).font(Theme.font(15, .semibold)).lineLimit(1)
-                            Text(next.when, format: .relative(presentation: .named)).font(Theme.font(12)).foregroundStyle(.white.opacity(0.6))
-                        } else {
-                            Text("Nothing else today").font(Theme.font(15, .semibold))
-                            if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
-                            Button("Turn on Calendars") { SettingsNav.shared.page = .permissions }
-                                .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
-                                .help("Shua reads your Mac's calendars for Up next, the day sheet, meeting mode and the rain heads-up")
-                            }
-                        }
-                        if let t = notch.timer {
-                            HStack(spacing: 8) { TimerRing(timer: t, size: 16); Text(t.label).font(Theme.font(12.5, .medium)); TimerText(timer: t, size: 12.5) }
-                        }
+    private var upNext: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Up next", systemImage: "calendar").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
+                Spacer(minLength: 0)
+                if let next = lock.next {
+                    Text(next.title).font(Theme.font(16, .semibold)).lineLimit(2)
+                    Text(next.when, format: .relative(presentation: .named)).font(Theme.font(12.5)).foregroundStyle(Theme.accent)
+                } else {
+                    Text("Nothing else today").font(Theme.font(16, .semibold))
+                    if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+                        Button("Turn on Calendars") { SettingsNav.shared.page = .permissions }
+                            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+                            .help("Shua reads your Mac's calendars for Up next, the day sheet, meeting mode and the rain heads-up")
                     }
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Card {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("This Mac", systemImage: "laptopcomputer").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
-                        HStack(spacing: 16) {
-                            if let b = lock.battery { Stat(value: "\(b.percent)%", label: b.charging ? "Charging" : "Battery") }
-                            Stat(value: "\(history.items.count)", label: "Chats")
-                            Stat(value: profile.learned == nil ? "—" : "\(profile.facts)", label: "Things known")
-                        }
-                        Text(lock.output.map { "Sound on \($0.name)" } ?? "").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.45))
-                    }
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                if let t = notch.timer {
+                    HStack(spacing: 8) { TimerRing(timer: t, size: 16); Text(t.label).font(Theme.font(12.5, .medium)); TimerText(timer: t, size: 12.5) }
                 }
             }
+            .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
 
-            if let last = history.items.last {
-                Card {
+    private var thisMac: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("This Mac", systemImage: "laptopcomputer").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
+                Spacer(minLength: 0)
+                HStack(alignment: .top, spacing: 0) {
+                    if let b = lock.battery { Stat(value: "\(b.percent)%", label: b.charging ? "Charging" : "Battery"); Spacer(minLength: 10) }
+                    Stat(value: "\(history.items.count)", label: "Chats")
+                    Spacer(minLength: 10)
+                    Stat(value: profile.learned == nil ? "—" : "\(profile.facts)", label: "Things known")
+                    Spacer(minLength: 0)
+                }
+                if let o = lock.output {
+                    Label("Sound on \(o.name)", systemImage: "speaker.wave.2.fill").font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.45))
+                }
+            }
+            .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    /// The last three things you asked, newest first; a tap opens Chats.
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            heading("Recent chats") {
+                Button("See all") { SettingsNav.shared.page = .chats }
+                    .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            }
+            Card {
+                ForEach(Array(history.items.suffix(3).reversed().enumerated()), id: \.element.id) { i, item in
+                    if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.leading, 56) }
                     Button { SettingsNav.shared.page = .chats } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "bubble.left.fill").foregroundStyle(Theme.accent)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(last.asked).font(Theme.font(13, .semibold)).lineLimit(1)
-                                Text(last.reply).font(Theme.font(12)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
+                        HStack(alignment: .center, spacing: 12) {
+                            Image(systemName: item.spoken ? "waveform" : "text.bubble.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                                .frame(width: 30, height: 30).background(Circle().fill(Theme.accent.opacity(0.14)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.asked).font(Theme.font(13, .semibold)).lineLimit(1)
+                                Text(Self.oneLine(item.reply)).font(Theme.font(12)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.white.opacity(0.3))
+                            Spacer(minLength: 8)
+                            Text(item.date, format: .relative(presentation: .named)).font(Theme.font(11.5)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.25))
                         }
-                        .padding(14).contentShape(Rectangle())
+                        .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

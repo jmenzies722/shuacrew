@@ -214,6 +214,8 @@ struct SettingsView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        // Home has its own greeting for a header.
+                        if page != .home {
                         HStack(spacing: 14) {
                             Tile(symbol: page.symbol, color: page.color, size: 40)
                             VStack(alignment: .leading, spacing: 2) {
@@ -223,9 +225,10 @@ struct SettingsView: View {
                         }
                         .id(page).transition(.liquid)
                         .padding(.top, 6)
+                        }
                         detail.id(page).transition(.liquid)
                     }
-                    .padding(.horizontal, compact ? 18 : 26).padding(.top, 34).padding(.bottom, 30)
+                    .padding(.horizontal, compact ? 18 : 26).padding(.top, page == .home ? 14 : 34).padding(.bottom, 30)
                     .frame(maxWidth: 1040, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }

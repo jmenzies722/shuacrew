@@ -424,3 +424,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   gradient hairline rim, slim header (face in a ringed circle, "Shua" + status dot: green ready, blue listening,
   amber working), `TurnView(bubbles: true)` so your words are accent bubbles, a time-of-day greeting when empty, a
   2.5% top fade. `InputBar` draws its own placeholder (macOS ignores a TextField prompt's colour; it was unreadable).
+- Home page (2026-12-15): no generic page header (the greeting is the header; top padding 14). A lit glass hero holds
+  Shua's face, the greeting with a ready dot, and the "Ask Shua anything" bar. Then "Right now" (or Try saying as
+  tappable cards two across, one across under 600 pt), Up next + This Mac at equal height, and Recent chats (last 3,
+  newest first, one plain line each via `HomePane.oneLine`).
