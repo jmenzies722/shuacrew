@@ -312,3 +312,19 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   the ears until the talk keys are used. `micOurs` includes the ears (a spoken answer used to start meeting mode when
   a call app was open). `SHUACREW_EARS_ONLY=1` (with the feature run) says `SHUACREW_EARS_LINE` aloud and logs what
   the mic heard; it speaks out loud on the owner's Mac, so run it sparingly.
+- Driving, Skydive-style (2026-12-14, `Driving.swift`, `LiveScreen.swift`, `ShuaCrewCore/Drive.swift`): brain tool `do`
+  runs up to 20 hand steps (click/type/key/scroll/open/wait) in one call; after each step `LiveScreen.settle()` waits
+  only until the screen stops moving (a 48×27 brightness grid read from each BGRA frame on the capture queue,
+  `FrameSignature`/`Settle`: still for 0.25 s, at most 1.6 s), then one picture of the end state comes back (from the
+  stream: `look` uses the live frame while it runs). The stream (8 fps, 1568 px, Shua's windows left out, memory only)
+  starts with the first hand action (~85 ms) and stops 8 s after the last, on `done`, or on takeover
+  (`shua.liveEyes`). While driving: a breathing accent edge round the screen and a Stop bar at the bottom
+  (`shua.driveHUD`; both `sharingType = .none`, so never in the model's pictures); Stop calls
+  `GhostHands.takeOver`. Hand speed `shua.handSpeed` fast/normal/slow scales the ghost glide. Risky buttons
+  (`RiskyControl` = `policy.ts` `riskyControl`, same words: send/submit/delete/pay/publish…, first 40 chars): a click
+  by such a label (or ⌘Return) waits for a yes, a `do` batch asks once for all its risky steps, and the Mac refuses a
+  click whose real target is risky when the label asked for isn't (`RiskyControl.slipped`), so x/y can't slip past.
+  `mark` tool (`Marks`): circle/box/underline/arrow/text by label or look x,y, click-through, fades. Snapshot runs:
+  `SHUACREW_SNAPSHOT_STOP=drive` (with DESIGN) = HUD picture + live-eyes timings; `SHUACREW_SNAPSHOT_SETTINGS=1` =
+  only the app window's pages. Sidebar is now Home/Chats/Brain, Settings (Shua, Screen & Camera, Notch, General,
+  Permissions) and a folded More; Home shows four tips; finished answers drop research step chips when sources show.

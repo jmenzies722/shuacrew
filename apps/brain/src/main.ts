@@ -97,7 +97,9 @@ Research first:
 How you act on the Mac (fastest first):
 1. A direct route: open (apps, files, URLs), applescript (Music, Mail, Messages, Notes, Reminders, Calendar, Finder, Safari, System Events, and any scriptable app), shortcut (the person's own Shortcuts), or Bash.
 - Run commands with Bash, quietly in the background. Never open Terminal or any other terminal app, and never type commands into one: the person doesn't want terminal windows appearing.
-2. Only when there's no direct route: look at the screen, then click by the button's visible label (click with label) and type/key. Look again after acting if you need to confirm it worked.
+2. Only when there's no direct route, drive the UI, fast: put every step you can already see into ONE do call (open, click by visible label, type, keys); it waits for the screen to settle after each step and hands you a fresh picture at the end, so you don't need a separate look before or after. Then do the next batch from that picture. Use single click/type/key only for one isolated action. While you drive, the screen edge glows and a Stop bar shows; the owner moving the mouse or pressing a key takes over at once.
+- Send, Submit, Delete, Buy, Pay, Publish and the like (and ⌘Return in a composer) always wait for the owner's yes: click them by their visible label, never by x/y. Get everything else ready first so the yes is the last step.
+- To show rather than do ("where is…", "which one…", explaining the screen, coaching), use mark to circle or box it on their screen, with a few words beside it.
 - Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
 - "this" or "it" with selected text means the selected text: explain, translate, rewrite or answer it. Dropped files are what "these" refers to.
 - Real pictures: after a web search, show what you found as a links card (or an images card when it's about how things look: places, products, people, food, designs) and give every item the url of the page it came from. The app fetches each page's own picture and shows it, so you never need to find image addresses; never invent one.
@@ -399,6 +401,30 @@ const mac = createSdkMcpServer({
       guard(async (a) => text(String((await act("key", a)).message ?? "pressed")))),
     tool("scroll", "Scroll the window under the pointer.", { direction: z.enum(["up", "down", "left", "right"]), amount: z.number().optional() },
       guard(async (a) => text(String((await act("scroll", a)).message ?? "scrolled")))),
+    tool("do", "Drive the Mac in one go: several hand steps run back to back, each waiting only until the screen settles (watched live, no fixed sleeps), then you get ONE picture of the end state plus the front app's clickable labels. Use it for any UI work of two or more steps you can already see how to do (open an app, click by label, type, press keys): it is several times faster than click/look one at a time. Steps: {do:'click', label | x,y (+label naming what's there), double?, right?}, {do:'type', text}, {do:'key', keys}, {do:'scroll', direction, amount?}, {do:'open', target: app name, path or URL}, {do:'wait', ms}. It stops at the first step that fails or is refused and says which; read the result and the picture before going on. Buttons that send, pay, publish or delete wait for the owner's yes first (one card for the batch).",
+      { steps: z.array(z.object({
+          do: z.enum(["click", "type", "key", "scroll", "open", "wait"]),
+          label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), double: z.boolean().optional(), right: z.boolean().optional(),
+          text: z.string().optional(), keys: z.string().optional(), direction: z.enum(["up", "down", "left", "right"]).optional(), amount: z.number().optional(),
+          target: z.string().optional(), ms: z.number().optional(),
+        })).min(1).max(20),
+        summary: z.boolean().optional().describe("false: picture only, without the list of clickable labels") },
+      async (a) => {
+        try {
+          const r = await act("do", a);
+          const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [{ type: "text" as const, text: String(r.message ?? "done") }];
+          if (r.image) content.push({ type: "image" as const, data: String(r.image), mimeType: "image/jpeg" }, { type: "text" as const, text: String(r.summary ?? "") });
+          return { content };
+        } catch (e) { return failed(e); }
+      }),
+    tool("mark", "Draw on the owner's screen to show them something, without clicking: circle a button, box a paragraph, underline a line, point an arrow, or put a short note beside it. Use it when you explain what's on screen (\"which one do I click?\", \"where is it?\", reviewing their work) and in coach mode. Each mark: shape (circle, box, underline, arrow, text), label (the control's visible text) or x,y (+ w,h) in pixels of your last look, text? (a few words beside it), color? (red, green, yellow, orange, blue, purple, pink, white; default Shua's colour). Up to 12 marks; they fade after seconds (default 8). op clear removes them.",
+      { marks: z.array(z.object({
+          shape: z.enum(["circle", "box", "underline", "arrow", "text"]).optional(), label: z.string().optional(),
+          x: z.number().optional(), y: z.number().optional(), w: z.number().optional(), h: z.number().optional(),
+          text: z.string().optional(), color: z.string().optional(),
+        })).optional(),
+        seconds: z.number().optional(), color: z.string().optional(), op: z.enum(["draw", "clear"]).optional() },
+      guard(async (a) => text(String((await act("mark", a)).message ?? "drawn")))),
     tool("media", "Music (Apple Music or Spotify): action play (with query = a song, artist or album to find and play), pause, toggle, next, previous, playlist (query = its name), shuffle, repeat, love, add_to_library, play_similar, seek (value = seconds), volume (value 0-100), mute, now_playing.",
       { action: z.string(), query: z.string().optional(), value: z.number().optional() },
       guard(async (a) => text(String((await act("media", a)).message ?? "ok")))),

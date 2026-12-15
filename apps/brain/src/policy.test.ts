@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { judge, judgeLocked } from "./policy.ts";
+import { judge, judgeLocked, riskyControl } from "./policy.ts";
 
 test("everyday commands run without asking", () => {
   for (const command of ["ls ~/Downloads", "open -a Safari", "git status", "mdfind 'kind:pdf invoice'", "say hi", "date"]) {
@@ -122,4 +122,24 @@ test("texts and calls wait for a yes; reminders, location and tasks run", () => 
   assert.deepEqual(judge("mcp__mac__call", { to: "Mom" }), { kind: "confirm", reason: "call Mom" });
   for (const t of ["remind", "location", "start_task", "tasks"]) assert.equal(judge(`mcp__mac__${t}`, {}).kind, "allow", t);
   for (const t of ["message", "call", "start_task", "location"]) assert.equal(judgeLocked(`mcp__mac__${t}`, {}).kind, "deny", t);
+});
+
+test("risky buttons wait for a yes, by label, in batches and by send keys", () => {
+  for (const label of ["Send", "send now", "Submit", "Delete", "Delete Forever", "Move to Trash", "Purchase", "Buy Now", "Place order", "Pay", "Check out", "Publish", "Post", "Merge pull request", "Transfer"]) {
+    assert.ok(riskyControl(label), label);
+    assert.equal(judge("mcp__mac__click", { label }).kind, "confirm", label);
+  }
+  for (const label of ["Sent", "Sender", "Posts", "Payment methods", "Settings", "Cancel", "Save", "Compose", "Buyer guide", "Inbox", "Reply", "Deleted Items", "Open", ""]) {
+    assert.equal(riskyControl(label), undefined, label);
+  }
+  assert.equal(riskyControl("Read how our team thinks about the craft of writing and then send"), undefined);
+  assert.equal(judge("mcp__mac__click", { x: 10, y: 20 }).kind, "allow"); // the Mac refuses x/y clicks that land on a risky control
+  assert.equal(judge("mcp__mac__key", { keys: "cmd+return" }).kind, "confirm");
+  assert.equal(judge("mcp__mac__key", { keys: "return" }).kind, "allow");
+  const batch = judge("mcp__mac__do", { steps: [{ do: "click", label: "Compose" }, { do: "type", text: "hi" }, { do: "click", label: "Send" }] });
+  assert.equal(batch.kind, "confirm");
+  assert.match((batch as { reason: string }).reason, /Send/);
+  assert.equal(judge("mcp__mac__do", { steps: [{ do: "click", label: "Compose" }, { do: "key", keys: "cmd+t" }] }).kind, "allow");
+  assert.equal(judgeLocked("mcp__mac__do", { steps: [] }).kind, "deny");
+  assert.equal(judgeLocked("mcp__mac__mark", {}).kind, "deny");
 });

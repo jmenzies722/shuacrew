@@ -101,6 +101,8 @@ public enum WeekWrap {
 /// Things worth knowing you can say: one list for the notch's "what can I say" sheet and the app's Home.
 public enum Tips {
     public static let all: [(say: String, does: String, symbol: String)] = [
+        ("Reply to my last email for me", "Shua drives Mail while you watch; Send waits for your yes", "cursorarrow.motionlines"),
+        ("Show me where the export button is", "Circles it on your screen; nothing is clicked", "pencil.and.outline"),
         ("My day", "The rest of today's calendar, as a sheet", "calendar"),
         ("Note that the landlord called", "Straight into Notes, with the app you were in", "note.text"),
         ("Focus for 25 minutes", "A timer, and deep-work music if nothing is playing", "timer"),

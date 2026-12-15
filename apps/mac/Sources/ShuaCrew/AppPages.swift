@@ -302,8 +302,14 @@ struct HomePane: View {
     private var trySaying: some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Try saying", systemImage: "quote.bubble").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
-                ForEach(Array(Tips.all.enumerated()), id: \.offset) { _, tip in
+                HStack {
+                    Label("Try saying", systemImage: "quote.bubble").font(Theme.font(12, .semibold)).foregroundStyle(.white.opacity(0.5))
+                    Spacer()
+                    Button(allTips ? "Fewer" : "All \(Tips.all.count)") { withAnimation(Theme.snappy) { allTips.toggle() } }
+                        .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
+                }
+                // Four at a time keeps Home a glance; the rest are one tap away.
+                ForEach(Array(Tips.all.prefix(allTips ? Tips.all.count : 4).enumerated()), id: \.offset) { _, tip in
                     Button { notch.submit(tip.say) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: tip.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).frame(width: 18)
@@ -320,6 +326,7 @@ struct HomePane: View {
         }
     }
 
+    @State private var allTips = false
     /// The page's own width: eight shortcuts sit four across, or two across in a narrow window (never a ragged row).
     @State private var width: CGFloat = 700
 

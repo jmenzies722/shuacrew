@@ -106,7 +106,7 @@ export function planVerdict(original: string[], answer: { steps?: unknown; stop?
 // ---- Self-check at the end ---------------------------------------------------------------------------------------
 
 /** Tools that change something on the Mac by hand. Three or more in a turn is a job worth checking at the end. */
-export const HANDS = /^(click|type|key|scroll|applescript|shortcut|open|desk|dock|files|system|prompt|Write|Edit|MultiEdit|Bash)$/;
+export const HANDS = /^(click|do|type|key|scroll|applescript|shortcut|open|desk|dock|files|system|prompt|Write|Edit|MultiEdit|Bash)$/;
 export function needsCheck(tools: string[], checked: boolean, nudged: boolean): boolean {
   return !checked && !nudged && tools.filter((t) => HANDS.test(t.replace(/^mcp__mac__/, ""))).length >= 3;
 }

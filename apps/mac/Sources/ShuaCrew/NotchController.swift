@@ -104,6 +104,7 @@ final class NotchController {
             }
         }
         actions.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
+        Driving.shared.ownWindows = { [weak self] in self.map { [$0.panel.windowNumber] } ?? [] }
         actions.onShow = { [weak self] card in
             guard let self, let i = self.model.turns.indices.last else { return "There's no answer to attach the card to." }
             withAnimation(Theme.spring) { self.model.turns[i].cards.append(card) }
@@ -299,6 +300,7 @@ final class NotchController {
         GhostHands.shared.onTakeover = { [weak self] in
             guard let self else { return }
             self.comeBack()
+            Driving.shared.end()
             // You moved the mouse or typed while Shua was driving: stop it at once and say so.
             guard self.model.activity != .idle else { return }
             self.model.stop()
@@ -1772,6 +1774,7 @@ final class NotchController {
             if speak { voice.speak(streaming: "Before I \(reason), can I go ahead?\n") }
         case .done(let ms, _):
             comeBack()
+            Driving.shared.end()
             model.turns[i].done = true
             model.turns[i].step = nil
             model.turns[i].ms = ms

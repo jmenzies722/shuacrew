@@ -126,7 +126,7 @@ extension SettingsPage {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case home, chats, brain, general, shua, senses, knowledge, notch, playing, lock, dock, power, permissions, about
+    case home, chats, brain, shua, senses, notch, general, permissions, knowledge, playing, lock, dock, power, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -160,9 +160,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .power: "developer engineer effort tasks background model logs debug permissions tools latency"; case .permissions: "accessibility privacy access"; case .about: "version logs"
         }
     }
+    /// Two short lists instead of three: what you use, the settings you change, and the rest folded under More.
     var group: String {
         switch self {
-        case .home, .chats, .brain: ""; case .shua, .senses, .knowledge: "Assistant"; case .notch, .playing, .lock, .dock: "Surfaces"; case .general, .power, .permissions, .about: "ShuaCrew"
+        case .home, .chats, .brain: ""
+        case .shua, .senses, .notch, .general, .permissions: "Settings"
+        case .knowledge, .playing, .lock, .dock, .power, .about: "More"
         }
     }
 }
@@ -179,6 +182,7 @@ struct SettingsView: View {
     @State private var hovered: SettingsPage?
     /// A narrow window (half a small screen): the sidebar folds down to its icons.
     @State private var compact = false
+    @AppStorage("shua.sidebarMore") private var showMore = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -230,10 +234,27 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(Dictionary(grouping: SettingsPage.allCases.filter { nav.matches($0) }, by: \.group).sorted { order($0.key) < order($1.key) }), id: \.key) { group, pages in
                 if !group.isEmpty && compact { Color.white.opacity(0.08).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 6) }
-                if !group.isEmpty && !compact {
-                    Text(group).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.4)).padding(.leading, 12).padding(.top, 12).padding(.bottom, 3)
+                if group == "More" {
+                    // Folded unless you open it, search, or are on one of its pages.
+                    let open = showMore || !nav.search.isEmpty || pages.contains(page)
+                    Button { withAnimation(Theme.snappy) { showMore.toggle() } } label: {
+                        HStack(spacing: 5) {
+                            if !compact { Text("More").font(Theme.font(11, .semibold)) }
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
+                        }
+                        .foregroundStyle(.white.opacity(0.4))
+                        .padding(.leading, compact ? 14 : 12).padding(.top, 12).padding(.bottom, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(pages.map(\.title).joined(separator: ", "))
+                    if open { ForEach(pages) { p in pageRow(p) }.transition(.opacity) }
+                } else {
+                    if !group.isEmpty && !compact {
+                        Text(group).font(Theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.4)).padding(.leading, 12).padding(.top, 12).padding(.bottom, 3)
+                    }
+                    ForEach(pages) { p in pageRow(p) }
                 }
-                ForEach(pages) { p in pageRow(p) }
             }
         }
     }
@@ -287,7 +308,7 @@ struct SettingsView: View {
         .modifier(FloatingSidebar())
     }
 
-    private func order(_ g: String) -> Int { ["", "Assistant", "Surfaces", "ShuaCrew"].firstIndex(of: g) ?? 9 }
+    private func order(_ g: String) -> Int { ["", "Settings", "More"].firstIndex(of: g) ?? 9 }
 
     @ViewBuilder private var detail: some View {
         switch page {
@@ -390,7 +411,17 @@ struct SettingsView: View {
                     Row("Your pointer stays where you left it", symbol: "cursorarrow.and.square.on.square.dashed", color: .purple) {
                         Toggle("", isOn: Binding(get: { GhostHands.keepPointer }, set: { UserDefaults.standard.set($0, forKey: GhostHands.keepKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
                     }
-                    Note("A glowing ring glides to each spot before Shua clicks, scrolls or types. Move the mouse or press a key and you're back in control: Shua stops at once. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
+                    Row("Hand speed", symbol: "hare.fill", color: .purple) {
+                        GlassSegments(selection: Binding(get: { UserDefaults.standard.string(forKey: GhostHands.speedKey) ?? "fast" }, set: { UserDefaults.standard.set($0, forKey: GhostHands.speedKey); notch.objectWillChange.send() }),
+                                      options: [("fast", "Fast"), ("normal", "Normal"), ("slow", "Slow")])
+                    }
+                    Row("Live eyes while driving", symbol: "eye.circle.fill", color: .teal) {
+                        Toggle("", isOn: Binding(get: { Driving.liveEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.liveKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Row("Glowing edge and Stop bar while driving", symbol: "rectangle.dashed", color: .teal) {
+                        Toggle("", isOn: Binding(get: { Driving.hudEnabled }, set: { UserDefaults.standard.set($0, forKey: Driving.hudKey); notch.objectWillChange.send() })).labelsHidden().toggleStyle(GlassSwitch())
+                    }
+                    Note("Say what to do and Shua drives: several steps at once, each waiting only until the screen settles, watched live and kept in memory only. Move the mouse, press any key or hit Stop and you're back in control at once. Send, Submit, Delete, Buy, Pay and Publish buttons always wait for your yes. Say “undo that” to reverse Shua's last change: a file it wrote, the volume, an app it opened, dark mode or text it typed.")
                     Row("Look to talk", symbol: "eye.fill", color: .indigo) {
                         if LookToTalk.calibration != nil {
                             Button("Teach my look again") { notch.calibrateLook() }.buttonStyle(PillStyle(primary: false))

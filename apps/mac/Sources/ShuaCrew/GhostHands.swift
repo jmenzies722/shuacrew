@@ -15,6 +15,11 @@ final class GhostHands {
     /// Your pointer stays where you left it: after Shua clicks somewhere, the real pointer goes straight back.
     static let keepKey = "shua.keepPointer"
     static var keepPointer: Bool { UserDefaults.standard.object(forKey: keepKey) as? Bool ?? true }
+    /// How fast the hand travels (Settings → Shua → Hands): fast by default, slow to follow along.
+    static let speedKey = "shua.handSpeed"
+    static var speed: Double {
+        switch UserDefaults.standard.string(forKey: speedKey) ?? "fast" { case "slow": 1.8; case "normal": 1; default: 0.55 }
+    }
     /// The name tag: dark glass, so the cursor never reads as yours.
     private static let tagColour = NSColor(white: 0.08, alpha: 0.82).cgColor
 
@@ -129,11 +134,17 @@ final class GhostHands {
             let now = NSEvent.mouseLocation
             guard hypot(now.x - last.x, now.y - last.y) > 30 else { return }
         }
+        takeOver("input \(e.type.rawValue)")
+    }
+
+    /// You're in control again: the HUD's Stop, Esc Esc, or your own mouse or keys. Shua's hands are refused for a
+    /// few seconds and the turn stops.
+    func takeOver(_ why: String) {
         stoppedUntil = Date().addingTimeInterval(4)
         actedAt = .distantPast
         stopWatching()
         flashStop()
-        Log.line("ghost hands: you took over (\(e.type.rawValue))")
+        Log.line("ghost hands: you took over (\(why))")
         onTakeover?()
     }
 
@@ -262,7 +273,7 @@ final class GhostHands {
         ripple.opacity = 0
         CATransaction.commit()
         let distance = hypot(local.x - from.x, local.y - from.y)
-        let duration = min(0.42, max(0.16, Double(distance) / 2600))
+        let duration = min(0.42, max(0.16, Double(distance) / 2600)) * Self.speed
         step += 1
         if let t = total, step > t { total = step }
         let count = total.map { "\(step) of \($0)" } ?? (step > 1 ? "Step \(step)" : "")

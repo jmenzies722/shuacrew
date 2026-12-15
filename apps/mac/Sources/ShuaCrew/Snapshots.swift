@@ -20,6 +20,8 @@ enum Snapshots {
         // SHUACREW_SNAPSHOT_DESIGN=1: the look of everything (notch states, a mock streamed answer with cards, every
         // Settings page) without asking the brain or changing anything on the Mac.
         if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_DESIGN"] != nil { await design(notch, base); return }
+        // SHUACREW_SNAPSHOT_SETTINGS=1: only the app window's pages (a minute instead of seven).
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_SETTINGS"] != nil { await settingsPages(base); return }
         // Look to talk: the glow as a glance charges, and teaching Shua your look.
         for g in [0.45, 0.95] {
             m.gaze = g; try? await Task.sleep(for: .milliseconds(500))
@@ -175,6 +177,10 @@ enum Snapshots {
             try? await Task.sleep(for: .milliseconds(2200))
             Log.line("duck test \(p.app): before \(before), during \(during), after \(read())")
         }
+        await settingsPages(base)
+    }
+
+    private static func settingsPages(_ base: String) async {
         for page in [SettingsPage.home, .chats, .brain, .general, .shua, .senses, .knowledge, .notch, .playing, .lock, .dock, .power, .permissions] {
             let n = SettingsWindow.shared.snapshotWindow(page)
             try? await Task.sleep(for: .milliseconds(700))
@@ -190,9 +196,38 @@ enum Snapshots {
         Log.line("snapshots written to \(base)-*.png")
     }
 
+    /// Driving: the HUD, the glowing edge and marks as they look mid-task, plus live eyes measured (start time, frame
+    /// size, how long a still screen takes to count as settled, a look straight from the stream). Nothing is clicked.
+    private static func driveRehearsal(_ base: String) async {
+        let pause = { (ms: Int) async in try? await Task.sleep(for: .milliseconds(ms)) }
+        let windows = await Driving.shared.demo()
+        await pause(500)
+        if let hud = windows.first { _ = await capture(hud, "\(base)-drive-hud.png") }
+        let live = Driving.shared.live
+        await pause(400)
+        let settled = await Driving.shared.settle()
+        let frame = Driving.shared.frame()
+        Log.line("drive rehearsal: live \(live.running), frame \(frame.map { "\($0.width)x\($0.height)" } ?? "none"), signature \(live.signature != nil), still screen settled in \(settled.ms) ms (moved \(settled.moved))")
+        if let screen = NSScreen.main {
+            let primary = NSScreen.screens.first?.frame.height ?? 0
+            let mid = CGPoint(x: screen.frame.midX, y: primary - screen.frame.midY)
+            Marks.shared.draw([
+                .init(shape: .circle, rect: CGRect(x: mid.x - 60, y: mid.y - 18, width: 120, height: 36), text: "Click this one", color: Marks.color(nil)),
+                .init(shape: .box, rect: CGRect(x: mid.x - 220, y: mid.y + 80, width: 440, height: 60), text: nil, color: Marks.color("yellow")),
+                .init(shape: .arrow, rect: CGRect(x: mid.x + 160, y: mid.y - 140, width: 80, height: 30), text: "Settings", color: Marks.color("pink")),
+            ], seconds: 3)
+            await pause(400)
+            Log.line("drive rehearsal: marks drawn")
+        }
+        Driving.shared.end()
+        await pause(500)
+        Log.line("drive rehearsal: after end live \(live.running), active \(Driving.shared.active)")
+    }
+
     private static func design(_ notch: NotchController, _ base: String) async {
         let m = notch.model
         let pause = { (ms: Int) async in try? await Task.sleep(for: .milliseconds(ms)) }
+        if ProcessInfo.processInfo.environment["SHUACREW_SNAPSHOT_STOP"] == "drive" { await driveRehearsal(base); Log.line("design snapshots written (drive only)"); exit(0) }
         m.activity = .thinking("Thinking"); await pause(700)
         await shot(notch, "\(base)-live.png")
         m.activity = .idle
@@ -479,6 +514,7 @@ enum Snapshots {
         let ghost = await GhostHands.shared.demo()
         await pause(250)
         _ = await capture(ghost, "\(base)-cursor.png")
+        await driveRehearsal(base)
         Log.line(Desk.rehearse())
         Log.line(await ScreenRewind.shared.rehearse())
         SettingsWindow.shared.hide()

@@ -2,55 +2,87 @@ import AppKit
 import ApplicationServices
 import CoreImage
 import ScreenCaptureKit
+import ShuaCrewCore
 
-/// Spark watching live: a ScreenCaptureKit stream of the display at one frame a second, kept only in memory — the
-/// newest frame replaces the last, nothing is written to disk. macOS shows its recording indicator while it runs.
+/// Shua's live eyes while it drives: a ScreenCaptureKit stream of the display (Shua's own windows left out), several
+/// frames a second, kept only in memory. The newest frame replaces the last and nothing is written to disk. macOS
+/// shows its recording indicator while it runs.
+///
+/// Each frame also leaves a tiny brightness grid (`FrameSignature`, read straight from the pixel buffer on the capture
+/// queue, a few microseconds), so "has the screen settled since that click?" is answered from the stream instead of a
+/// fixed sleep and a fresh screenshot. That is where the speed comes from: the hands wait exactly as long as the app
+/// takes, and the picture the brain gets next is already here.
 @MainActor
 final class LiveScreen: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "shuacrew.live-screen")
     private let context = CIContext()
-    /// The newest frame, kept unconverted: turning it into an image costs GPU time, so that happens only when Spark
-    /// actually looks (frame()), never once a second in the background while its voice model needs the GPU.
+    /// The newest frame, kept unconverted: turning it into an image costs GPU time, so that happens only when Shua
+    /// actually looks (frame()), never for every frame.
     private var latest: CIImage?
     private(set) var latestAt = Date.distantPast
+    private(set) var signature: FrameSignature?
+    private(set) var signatureAt: TimeInterval = 0
     private(set) var screen: NSScreen?
+    /// Size of the frames in pixels (what x/y in a picture from here mean).
+    private(set) var size = CGSize.zero
     var running: Bool { stream != nil }
     var onStop: ((String?) -> Void)?
 
-    func start(on screen: NSScreen, excluding windowNumbers: [Int]) async throws {
+    func start(on screen: NSScreen, excluding windowNumbers: [Int], fps: Int = 8) async throws {
         stop()
         let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == number }) ?? content.displays.first else { throw LiveError.noDisplay }
         let mine = content.windows.filter { w in windowNumbers.contains(Int(w.windowID)) }
         let config = SCStreamConfiguration()
-        // At most 1600 px on the long side: plenty to read the screen, a fraction of a full Retina frame's cost.
-        let full = CGSize(width: Double(display.width) * screen.backingScaleFactor, height: Double(display.height) * screen.backingScaleFactor)
-        let scale = min(1, 1600 / max(full.width, full.height))
-        config.width = Int(full.width * scale)
-        config.height = Int(full.height * scale)
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 1) // one frame a second is plenty to follow along
+        // The same size a look sends (1568 px on the long side): what the model reads well, a fraction of Retina.
+        let longest = 1568.0
+        let scale = min(1, longest / Double(max(display.width, display.height)))
+        config.width = Int(Double(display.width) * scale)
+        config.height = Int(Double(display.height) * scale)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, min(fps, 15))))
+        config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = true
-        config.queueDepth = 3
+        config.queueDepth = 4
         let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: mine), configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
         self.screen = screen
+        self.size = CGSize(width: config.width, height: config.height)
+        signatureAt = ProcessInfo.processInfo.systemUptime
     }
 
     func stop() {
         guard let stream else { return }
         self.stream = nil
         latest = nil
+        signature = nil
         Task { try? await stream.stopCapture() }
     }
 
-    /// The newest frame, if it's fresh enough to trust.
+    /// The newest frame, if it's fresh enough to trust. A still screen sends no new frames, so "fresh" means the
+    /// stream is alive, not that the picture changed.
     func frame(maxAge: TimeInterval = 3) -> CGImage? {
-        guard let latest, Date().timeIntervalSince(latestAt) <= maxAge else { return nil }
+        guard let latest, running || Date().timeIntervalSince(latestAt) <= maxAge else { return nil }
         return context.createCGImage(latest, from: latest.extent)
+    }
+
+    /// Wait for the screen to stop moving (an app reacting to a click, a page loading, a sheet sliding in).
+    /// Returns whether anything moved at all, and how long it took.
+    func settle(quiet: TimeInterval = 0.25, limit: TimeInterval = 1.6) async -> (moved: Bool, ms: Int) {
+        let start = ProcessInfo.processInfo.systemUptime
+        var watch = Settle(at: start, quiet: quiet, limit: limit)
+        var seenAt = signatureAt
+        while running {
+            try? await Task.sleep(for: .milliseconds(33))
+            let now = ProcessInfo.processInfo.systemUptime
+            var state = watch.state(at: now)
+            if signatureAt != seenAt, let sig = signature { seenAt = signatureAt; state = watch.feed(sig, at: signatureAt) }
+            if state != .waiting { return (watch.moved, Int((now - start) * 1000)) }
+        }
+        return (false, 0)
     }
 
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -58,12 +90,35 @@ final class LiveScreen: NSObject, SCStreamOutput, SCStreamDelegate {
         // Only complete frames: ScreenCaptureKit also sends "idle" buffers when nothing changed.
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete { return }
+        let sig = Self.signature(of: pixels)
+        let at = ProcessInfo.processInfo.systemUptime
         let image = CIImage(cvPixelBuffer: pixels)
         Task { @MainActor in
             guard self.stream === stream else { return }
             self.latest = image
             self.latestAt = Date()
+            if let sig { self.signature = sig; self.signatureAt = at }
         }
+    }
+
+    /// A 48×27 grid of brightness samples read straight from a BGRA buffer: no copy, no GPU.
+    nonisolated static func signature(of pixels: CVPixelBuffer, columns: Int = 48, rows: Int = 27) -> FrameSignature? {
+        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
+        let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels), stride = CVPixelBufferGetBytesPerRow(pixels)
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        var cells = [UInt8](repeating: 0, count: columns * rows)
+        for r in 0..<rows {
+            let y = min(height - 1, (r * 2 + 1) * height / (rows * 2))
+            for c in 0..<columns {
+                let x = min(width - 1, (c * 2 + 1) * width / (columns * 2))
+                let p = bytes + y * stride + x * 4
+                cells[r * columns + c] = UInt8((Int(p[2]) * 77 + Int(p[1]) * 150 + Int(p[0]) * 29) >> 8)
+            }
+        }
+        return FrameSignature(columns: columns, rows: rows, cells: cells)
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -71,6 +126,7 @@ final class LiveScreen: NSObject, SCStreamOutput, SCStreamDelegate {
             guard self.stream === stream else { return }
             self.stream = nil
             self.latest = nil
+            self.signature = nil
             self.onStop?(error.localizedDescription)
         }
     }

@@ -61,6 +61,43 @@ export function connectorVerdict(tool: string): Verdict | undefined {
   return { kind: "confirm", reason: `${action.replace(/_/g, " ")} in ${server}` };
 }
 
+/**
+ * Buttons that send, pay, publish or delete. Same words as the Mac's `RiskyControl` (ShuaCrewCore/Drive.swift), which
+ * also refuses a click whose real target is one of these when the label asked for isn't, so neither side alone can be
+ * talked past. Only the first 40 characters count: a long sentence isn't a button.
+ */
+const RISKY_CONTROL: Array<[string, string]> = [
+  ["send|send now|send message|send email", "send"],
+  ["submit|submit order|submit payment", "submit"],
+  ["delete|delete forever|delete permanently|delete account|erase|remove|discard|move to trash|empty trash", "delete"],
+  ["purchase|buy|buy now|place order|pay|pay now|checkout|check out|complete order|confirm order|confirm purchase|subscribe|transfer", "pay"],
+  ["publish|post|tweet|share now|go live|merge|deploy", "publish"],
+];
+const RISKY = RISKY_CONTROL.map(([words, reason]) => [
+  new RegExp(`(?<![\\p{L}\\p{N}])(${words.split("|").map((w) => w.replace(/[.*+?^${}()[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, "iu"),
+  reason,
+] as const);
+
+export function riskyControl(label: unknown): string | undefined {
+  const text = String(label ?? "").trim().slice(0, 40);
+  if (!text) return undefined;
+  for (const [rule, reason] of RISKY) if (rule.test(text)) return reason;
+  return undefined;
+}
+
+/** Keys that send in most composers (Mail, Messages, Slack): ⌘Return, ⌘Enter. */
+const SENDS_BY_KEY = /^(cmd|command)\+(return|enter)$|^cmd\+shift\+d$/i;
+
+function handStep(kind: string, input: Record<string, unknown>): Verdict | undefined {
+  if (kind === "click" && riskyControl(input.label)) return { kind: "confirm", reason: `press “${String(input.label).trim()}”` };
+  if (kind === "key") {
+    const keys = String(input.keys ?? "").replace(/\s/g, "");
+    if (SENDS_BY_KEY.test(keys)) return { kind: "confirm", reason: `press ${input.keys} (it usually sends)` };
+    if (/^(cmd\+q|cmd\+opt\+esc|cmd\+shift\+q|cmd\+backspace|cmd\+delete)$/i.test(keys)) return { kind: "confirm", reason: `press ${input.keys}` };
+  }
+  return undefined;
+}
+
 export function judge(tool: string, input: Record<string, unknown>): Verdict {
   const connector = connectorVerdict(tool);
   if (connector) return connector;
@@ -106,8 +143,12 @@ export function judge(tool: string, input: Record<string, unknown>): Verdict {
   if (name === "system" && /^(lock|sleep|empty_trash|eject_all|restart|shutdown)$/.test(String(input.action ?? ""))) {
     return { kind: "confirm", reason: String(input.action).replace("_", " ") };
   }
-  if (name === "key" && /^(cmd\+q|cmd\+opt\+esc|cmd\+shift\+q|cmd\+backspace|cmd\+delete)$/i.test(String(input.keys ?? "").replace(/\s/g, ""))) {
-    return { kind: "confirm", reason: `press ${input.keys}` };
+  if (name === "click" || name === "key") return handStep(name, input) ?? { kind: "allow" };
+  if (name === "do") {
+    // A batch waits for one yes covering every risky step in it, named on the card.
+    const steps = Array.isArray(input.steps) ? (input.steps as Array<Record<string, unknown>>) : [];
+    const risky = steps.map((st) => handStep(String(st?.do ?? ""), st ?? {})).filter((v): v is Verdict & { kind: "confirm" } => v?.kind === "confirm");
+    return risky.length ? { kind: "confirm", reason: risky.map((v) => v.reason).join(", then ") } : { kind: "allow" };
   }
   return { kind: "allow" };
 }

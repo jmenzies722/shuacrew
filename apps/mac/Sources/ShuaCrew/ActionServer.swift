@@ -169,13 +169,18 @@ final class ActionServer {
         case "location":
             let r = await Location.shared.describe()
             return ["ok": r.ok, "message": r.message]
-        case _ where ["click", "type", "key", "scroll"].contains(name) && GhostHands.shared.refusing:
-            return ["ok": false, "message": "The owner just took back control of the mouse and keyboard. Stop using your hands; say in one sentence where you got to and ask whether to carry on."]
-        case "click": return await click(a)
+        case _ where ["click", "type", "key", "scroll", "do"].contains(name) && GhostHands.shared.refusing:
+            return ["ok": false, "message": Self.tookOver]
+        case "click":
+            await Driving.shared.begin((a["label"] as? String).map { "Clicking \($0)" } ?? "Clicking", on: screen)
+            return await click(a)
+        case "do": return await drive(a)
+        case "mark": return mark(a)
         case "hands": // the brain is about to click or type some other way (AppleScript)
             await GhostHands.shared.clearTheWay()
             return ["ok": true, "message": "Clear."]
         case "type":
+            await Driving.shared.begin("Typing", on: screen)
             await focus()
             let app = SparkHands.target
             let r = await GhostHands.shared.act(at: Self.caret(), "Typing") { SparkHands.act(["type": "type", "text": a["text"] ?? ""], screen: screen) }
@@ -184,6 +189,7 @@ final class ActionServer {
         case "paste_prompt":
             return await PromptPaste.paste(a["text"] as? String ?? "")
         case "key":
+            await Driving.shared.begin("Pressing \(a["keys"] as? String ?? "a key")", on: screen)
             await focus()
             let keys = a["keys"] as? String ?? ""
             let r = await GhostHands.shared.act(at: nil, keys) { SparkHands.act(["type": "key", "keys": keys], screen: screen) }
@@ -194,6 +200,7 @@ final class ActionServer {
             let wheel = Int32(max(1, min(30, lines))) * (direction == "up" || direction == "left" ? 1 : -1)
             let horizontal = direction == "left" || direction == "right"
             let here = CGEvent(source: nil)?.location
+            await Driving.shared.begin("Scrolling \(direction)", on: screen)
             await GhostHands.shared.act(at: here, "Scrolling \(direction)") {
                 CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: horizontal ? 0 : wheel, wheel2: horizontal ? wheel : 0, wheel3: 0)?.post(tap: .cghidEventTap)
             }
@@ -335,6 +342,13 @@ final class ActionServer {
             return ["ok": false, "message": "Shua needs Screen Recording: System Settings → Privacy & Security → Screen & System Audio Recording → turn on ShuaCrew."]
         }
         let screen = self.screen
+        // Driving: the newest frame from the live stream is already here (no capture, no wait).
+        if let live = Driving.shared.frame(), let liveScreen = Driving.shared.live.screen, liveScreen == screen {
+            guard let jpeg = await Task.detached(operation: { NSBitmapImageRep(cgImage: live).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) }).value else { return ["ok": false, "message": "Couldn't encode the screenshot."] }
+            let w = Double(live.width), h = Double(live.height)
+            lastLook = (screen, w, h)
+            return ["ok": true, "image": jpeg.base64EncodedString(), "summary": wanted ? summary(on: screen, width: w, height: h) : "", "live": true]
+        }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
@@ -385,6 +399,7 @@ final class ActionServer {
         if let label = (a["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, a["x"] == nil {
             guard AXIsProcessTrusted() else { SparkHands.askForAccess(); return ["ok": false, "message": "Shua needs Accessibility access to click: Privacy & Security → Accessibility → ShuaCrew."] }
             guard let found = SparkPress.find(label) else { return ["ok": false, "message": "Couldn't find “\(label)” on screen. Look first, then click by x/y."] }
+            if let risky = RiskyControl.slipped(asked: label, found: found.name) { return Self.riskyRefusal(risky) }
             let before = ClickCheck.state(at: found.center)
             let pressed = await GhostHands.shared.act(at: found.center, found.name, target: ClickCheck.frame(of: found.element)) { () -> Bool in
                 if Self.clickDry { return false }
@@ -407,6 +422,7 @@ final class ActionServer {
             Log.line("click refused: expected \(expected.prefix(40)), found \(target.name.prefix(40))")
             return ["ok": false, "message": "Not clicked: at that spot the screen shows “\(target.name)”, not “\(expected)”. The screen may have moved since your look. Look again and click the right spot, or click by label; pass force true only if “\(target.name)” really is what you want."]
         }
+        if let target, let risky = RiskyControl.slipped(asked: expected, found: target.name) { return Self.riskyRefusal(risky) }
         let before = ClickCheck.state(at: spot)
         let name = target.flatMap { $0.name.isEmpty ? nil : $0.name } ?? (expected.isEmpty ? "that spot" : expected)
         let r = await GhostHands.shared.act(at: spot, expected.isEmpty ? (target?.name.isEmpty == false ? target!.name : "Clicking") : expected, target: target?.frame) { Self.clickDry ? (ok: true, message: "Clicked “\(name)”") : SparkHands.act(args, screen: look.screen) }
@@ -424,6 +440,114 @@ final class ActionServer {
         Log.line("click unverified: \(name.prefix(40))")
         return ["ok": true, "verified": false, "message": "\(done), but nothing I can read on screen changed afterwards: it may have missed, or the change isn't visible to me. Look at the screen to check before you go on, and don't tell them it worked until you've seen it."]
     }
+
+    static let tookOver = "The owner just took back control of the mouse and keyboard. Stop using your hands; say in one sentence where you got to and ask whether to carry on."
+
+    private static func riskyRefusal(_ control: String) -> [String: Any] {
+        Log.line("click refused: risky control \(control.prefix(40)) not named in the ask")
+        return ["ok": false, "message": "Not clicked: that is the “\(control)” button, which sends, pays, publishes or deletes. Click it by its label (label: \"\(control)\") so the owner is asked first."]
+    }
+
+    /// `do`: several hand steps in one go, each waiting only until the screen settles, then one picture of the end
+    /// state. One round trip to the model instead of one per click, which is most of the time a task takes.
+    private func drive(_ a: [String: Any]) async -> [String: Any] {
+        let raw = a["steps"] as? [[String: Any]] ?? []
+        guard !raw.isEmpty else { return ["ok": false, "message": "Give steps: a list of {do: click|type|key|scroll|wait|open, …}."] }
+        var steps: [DriveStep] = []
+        for (i, r) in raw.prefix(20).enumerated() {
+            let parsed = DriveStep.parse(r)
+            guard let step = parsed.step else { return ["ok": false, "message": "Step \(i + 1): \(parsed.error ?? "can't run")"] }
+            steps.append(step)
+        }
+        let started = Date()
+        var lines: [String] = []
+        var ok = true
+        for (i, step) in steps.enumerated() {
+            if GhostHands.shared.refusing { lines.append("Step \(i + 1)+: not run, the owner took over."); ok = false; break }
+            var args: [String: Any] = [:]
+            for (k, v) in step.args { args[k] = Double(v).map { $0 as Any } ?? v }
+            if let b = step.args["double"] { args["double"] = b == "1" || b == "true" }
+            if let b = step.args["right"] { args["right"] = b == "1" || b == "true" }
+            let r: [String: Any]
+            switch step.kind {
+            case .wait:
+                let ms = min(5000, max(50, Int(Double(step.args["ms"] ?? "") ?? 500)))
+                try? await Task.sleep(for: .milliseconds(ms))
+                r = ["ok": true, "message": "Waited \(ms) ms"]
+            case .open:
+                await Driving.shared.begin("Opening \(step.args["target"] ?? "")", on: screen)
+                let opened = await Self.open(step.args["target"] ?? "")
+                r = ["ok": opened.ok, "message": opened.message]
+            default:
+                r = await act(step.kind.rawValue, args)
+            }
+            let settled = step.kind == .wait ? (moved: false, ms: 0) : await Driving.shared.settle()
+            let message = (r["message"] as? String) ?? (r["ok"] as? Bool == false ? "failed" : "done")
+            lines.append("\(i + 1). \(step.kind.rawValue)\(step.args["label"].map { " “\($0)”" } ?? ""): \(message)\(settled.ms > 0 ? " (settled in \(settled.ms) ms\(settled.moved ? "" : ", screen didn't move"))" : "")")
+            if r["ok"] as? Bool == false {
+                ok = false
+                if i + 1 < steps.count { lines.append("Stopped here: steps \(i + 2)-\(steps.count) were not run.") }
+                break
+            }
+        }
+        let seen = await look(summary: a["summary"] as? Bool ?? true)
+        var out: [String: Any] = ["ok": true, "message": (ok ? "All steps ran" : "Not all steps ran") + " in \(String(format: "%.1f", Date().timeIntervalSince(started))) s.\n" + lines.joined(separator: "\n")]
+        if seen["ok"] as? Bool == true { out["image"] = seen["image"]; out["summary"] = seen["summary"] }
+        Log.line("do: \(steps.count) steps, \(ok ? "all ran" : "stopped"), \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        return out
+    }
+
+    /// `mark`: draw on the screen to show the owner something. Nothing is clicked.
+    private func mark(_ a: [String: Any]) -> [String: Any] {
+        if (a["op"] as? String) == "clear" { Marks.shared.clear(); return ["ok": true, "message": "Cleared."] }
+        let raw = a["marks"] as? [[String: Any]] ?? [a]
+        var marks: [Marks.Mark] = []
+        var missing: [String] = []
+        for m in raw.prefix(12) {
+            let shape = Marks.Shape(rawValue: (m["shape"] as? String ?? "circle").lowercased()) ?? .circle
+            let text = m["text"] as? String
+            var rect: CGRect?
+            if let label = (m["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, m["x"] == nil, AXIsProcessTrusted() {
+                if let found = SparkPress.find(label) {
+                    rect = ClickCheck.frame(of: found.element) ?? CGRect(x: found.center.x - 30, y: found.center.y - 14, width: 60, height: 28)
+                } else { missing.append(label) }
+            } else if let x = Self.number(m["x"]), let y = Self.number(m["y"]), let look = lastLook {
+                let w = Self.number(m["w"]) ?? 80, h = Self.number(m["h"]) ?? 40
+                let topLeft = SparkHands.eventPoint(x: (x - w / 2) / look.width, y: (y - h / 2) / look.height, on: look.screen)
+                let bottomRight = SparkHands.eventPoint(x: (x + w / 2) / look.width, y: (y + h / 2) / look.height, on: look.screen)
+                rect = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
+            }
+            if let rect { marks.append(Marks.Mark(shape: shape, rect: rect, text: text, color: Marks.color(m["color"] as? String ?? a["color"] as? String))) }
+        }
+        guard !marks.isEmpty else { return ["ok": false, "message": missing.isEmpty ? "Give each mark a label, or x and y from your last look." : "Couldn't find \(missing.map { "“\($0)”" }.joined(separator: ", ")) on screen."] }
+        Marks.shared.draw(marks, seconds: Self.number(a["seconds"]) ?? 8)
+        return ["ok": true, "message": "Drawn \(marks.count) mark\(marks.count == 1 ? "" : "s") on screen." + (missing.isEmpty ? "" : " Couldn't find: \(missing.joined(separator: ", ")).")]
+    }
+
+    /// Open an app by name, a path or a URL (the same rule as the brain's open tool), then wait for it to come up.
+    private static func open(_ target: String) async -> (ok: Bool, message: String) {
+        let isApp = target.range(of: #"^[~/.]|://"#, options: .regularExpression) == nil
+        let path = target.hasPrefix("~") ? NSHomeDirectory() + target.dropFirst() : target
+        let status: Int32 = await Task.detached {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            p.arguments = isApp ? ["-a", target] : [path]
+            guard (try? p.run()) != nil else { return -1 }
+            p.waitUntilExit()
+            return p.terminationStatus
+        }.value
+        guard status == 0 else { return (false, "Couldn't open \(target).") }
+        if isApp {
+            // Ready when it's the front app (up to 3 s), so the next step clicks into it, not into what was before.
+            for _ in 0..<30 {
+                if let front = NSWorkspace.shared.frontmostApplication?.localizedName, front.localizedCaseInsensitiveContains(target) || target.localizedCaseInsensitiveContains(front) { return (true, "Opened \(front)") }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        return (true, "Opened \(target)")
+    }
+
+    private static func number(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) ?? (v as? NSNumber)?.doubleValue }
 
     /// Where typing will land: the focused text field's caret area, if the app says.
     static func caret() -> CGPoint? {

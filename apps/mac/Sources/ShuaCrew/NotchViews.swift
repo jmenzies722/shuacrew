@@ -1056,10 +1056,12 @@ struct TurnView: View {
             }
             }
             }
-            if !turn.steps.isEmpty || turn.progress != nil {
+            // Once the answer is in, the source trail already says what was searched and read: the research steps go.
+            let steps = turn.done && !turn.sources.isEmpty ? turn.steps.filter { !$0.hasPrefix("Searching") && !$0.hasPrefix("Reading") } : turn.steps
+            if !steps.isEmpty || (turn.progress != nil && !turn.done) {
                 HStack(spacing: 6) {
                     if let p = turn.progress, !turn.done { StepCount(step: p.step, total: p.total) }
-                    FlowSteps(steps: turn.steps, active: turn.done ? nil : turn.step)
+                    FlowSteps(steps: steps, active: turn.done ? nil : turn.step)
                 }
                 .transition(.liquid)
             }
