@@ -479,3 +479,18 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   `SHUA_FAST_JUDGE=0` turns it off. (3) Acting when you're done talking (`ShuaCrewCore/EndOfTurn`, `Voice.askJudge`):
   the words are judged at each 0.2 s pause, even mid-speech; "done" ends the turn at ~0.55 s quiet (was 1.1-2.6 s),
   "more" holds it up to 2.4 s. Log `voice: ended at N ms of quiet` / `voice: judged done by model in N ms`.
+- Eyes and companion (owner, 2026-12-16: "does it really stream my screen… add the design of Freefall if it's better").
+  Eyes: `Driving.watch(on:)` starts the live stream as you start talking or send an ask (memory only, Shua's windows
+  left out; macOS shows its recording dot) and `unwatch()` rests it 8 s after the turn (log `eyes: live from the ask`,
+  `eyes: rested`); `end()` stops the stream only once no watch is pending. Single click/type/key/scroll go through
+  `ActionServer.afterHand`: the stream's signature before vs after (>1% of cells) → the result carries a fresh picture
+  and the brain's `hand()` passes it to the model, so it needn't spend a turn on `look`. Companion (`Orb.swift`,
+  Freefall's patterns in Shua's own look, not their teardrop): flies out of the home orb (`OrbHome.homeCenter`; home
+  dims to 0.22 while it's out) and back when done; states acting (rim comet), thinking (eyes glance, shimmering words,
+  `Driving.between()` after each step), listening (rings + bars), review (amber, "Press “Send”?" with Cancel/Allow on
+  the pill → `orb.onAnswer` → `model.answer`, Touch ID still applies), failed (one shake + `plainFailure` sentence,
+  2.6 s), done ("Done · checked" after a passing `check`), stopped. Status dot at the start of the pill, quiet Stop.
+  Marks inside a glass ball must be part of the glass view's own content (`ZStack { core; mark }.glassEffect`): a
+  sibling or overlay inside a `GlassEffectContainer` is drawn under the glass (the tick/eyes/"!" were invisible).
+  The pill has a dark floor (0.42) so the window behind doesn't show through in blocks. Drive rehearsal writes
+  `notch-orb-{acting,thinking,listening,failed,review,done}.png`.

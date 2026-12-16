@@ -86,6 +86,48 @@ final class Driving {
     /// A step waits for the owner's yes (nil: it was answered).
     func waitingForYes(_ reason: String?) { if active { orb.waiting(reason) } }
 
+    /// A step finished and the brain is deciding what's next: the orb's words shimmer.
+    func between() { if active { orb.thinking() } }
+
+    /// A step didn't work: the orb shakes once and says it plainly.
+    func failed(_ message: String) { if active { orb.failed(message) } }
+
+    /// Shua checked the end state and it's right: the done tick says "checked".
+    func verified() { orb.verified() }
+
+    // MARK: eyes while you talk
+
+    private var watchEnd: DispatchWorkItem?
+    private var watchUntil = Date.distantPast
+    /// Eyes on from the moment you start talking (or send an ask) until shortly after the turn is over: the first look
+    /// comes straight from the stream, and each step's result can carry a fresh picture when the screen changed.
+    /// Memory only, Shua's own windows left out; macOS shows its recording dot while it runs.
+    func watch(on screen: NSScreen, for seconds: Double = 90) async {
+        guard Self.liveEnabled, ScreenAccess.granted() else { return }
+        armWatch(seconds)
+        guard !live.running else { return }
+        let t = Date()
+        do {
+            try await live.start(on: screen, excluding: ownWindows())
+            Log.line("eyes: live from the ask in \(Int(Date().timeIntervalSince(t) * 1000)) ms")
+        } catch { Log.line("eyes: live failed: \(error.localizedDescription)") }
+    }
+
+    /// The turn is over: keep the eyes a few seconds more (a follow-up is likely), then rest them.
+    func unwatch(after seconds: Double = 8) { armWatch(seconds) }
+
+    private func armWatch(_ seconds: Double) {
+        watchEnd?.cancel()
+        watchUntil = Date().addingTimeInterval(seconds)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.active, self.live.running else { return }
+            self.live.stop()
+            Log.line("eyes: rested")
+        }
+        watchEnd = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
     /// The newest frame from the stream, or nil when it isn't running.
     func frame() -> CGImage? { live.running ? live.frame() : nil }
 
@@ -140,7 +182,8 @@ final class Driving {
         guard active else { return }
         active = false
         OrbHome.shared.driving(false)
-        live.stop()
+        // Eyes stay on while a turn is still watching (armWatch rests them); otherwise they stop with the hands.
+        if Date() >= watchUntil { live.stop() }
         for p in [hudPanel, edgePanel].compactMap({ $0 }) {
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
         }

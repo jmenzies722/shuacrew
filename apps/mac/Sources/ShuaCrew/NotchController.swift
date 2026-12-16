@@ -136,6 +136,7 @@ final class NotchController {
             }
         }
         actions.onCheck = { [weak self] ok, saw, missed in
+            if ok { Driving.shared.verified() }
             guard let self, let i = self.model.turns.indices.last else { return }
             withAnimation(Theme.liquid) { self.model.turns[i].check = .init(ok: ok, saw: saw, missed: missed) }
             self.flash(ok ? .happy : .sorry)
@@ -1371,6 +1372,12 @@ final class NotchController {
         model.startGrab = { [weak self] in self?.grab() }
 
         voice.judge = { [weak self] words in await self?.brain.decide(complete: words) }
+        // Cancel / Allow on the working orb, next to the button it would press: the same answer as the chat's card
+        // (Touch ID first when the owner asked for it).
+        Driving.shared.orb.onAnswer = { [weak self] ok in
+            guard let self, let id = self.model.turns.last?.confirm?.id else { return }
+            self.model.answer(id, ok)
+        }
         voice.onWords = { [weak self] words in
             guard let self else { return }
             // Shua's own words coming back through the mic are never shown as yours.
@@ -1686,7 +1693,12 @@ final class NotchController {
     private func prefetchScreen() {
         guard model.eye, !model.locked else { prefetched = nil; return }
         let actions = self.actions
-        prefetched = (Date(), Task { @MainActor in (await actions.act("look", ["summary": false]))["image"] as? String })
+        let screen = NSScreen.main ?? self.screen
+        // Eyes on as you start talking: the stream is running by the time Shua acts, and its frames feed each look.
+        prefetched = (Date(), Task { @MainActor in
+            await Driving.shared.watch(on: screen)
+            return (await actions.act("look", ["summary": false]))["image"] as? String
+        })
     }
 
     func ask(_ text: String, spoken: Bool, panel showPanel: Bool = true) {
@@ -1758,6 +1770,7 @@ final class NotchController {
         let files = locked ? [] : model.attachments.map(\.path)
         if !files.isEmpty { withAnimation(Theme.spring) { model.attachments = []; model.grab = nil } }
         let looking = model.eye && !locked
+        if looking { let screen = NSScreen.main ?? self.screen; Task { @MainActor in await Driving.shared.watch(on: screen) } }
         withAnimation(Theme.spring) {
             flushReply() // nothing from the last answer may land in the new one
             var turn = NotchModel.Turn(asked: text, spoken: spoken, looked: looking)
@@ -1898,6 +1911,7 @@ final class NotchController {
         case .done(let ms, _):
             comeBack()
             Driving.shared.end()
+            Driving.shared.unwatch()
             model.turns[i].done = true
             model.turns[i].step = nil
             model.turns[i].ms = ms
@@ -1915,6 +1929,7 @@ final class NotchController {
             if !voice.speaking { model.activity = .idle; scheduleCollapse(); keepTalking() }
         case .error(let message):
             comeBack()
+            Driving.shared.unwatch()
             model.turns[i].failed = message
             model.turns[i].done = true
             flash(.sorry)

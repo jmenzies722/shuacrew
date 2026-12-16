@@ -1,10 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Shua's orb: while Shua drives, a small glowing sphere floats beside the spot it's working on, with what it's doing
-/// in a glass pill and a Stop button. It follows each click (it sits just below and beside the target, never on it),
-/// listens when you talk (wave), turns amber while a step waits for your yes, and lands with a tick when the job ends.
-/// Never in Shua's own pictures (`sharingType = .none`). `shua.orb` (on): off brings back the bottom Stop bar.
+/// Shua's companion while it works (owner, 2026-12-16: "make it a better experience", after Freefall's companion).
+/// It flies out of the home orb to the spot Shua is working on, sits just below and beside it (never on it), and says
+/// what it's doing in a glass pill with a status dot and a quiet Stop. Seven states, each readable at a glance:
+/// working (a comet on the rim), thinking (the words shimmer), listening (rings that follow your voice), waiting for
+/// your yes (amber, with Cancel and Allow right there, next to the button it would press), failed (one shake and a
+/// plain sentence), done (a green tick, "checked" when Shua looked at the result), stopped. When the job ends it flies
+/// home and fades. Never in Shua's own pictures (`sharingType = .none`). `shua.orb` (on): off brings back the bottom bar.
 @MainActor
 final class ShuaOrb {
     static let key = "shua.orb"
@@ -12,23 +15,31 @@ final class ShuaOrb {
 
     let model = OrbModel()
     var onStop: (() -> Void)?
+    /// Cancel / Allow on the pill while a step waits for the owner's yes.
+    var onAnswer: ((Bool) -> Void)?
     private var panel: NSPanel?
     private var hide: DispatchWorkItem?
+    private var recover: DispatchWorkItem?
     /// Where the orb's centre sits relative to the panel's bottom-left (the pill grows away from it).
-    private static let size = NSSize(width: 360, height: 60)
-    private static let orbInset: CGFloat = 30
+    static let size = NSSize(width: 440, height: 64)
+    private static let orbInset: CGFloat = 32
     private static var snapshotRun: Bool { ProcessInfo.processInfo.environment["SHUACREW_NOTCH_SNAPSHOT"] != nil }
 
     var windowNumber: Int? { panel?.windowNumber }
 
-    /// Appear at the bottom middle of the screen (where you'd look for a Stop button) until the first click moves it.
+    /// Appear where Shua lives: out of the home orb when it's on screen, else at the bottom middle of the screen.
     func show(on screen: NSScreen) {
         hide?.cancel()
         let p = ensurePanel(on: screen)
         if !p.isVisible {
-            model.state = .acting
+            model.state = .thinking
+            model.text = ""
             model.flipped = false
-            p.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - Self.orbInset, y: screen.visibleFrame.minY + 26))
+            model.verified = false
+            let home = OrbHome.shared.homeCenter
+            let start = home.map { NSPoint(x: $0.x - Self.orbInset, y: $0.y - Self.size.height / 2) }
+                ?? NSPoint(x: screen.visibleFrame.midX - Self.orbInset, y: screen.visibleFrame.minY + 26)
+            p.setFrameOrigin(start)
             p.alphaValue = 0
             p.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { $0.duration = 0.22; p.animator().alphaValue = 1 }
@@ -57,38 +68,75 @@ final class ShuaOrb {
             if origin.y < area.minY + 4 { origin.y = point.y + gap }
         }
         if model.flipped != flip { withAnimation(Theme.spring) { model.flipped = flip } }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.32
+        fly(p, to: origin)
+    }
+
+    private func fly(_ p: NSPanel, to origin: NSPoint, duration: Double = 0.34) {
+        let from = p.frame.origin
+        let distance = hypot(origin.x - from.x, origin.y - from.y)
+        // A trail while it travels any real distance: the comet stretches behind it, then settles.
+        if distance > 60 { model.flying = true }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
             p.animator().setFrameOrigin(origin)
-        }
+        }, completionHandler: { [weak self] in Task { @MainActor in self?.model.flying = false } })
     }
 
     func update(_ text: String, step: Int, total: Int?) {
-        if model.state == .done || model.state == .stopped { model.state = .acting }
+        recover?.cancel()
+        withAnimation(Theme.spring) { model.state = .acting }
         model.text = text; model.step = step; model.total = total
     }
 
+    /// Between steps: the model is reading the result and deciding what's next.
+    func thinking() {
+        guard model.state == .acting else { return }
+        withAnimation(Theme.spring) { model.state = .thinking }
+    }
+
     func listening(_ on: Bool) {
-        if on { model.state = .listening } else if model.state == .listening { model.state = .acting }
+        withAnimation(Theme.spring) {
+            if on { model.state = .listening } else if model.state == .listening { model.state = .thinking }
+        }
     }
 
-    /// A step is waiting for the owner's yes (the card is in the notch).
+    /// A step is waiting for the owner's yes: say what, with Cancel and Allow on the pill.
     func waiting(_ reason: String?) {
-        if let reason { model.state = .review; model.note = reason } else if model.state == .review { model.state = .acting; model.note = "" }
+        withAnimation(Theme.spring) {
+            if let reason { model.state = .review; model.note = reason } else if model.state == .review { model.state = .thinking; model.note = "" }
+        }
     }
 
-    /// The job ended: a tick (or a stop sign), then the orb fades.
+    /// A step didn't work: one shake and a plain sentence, then back to thinking (the model decides what's next).
+    func failed(_ message: String) {
+        withAnimation(Theme.spring) { model.state = .failed; model.note = message }
+        model.shakes += 1
+        recover?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.state == .failed else { return }
+            withAnimation(Theme.spring) { self.model.state = .thinking }
+        }
+        recover = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: work)
+    }
+
+    /// Shua looked at the end state and it's right: the done tick says "checked".
+    func verified() { model.verified = true }
+
+    /// The job ended: a tick (or a stop sign) with a word, then the orb flies home and fades.
     func finish(stopped: Bool) {
         guard let p = panel, p.isVisible else { return }
+        recover?.cancel()
         withAnimation(Theme.spring) { model.state = stopped ? .stopped : .done }
         hide?.cancel()
-        let work = DispatchWorkItem { [weak p] in
-            guard let p else { return }
-            NSAnimationContext.runAnimationGroup({ $0.duration = 0.28; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
+        let work = DispatchWorkItem { [weak self, weak p] in
+            guard let self, let p else { return }
+            if let home = OrbHome.shared.homeCenter { self.fly(p, to: NSPoint(x: home.x - Self.orbInset, y: home.y - Self.size.height / 2), duration: 0.42) }
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.42; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
         }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
     private func ensurePanel(on screen: NSScreen) -> NSPanel {
@@ -102,7 +150,8 @@ final class ShuaOrb {
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         p.sharingType = Self.snapshotRun ? .readOnly : .none
-        let host = NSHostingView(rootView: OrbView(model: model, stop: { [weak self] in self?.onStop?() }))
+        let host = NSHostingView(rootView: OrbView(model: model, stop: { [weak self] in self?.onStop?() },
+                                                   answer: { [weak self] ok in self?.onAnswer?(ok) }))
         host.frame = NSRect(origin: .zero, size: Self.size)
         p.contentView = host
         panel = p
@@ -112,7 +161,7 @@ final class ShuaOrb {
 
 @MainActor
 final class OrbModel: ObservableObject {
-    enum State: Equatable { case acting, listening, review, done, stopped, idle }
+    enum State: Equatable { case acting, thinking, listening, review, failed, done, stopped, idle }
     @Published var state: State = .acting
     @Published var text = ""
     @Published var note = ""
@@ -120,11 +169,33 @@ final class OrbModel: ObservableObject {
     @Published var total: Int?
     /// Near the right edge the pill opens to the left of the orb.
     @Published var flipped = false
+    /// Travelling between spots: the comet trail shows.
+    @Published var flying = false
+    /// Bumped on each failure: the orb shakes once.
+    @Published var shakes = 0
+    /// The end-of-job check passed.
+    @Published var verified = false
+
+    static let amber = Color(red: 1, green: 0.7, blue: 0.22)
+    static let green = Color(red: 0.32, green: 0.86, blue: 0.52)
+    static let red = Color(red: 0.96, green: 0.34, blue: 0.38)
+
+    /// The status dot and the orb's colour for each state.
+    func tint(_ state: State) -> Color {
+        switch state {
+        case .review: Self.amber
+        case .failed, .stopped: Self.red
+        case .done: Self.green
+        case .listening: Color(red: 0.35, green: 0.62, blue: 1.0)
+        default: Theme.accent
+        }
+    }
 }
 
 struct OrbView: View {
     @ObservedObject var model: OrbModel
     var stop: () -> Void
+    var answer: (Bool) -> Void
 
     @Namespace private var glassSpace
 
@@ -136,8 +207,8 @@ struct OrbView: View {
                 GlassEffectContainer(spacing: 6) { row }
             } else { row }
         }
-        .padding(.horizontal, 13)
-        .frame(width: 360, height: 60)
+        .padding(.horizontal, 14)
+        .frame(width: ShuaOrb.size.width, height: ShuaOrb.size.height)
         .environment(\.layoutDirection, .leftToRight)
         .animation(Theme.spring, value: model.state)
         .animation(Theme.spring, value: model.flipped)
@@ -149,83 +220,172 @@ struct OrbView: View {
         }
     }
 
-    private var tint: Color {
-        switch model.state {
-        case .review: Color(red: 1, green: 0.68, blue: 0.2)
-        case .done: Color(red: 0.3, green: 0.85, blue: 0.5)
-        case .stopped: Color(red: 0.95, green: 0.3, blue: 0.3)
-        default: Theme.accent
-        }
-    }
+    private var tint: Color { model.tint(model.state) }
 
     private var sphere: some View {
-        OrbSphere(state: model.state, tint: tint, glassID: "orb", space: glassSpace)
-            .frame(width: 34, height: 34)
-            .contentShape(Circle())
-            .onTapGesture { Feedback.tap(); stop() }
-            .help("Stop (or move the mouse, or press any key)")
+        ZStack {
+            if model.flying { Trail(tint: tint, leftward: !model.flipped).allowsHitTesting(false) }
+            OrbSphere(state: model.state, tint: tint, glassID: "orb", space: glassSpace)
+                .frame(width: 36, height: 36)
+        }
+        .frame(width: 36, height: 36)
+        .modifier(Shake(amount: CGFloat(model.shakes)))
+        .animation(.linear(duration: 0.42), value: model.shakes)
+        .contentShape(Circle())
+        .onTapGesture { Feedback.tap(); stop() }
+        .help("Stop (or move the mouse, press any key, or Esc twice)")
     }
 
     @ViewBuilder private var pill: some View {
-        if model.state == .acting || model.state == .listening || model.state == .review {
+        if model.state != .idle {
             HStack(spacing: 8) {
+                StatusDot(color: tint, live: [.acting, .thinking, .listening].contains(model.state))
                 if model.state == .acting, let total = model.total, total > 1 {
                     Text("\(min(model.step, total))/\(total)")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.5))
                 }
-                Text(line)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(model.state == .listening ? 0.75 : 0.95))
-                    .lineLimit(1).truncationMode(.tail)
-                    .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.15), value: line)
-                Button(action: { Feedback.tap(); stop() }) {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color(red: 0.92, green: 0.26, blue: 0.27)))
+                Group {
+                    if model.state == .thinking { OrbShimmer(text: line) } else {
+                        Text(line).foregroundStyle(.white.opacity(0.95))
+                    }
+                }
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1).truncationMode(.tail)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.15), value: line)
+                trailing
+            }
+            .padding(.leading, 12).padding(.trailing, model.state == .review ? 4 : 5)
+            .frame(height: 34)
+            .frame(maxWidth: 360, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
+            .modifier(PillGlass(tone: model.state == .review ? OrbModel.amber : model.state == .failed ? OrbModel.red : nil, space: glassSpace))
+        }
+    }
+
+    /// The pill's end: Cancel and Allow while a step waits for a yes, nothing once it's over, else a quiet Stop.
+    @ViewBuilder private var trailing: some View {
+        switch model.state {
+        case .review:
+            HStack(spacing: 4) {
+                Button { Feedback.tap(); answer(false) } label: {
+                    Text("Cancel").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule().fill(.white.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
-                .help("Stop")
+                Button { Feedback.tap(); answer(true) } label: {
+                    Text("Allow").font(.system(size: 12, weight: .bold)).foregroundStyle(.black.opacity(0.85))
+                        .padding(.horizontal, 12).frame(height: 26)
+                        .background(Capsule().fill(OrbModel.amber))
+                }
+                .buttonStyle(.plain)
+                .help("Go ahead (Touch ID if you asked for it)")
             }
-            .padding(.leading, 12).padding(.trailing, 5)
-            .frame(height: 32)
-            .frame(maxWidth: 280, alignment: .leading)
-            .fixedSize(horizontal: true, vertical: false)
-            .modifier(PillGlass(review: model.state == .review, tint: tint, space: glassSpace))
+        case .done, .stopped:
+            EmptyView()
+        default:
+            Button(action: { Feedback.tap(); stop() }) {
+                RoundedRectangle(cornerRadius: 1.5).fill(.white.opacity(0.9))
+                    .frame(width: 7.5, height: 7.5)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(.white.opacity(0.14)))
+            }
+            .buttonStyle(.plain)
+            .help("Stop")
         }
     }
 
     private var line: String {
         switch model.state {
         case .listening: "Listening…"
-        case .review: model.note.isEmpty ? (OrbHome.enabled ? "Waiting for your yes in the chat" : "Waiting for your yes in the notch") : "Your yes? \(model.note)"
+        case .thinking: model.text.isEmpty ? "Thinking…" : "Thinking about what's next…"
+        case .review: model.note.isEmpty ? (OrbHome.enabled ? "Waiting for your yes in the chat" : "Waiting for your yes in the notch") : "\(model.note.prefix(1).uppercased())\(model.note.dropFirst())?"
+        case .failed: model.note.isEmpty ? "That didn't work" : model.note
+        case .done: model.verified ? "Done · checked" : "Done"
+        case .stopped: "Stopped"
         default: model.text.isEmpty ? "Working…" : model.text
         }
     }
 }
 
-/// The sphere: a lit glass ball in the accent colour. Acting: a thin arc circles it. Listening: three bars breathe.
-/// Waiting for a yes: amber with a slow pulse. Done: a tick; stopped: a square. Only opacity and rotation animate
-/// (no gradient geometry per frame: see the smoothness rules in CLAUDE.md).
+/// The dot at the start of the pill: the state's colour, breathing while Shua is busy.
+private struct StatusDot: View {
+    var color: Color
+    var live: Bool
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let glow = live ? 0.5 + 0.5 * sin(t * 4) : 1
+            Circle().fill(color)
+                .frame(width: 7, height: 7)
+                .shadow(color: color.opacity(0.4 + 0.5 * glow), radius: 4)
+        }
+        .frame(width: 8, height: 8)
+    }
+}
+
+/// Words with a light passing over them: Shua is thinking, not stuck.
+private struct OrbShimmer: View {
+    var text: String
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+            let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+            Text(text)
+                .foregroundStyle(.white.opacity(0.55))
+                .overlay(
+                    Text(text).foregroundStyle(.white)
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: phase - 0.25), .init(color: .white, location: phase),
+                                                     .init(color: .clear, location: phase + 0.25)],
+                                             startPoint: .leading, endPoint: .trailing))
+                )
+        }
+    }
+}
+
+/// A short comet behind the orb while it flies to the next spot.
+private struct Trail: View {
+    var tint: Color
+    var leftward: Bool
+    var body: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [tint.opacity(0), tint.opacity(0.55)], startPoint: leftward ? .leading : .trailing, endPoint: leftward ? .trailing : .leading))
+            .frame(width: 64, height: 10)
+            .blur(radius: 3)
+            .offset(x: leftward ? -30 : 30)
+            .transition(.opacity)
+    }
+}
+
+/// One quick shake (each bump of `amount` is one shake).
+private struct Shake: GeometryEffect {
+    var amount: CGFloat
+    var animatableData: CGFloat { get { amount } set { amount = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 5 * sin(amount * .pi * 4), y: 0))
+    }
+}
+
 /// The pill's glass: real Liquid Glass sharing the orb's container, or the dark capsule before macOS 26.
 private struct PillGlass: ViewModifier {
-    var review: Bool
-    var tint: Color
+    /// Amber while waiting for a yes, red after a failure, else plain dark glass.
+    var tone: Color?
     var space: Namespace.ID
     @ViewBuilder func body(content: Content) -> some View {
         if #available(macOS 26, *), GlassSurface<Capsule>.liquid {
             content
                 // Dark enough that white text reads over any app behind it, still glass at the rim.
-                .glassEffect(.regular.tint(review ? Color(red: 0.32, green: 0.2, blue: 0.04).opacity(0.78) : Color.black.opacity(0.62)).interactive(), in: Capsule())
+                .glassEffect(.regular.tint(tone.map { $0.opacity(0.3) } ?? Color.black.opacity(0.62)).interactive(), in: Capsule())
+                // A dark floor under the glass, so the pill reads the same over any window (without it the colours of
+                // whatever sat behind came through in blocks).
+                .background(Capsule().fill(Color.black.opacity(tone == nil ? 0.42 : 0.5)))
                 .glassEffectID("pill", in: space)
                 .glassEffectTransition(.matchedGeometry)
         } else {
             content
                 .background(Capsule().fill(Color(white: 0.06).opacity(0.92)))
-                .overlay(Capsule().stroke(review ? tint.opacity(0.55) : .white.opacity(0.13), lineWidth: 0.8))
+                .overlay(Capsule().stroke(tone?.opacity(0.55) ?? .white.opacity(0.13), lineWidth: 0.8))
                 .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
         }
@@ -246,7 +406,7 @@ struct OrbSphere: View {
     private static let pink = Color(red: 0.96, green: 0.46, blue: 0.86)
 
     var body: some View {
-        let busy = state == .acting || state == .listening
+        let busy = state == .acting || state == .listening || state == .thinking
         TimelineView(.animation(minimumInterval: busy ? 1 / 60 : 1 / 24)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             let breathe = 0.5 + 0.5 * sin(t * (busy ? 4.0 : 1.8))
@@ -254,7 +414,6 @@ struct OrbSphere: View {
                 // Halo: brighter and quicker while working.
                 Circle().fill(tint).blur(radius: busy ? 11 : 9).opacity((busy ? 0.32 : 0.18) + (busy ? 0.3 : 0.16) * breathe)
                 ball(t: t, busy: busy)
-                mark(t: t)
             }
         }
         .contentTransition(.symbolEffect(.replace))
@@ -262,6 +421,14 @@ struct OrbSphere: View {
 
     @ViewBuilder private func mark(t: Double) -> some View {
         switch state {
+        case .thinking:
+            // Shua's eyes, looking side to side: reading what happened, deciding what's next.
+            HStack(spacing: 5) {
+                ForEach(0..<2, id: \.self) { _ in Capsule().fill(.white).frame(width: 3.2, height: 6.5) }
+            }
+            .offset(x: 2.2 * sin(t * 2.2))
+        case .failed:
+            Image(systemName: "exclamationmark").font(.system(size: 13, weight: .heavy)).foregroundStyle(.white)
         case .acting:
             ZStack {
                 Circle().stroke(.white.opacity(0.1), lineWidth: 1.6)
@@ -273,10 +440,17 @@ struct OrbSphere: View {
             }
             .padding(-4)
         case .listening:
-            HStack(spacing: 2.5) {
+            ZStack {
+                // Rings going out from the orb, like a voice carrying.
+                ForEach(0..<2, id: \.self) { i in
+                    let p = (t * 0.9 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                    Circle().stroke(tint.opacity(0.7 * (1 - p)), lineWidth: 1.5).scaleEffect(1 + 0.7 * p)
+                }
+                HStack(spacing: 2.5) {
                 ForEach(0..<3, id: \.self) { i in
                     let h = 6 + 8 * (0.5 + 0.5 * sin(t * 7 + Double(i) * 1.3))
                     Capsule().fill(.white).frame(width: 2.5, height: h)
+                }
                 }
             }
         case .review:
@@ -313,11 +487,13 @@ struct OrbSphere: View {
     /// The ball: the core under Liquid Glass (macOS 26+), else the core with a lit rim.
     @ViewBuilder private func ball(t: Double, busy: Bool) -> some View {
         if #available(macOS 26, *), GlassSurface<Capsule>.liquid, let space {
-            core(t: t, busy: busy)
+            // The mark is part of the glass's own content: anything layered over a glass shape in a container (a
+            // sibling or an overlay) is drawn under the glass and vanished (the tick, the eyes and the "!").
+            ZStack { core(t: t, busy: busy); mark(t: t) }
                 .glassEffect(.regular.tint(tint.opacity(0.25)).interactive(), in: Circle())
                 .glassEffectID(glassID ?? "orb", in: space)
         } else {
-            core(t: t, busy: busy)
+            ZStack { core(t: t, busy: busy); mark(t: t) }
                 .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
         }
     }

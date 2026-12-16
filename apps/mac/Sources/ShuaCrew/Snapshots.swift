@@ -206,17 +206,24 @@ enum Snapshots {
         if let hud = windows.first { _ = await capture(hud, "\(base)-drive-hud.png") }
         if ShuaOrb.enabled, let orb = Driving.shared.orb.windowNumber {
             // The orb in each state, beside a spot on the left and then near the right edge (the pill flips).
+            let o = Driving.shared.orb
+            o.update("Clicking Compose", step: 2, total: 5); await pause(400)
             _ = await capture(orb, "\(base)-orb-acting.png")
-            Driving.shared.orb.listening(true); await pause(400)
+            o.thinking(); await pause(500)
+            _ = await capture(orb, "\(base)-orb-thinking.png")
+            o.listening(true); await pause(500)
             _ = await capture(orb, "\(base)-orb-listening.png")
-            Driving.shared.orb.listening(false)
-            if let screen = NSScreen.main { Driving.shared.orb.follow(CGPoint(x: screen.frame.maxX - 90, y: screen.frame.height * 0.3)) }
-            Driving.shared.orb.waiting("Send the email to Dana"); await pause(500)
+            o.listening(false)
+            o.failed("Couldn't click “Search”"); await pause(700)
+            _ = await capture(orb, "\(base)-orb-failed.png")
+            if let screen = NSScreen.main { o.follow(CGPoint(x: screen.frame.maxX - 90, y: screen.frame.height * 0.3)) }
+            o.waiting("press “Send”"); await pause(600)
             _ = await capture(orb, "\(base)-orb-review.png")
-            Driving.shared.orb.waiting(nil)
-            Driving.shared.orb.model.state = .done; await pause(400)
+            o.waiting(nil)
+            o.verified(); o.model.state = .done; await pause(500)
             _ = await capture(orb, "\(base)-orb-done.png")
-            Driving.shared.orb.model.state = .acting
+            o.model.verified = false
+            o.update("Working", step: 1, total: nil)
         }
         let live = Driving.shared.live
         await pause(400)

@@ -212,6 +212,17 @@ const guard = <A,>(body: (a: A) => Promise<ReturnType<typeof text>>) => async (a
   try { return await body(a); } catch (e) { return failed(e); }
 };
 
+/** One hand action (click, type, key, scroll): its words, plus the fresh picture the Mac attaches when the screen
+ *  visibly changed, so a look isn't needed just to see what happened. */
+const hand = (name: string, done: string) => async (a: Record<string, unknown>) => {
+  try {
+    const r = await act(name, a);
+    const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [{ type: "text" as const, text: String(r.message ?? done) }];
+    if (r.image) content.push({ type: "image" as const, data: String(r.image), mimeType: "image/jpeg" });
+    return { content };
+  } catch (e) { return failed(e); }
+};
+
 // Steps run as they are written (stream-steps.ts): the conversation feeds each `do` call's input in as it streams and
 // the handler below picks up what already ran. SHUA_STREAM_STEPS=0 turns it off.
 const STREAM_STEPS = process.env.SHUA_STREAM_STEPS !== "0";
@@ -441,13 +452,13 @@ const mac = createSdkMcpServer({
       }),
     tool("click", "Click something on screen. Best: id, the #number of a control in your last look (tagged on its picture). Otherwise prefer label (the button, link, menu or field's visible text; found by the app's control names or by reading the words on screen, so it works on web pages too; for an unnamed icon, describe it, e.g. \"the gear icon in the toolbar\", and a vision model on this Mac looks for it). Use x/y (pixels in the last look's screenshot) only when there's no label; with x/y, also pass label as the name of what you expect to be there. The click is checked both ways: it is refused if the screen shows a different control at that spot (look again; force true only if that other control is really what you want), and the result says whether the screen visibly changed afterwards. \"Confirmed\" means it took; if it says nothing changed, look before continuing and never report it as done.",
       { id: z.number().optional().describe("The #number of a control in the last look"), label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), double: z.boolean().optional(), right: z.boolean().optional(), force: z.boolean().optional().describe("Click even though the screen shows a different control there") },
-      guard(async (a) => text(String((await act("click", a)).message ?? "clicked")))),
+      hand("click", "clicked")),
     tool("type", "Type text into whatever has keyboard focus.", { text: z.string() },
-      guard(async (a) => text(String((await act("type", a)).message ?? "typed")))),
+      hand("type", "typed")),
     tool("key", "Press a key or shortcut, like 'return', 'esc', 'cmd+t', 'cmd+shift+4', 'down'.", { keys: z.string() },
-      guard(async (a) => text(String((await act("key", a)).message ?? "pressed")))),
+      hand("key", "pressed")),
     tool("scroll", "Scroll the window under the pointer.", { direction: z.enum(["up", "down", "left", "right"]), amount: z.number().optional() },
-      guard(async (a) => text(String((await act("scroll", a)).message ?? "scrolled")))),
+      hand("scroll", "scrolled")),
     tool("do", "Drive the Mac in one go: several hand steps run back to back, each waiting only until the screen settles (watched live, no fixed sleeps), then you get ONE picture of the end state plus the front app's clickable labels. Use it for any UI work of two or more steps you can already see how to do (open an app, click by label, type, press keys): it is several times faster than click/look one at a time. Steps: {do:'click', id (the #number from the last look) | label | x,y (+label naming what's there), double?, right?}, {do:'type', text}, {do:'key', keys}, {do:'scroll', direction, amount?}, {do:'open', target: app name, path or URL}, {do:'wait', for: text, ms?} (watches the screen until that text shows, up to ms, default 8000: use it for pages, dialogs and replies to load instead of guessing a time) or {do:'wait', ms}. Any step can carry expect: text that must be on screen after it (checked on this Mac by reading the screen, up to expect_ms, default 3000); if it isn't there the batch stops right there, so add expect to steps whose result you can predict (a window title, a heading, the text you typed) and chain longer batches safely. Labels are found by the app's control names or, failing that, by reading the words on screen, so web pages and Electron apps work by label too. It stops at the first step that fails or is refused and says which; read the result and the picture before going on. Buttons that send, pay, publish or delete wait for the owner's yes first (one card for the batch).",
       { steps: z.array(z.object({
           do: z.enum(["click", "type", "key", "scroll", "open", "wait"]),

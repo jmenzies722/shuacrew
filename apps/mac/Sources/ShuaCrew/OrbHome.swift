@@ -85,8 +85,19 @@ final class OrbHome: ObservableObject {
     /// While Shua's hands are working, the orb lets clicks through and the chat steps aside, so neither is ever
     /// under a click Shua meant for an app.
     private var chatWasOpen = false
+    /// The home orb's centre on screen (AppKit coordinates), when it's showing: the working orb flies out from here
+    /// and back.
+    var homeCenter: NSPoint? {
+        guard let p = orbPanel, p.isVisible, p.alphaValue > 0.05 else { return nil }
+        return NSPoint(x: p.frame.midX, y: p.frame.midY)
+    }
+
     func driving(_ on: Bool) {
         orbPanel?.ignoresMouseEvents = on
+        // Shua has gone out to work: home dims to a faint outline of itself until it's back.
+        if let p = orbPanel, p.isVisible {
+            NSAnimationContext.runAnimationGroup { $0.duration = on ? 0.2 : 0.45; p.animator().alphaValue = on ? 0.22 : 1 }
+        }
         if on {
             chatWasOpen = chatOpen
             if chatOpen, let c = chatPanel { c.orderOut(nil); chatOpen = false }

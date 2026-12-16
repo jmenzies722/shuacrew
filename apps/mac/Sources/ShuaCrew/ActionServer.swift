@@ -188,7 +188,8 @@ final class ActionServer {
             return ["ok": false, "message": Guide.refusal("that batch") + " (A do batch may hold only wait steps in guide mode.)"]
         case "click":
             await Driving.shared.begin((a["label"] as? String).map { "Clicking \($0)" } ?? "Clicking", on: screen)
-            return await click(a)
+            let before = Driving.shared.live.signature
+            return await afterHand(await click(a), before: before, failed: (a["label"] as? String).map { "Couldn't click “\($0)”" } ?? "That click didn't land")
         case "do": return await drive(a)
         case "mark": return await mark(a)
         case "hands": // the brain is about to click or type some other way (AppleScript)
@@ -201,17 +202,19 @@ final class ActionServer {
             await Driving.shared.begin("Typing", on: screen)
             await focus()
             let app = SparkHands.target
+            let before = Driving.shared.live.signature
             let r = await GhostHands.shared.act(at: Self.caret(), "Typing") { SparkHands.act(["type": "type", "text": a["text"] ?? ""], screen: screen) }
             if r.ok, let app, let bundle = app.bundleIdentifier { UndoLog.shared.record(.typed(bundle: bundle, name: app.localizedName ?? "the app"), "typed in \(app.localizedName ?? "the app")") }
-            return ["ok": r.ok, "message": r.message]
+            return await afterHand(["ok": r.ok, "message": r.message], before: before, failed: "Couldn't type there")
         case "paste_prompt":
             return await PromptPaste.paste(a["text"] as? String ?? "")
         case "key":
             await Driving.shared.begin("Pressing \(a["keys"] as? String ?? "a key")", on: screen)
             await focus()
             let keys = a["keys"] as? String ?? ""
+            let before = Driving.shared.live.signature
             let r = await GhostHands.shared.act(at: nil, keys) { SparkHands.act(["type": "key", "keys": keys], screen: screen) }
-            return ["ok": r.ok, "message": r.message]
+            return await afterHand(["ok": r.ok, "message": r.message], before: before, failed: "Couldn't press \(keys)")
         case "scroll":
             let lines = Double(a["amount"] as? Double ?? 5)
             let direction = a["direction"] as? String ?? "down"
@@ -219,10 +222,11 @@ final class ActionServer {
             let horizontal = direction == "left" || direction == "right"
             let here = CGEvent(source: nil)?.location
             await Driving.shared.begin("Scrolling \(direction)", on: screen)
+            let before = Driving.shared.live.signature
             await GhostHands.shared.act(at: here, "Scrolling \(direction)") {
                 CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: horizontal ? 0 : wheel, wheel2: horizontal ? wheel : 0, wheel3: 0)?.post(tap: .cghidEventTap)
             }
-            return ["ok": true, "message": "Scrolled \(direction)"]
+            return await afterHand(["ok": true, "message": "Scrolled \(direction)"], before: before, failed: "Couldn't scroll")
         case "undo":
             return ["ok": true, "message": await UndoLog.shared.undo()]
         case "files":
@@ -673,16 +677,49 @@ final class ActionServer {
             lines.append("\(i + 1). \(step.kind.rawValue)\(step.args["label"].map { " “\($0)”" } ?? ""): \(message)\(settled.ms > 0 ? " (settled in \(settled.ms) ms\(settled.moved ? "" : ", screen didn't move"))" : "")")
             if r["ok"] as? Bool == false {
                 ok = false
+                Driving.shared.failed(Self.plainFailure(step.kind.rawValue, step.args["label"] ?? step.args["for"] ?? step.args["target"]))
                 if i + 1 < steps.count { lines.append("Stopped here: steps \(i + 2)-\(steps.count) were not run.") }
                 break
             }
         }
+        if ok, (a["look"] as? Bool) != false { Driving.shared.between() }
         // look false: a streamed step; the batch ends with one picture, taken by its last piece.
         let seen: [String: Any] = (a["look"] as? Bool) == false ? [:] : await look(summary: a["summary"] as? Bool ?? true)
         var out: [String: Any] = ["ok": true, "message": (ok ? "All steps ran" : "Not all steps ran") + " in \(String(format: "%.1f", Date().timeIntervalSince(started))) s.\n" + lines.joined(separator: "\n")]
         if seen["ok"] as? Bool == true { out["image"] = seen["image"]; out["summary"] = seen["summary"] }
         Log.line("do: \(steps.count) steps, \(ok ? "all ran" : "stopped"), \(Int(Date().timeIntervalSince(started) * 1000)) ms\(ok ? "" : " · " + (lines.last(where: { !$0.hasPrefix("Stopped here") }) ?? "").prefix(160))")
         return out
+    }
+
+    /// After one click, typing, key or scroll: the orb says how it went, and when the screen visibly changed the result
+    /// carries a fresh picture, so the brain sees what happened without spending a turn on a look (owner, 2026-12-16:
+    /// "does it really stream my screen"). `before`: the stream's signature from just before the action.
+    private func afterHand(_ r: [String: Any], before: FrameSignature?, failed plain: String) async -> [String: Any] {
+        var r = r
+        guard r["ok"] as? Bool != false else { Driving.shared.failed(plain); return r }
+        Driving.shared.between()
+        guard let before, Driving.shared.live.running, r["image"] == nil else { return r }
+        _ = await Driving.shared.settle()
+        guard let after = Driving.shared.live.signature, after.change(from: before) > 0.01 else { return r }
+        let seen = await look(summary: false)
+        if let image = seen["image"] {
+            r["image"] = image
+            r["message"] = "\((r["message"] as? String) ?? "Done") (the screen changed; this is it now)"
+        }
+        return r
+    }
+
+    /// A failed step in plain words for the orb: "Couldn't click “Search”", "“Inbox” didn't appear".
+    static func plainFailure(_ kind: String, _ what: String?) -> String {
+        guard let what, !what.isEmpty else { return "That step didn't work" }
+        let short = what.count > 28 ? String(what.prefix(27)) + "…" : what
+        switch kind {
+        case "click": return "Couldn't click “\(short)”"
+        case "wait": return "“\(short)” didn't appear"
+        case "open": return "Couldn't open \(short)"
+        case "type": return "Couldn't type there"
+        default: return "That step didn't work"
+        }
     }
 
     /// `mark`: draw on the screen to show the owner something. Nothing is clicked.
