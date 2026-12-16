@@ -1067,6 +1067,9 @@ struct TurnView: View {
     var inApp = false
     /// The orb's chat: always a chat, so your words are a bubble on the right.
     var bubbles = false
+    /// The Chats page: Shua's side gets its orb beside it, the answer is plain text (no box), and finished steps
+    /// fold into one quiet line.
+    var page = false
     private var ask: (String) -> Void { inApp ? m.submitInApp : m.submit }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1099,47 +1102,13 @@ struct TurnView: View {
             }
             }
             }
-            // Once the answer is in, the source trail already says what was searched and read: the research steps go.
-            let steps = turn.done && !turn.sources.isEmpty ? turn.steps.filter { !$0.hasPrefix("Searching") && !$0.hasPrefix("Reading") } : turn.steps
-            if !steps.isEmpty || (turn.progress != nil && !turn.done) {
-                HStack(spacing: 6) {
-                    if let p = turn.progress, !turn.done { StepCount(step: p.step, total: p.total) }
-                    FlowSteps(steps: steps, active: turn.done ? nil : turn.step)
+            if page {
+                HStack(alignment: .top, spacing: 12) {
+                    ShuaAvatar(size: 28, working: !turn.done && turn.failed == nil && turn.confirm == nil)
+                    shuaSide
                 }
-                .transition(.liquid)
-            }
-            if !turn.sources.isEmpty { SourceTrail(sources: turn.sources, locked: m.locked).transition(.liquid) }
-            // Shua's side of the conversation: its own bubble on the left, growing as the words arrive.
-            if !turn.reply.isEmpty {
-                // The reading surface: the full width of the notch, so lines run long and the answer stays short.
-                VStack(alignment: .leading, spacing: 6) {
-                    StreamingText(text: turn.reply, done: turn.done)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 15).padding(.vertical, 12)
-                        .bubble(mine: false)
-                    if turn.done && turn.failed == nil && turn.confirm == nil && !m.locked {
-                        AnswerActions(reply: turn.reply, acted: AnswerActions.acted(turn.steps), ask: ask).transition(.opacity)
-                    }
-                }
-                .transition(.liquid)
-            } else if !turn.done && turn.failed == nil && turn.confirm == nil {
-                HStack(spacing: 0) {
-                    Thinking().padding(.horizontal, 13).padding(.vertical, 7).bubble(mine: false)
-                    Spacer(minLength: 0)
-                }
-                .transition(.liquid)
-            }
-            ForEach(turn.cards) { card in
-                AnswerCardView(card: card, handlers: CardHandlers(ask: ask, timer: { s, l in m.startTimer(s, l) }))
-                    .transition(.liquid)
-            }
-            if let p = turn.plan { PlanCardView(m: m, plan: p, title: turn.planTitle, locked: turn.planLocked, at: turn.progress?.step).transition(.liquid) }
-            if let c = turn.confirm { ConfirmCard(confirm: c) { ok in m.answer(c.id, ok) }.transition(.liquid) }
-            if let c = turn.check { CheckBadge(check: c).transition(.liquid) }
-            if let l = turn.lesson { LessonChip(text: l).transition(.liquid) }
-            if let f = turn.failed {
-                Label(f, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9))
-                    .fixedSize(horizontal: false, vertical: true).transition(.liquid)
+            } else {
+                shuaSide
             }
         }
         .animation(Theme.liquid, value: turn.steps.isEmpty)
@@ -1147,6 +1116,57 @@ struct TurnView: View {
         .animation(Theme.liquid, value: turn.reply.isEmpty)
         .animation(Theme.liquid, value: turn.confirm)
         .animation(Theme.liquid, value: turn.failed)
+    }
+
+    /// Shua's side of the exchange: what it did, what it read, its answer, its cards.
+    @ViewBuilder private var shuaSide: some View {
+        VStack(alignment: .leading, spacing: 10) {
+                // Once the answer is in, the source trail already says what was searched and read: the research steps go.
+                let steps = turn.done && !turn.sources.isEmpty ? turn.steps.filter { !$0.hasPrefix("Searching") && !$0.hasPrefix("Reading") } : turn.steps
+                if page && turn.done {
+                    if !steps.isEmpty { DoneSteps(steps: steps) }
+                } else if !steps.isEmpty || (turn.progress != nil && !turn.done) {
+                    HStack(spacing: 6) {
+                        if let p = turn.progress, !turn.done { StepCount(step: p.step, total: p.total) }
+                        FlowSteps(steps: steps, active: turn.done ? nil : turn.step)
+                    }
+                    .transition(.liquid)
+                }
+                if !turn.sources.isEmpty { SourceTrail(sources: turn.sources, locked: m.locked).transition(.liquid) }
+                // Shua's side of the conversation: its own bubble on the left, growing as the words arrive.
+                if !turn.reply.isEmpty {
+                    // The reading surface: the full width of the notch, so lines run long and the answer stays short.
+                    VStack(alignment: .leading, spacing: 6) {
+                        StreamingText(text: turn.reply, done: turn.done)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, page ? 0 : 15).padding(.vertical, page ? 2 : 12)
+                            .modifier(ReplyBubble(on: !page))
+                        if turn.done && turn.failed == nil && turn.confirm == nil && !m.locked {
+                            AnswerActions(reply: turn.reply, acted: AnswerActions.acted(turn.steps), ask: ask).transition(.opacity)
+                        }
+                    }
+                    .transition(.liquid)
+                } else if !turn.done && turn.failed == nil && turn.confirm == nil {
+                    HStack(spacing: 0) {
+                        Thinking().padding(.horizontal, 13).padding(.vertical, 7).bubble(mine: false)
+                        Spacer(minLength: 0)
+                    }
+                    .transition(.liquid)
+                }
+                ForEach(turn.cards) { card in
+                    AnswerCardView(card: card, handlers: CardHandlers(ask: ask, timer: { s, l in m.startTimer(s, l) }))
+                        .transition(.liquid)
+                }
+                if let p = turn.plan { PlanCardView(m: m, plan: p, title: turn.planTitle, locked: turn.planLocked, at: turn.progress?.step).transition(.liquid) }
+                if let c = turn.confirm { ConfirmCard(confirm: c) { ok in m.answer(c.id, ok) }.transition(.liquid) }
+                if let c = turn.check { CheckBadge(check: c).transition(.liquid) }
+                if let l = turn.lesson { LessonChip(text: l).transition(.liquid) }
+                if let f = turn.failed {
+                    Label(f, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true).transition(.liquid)
+                }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1781,5 +1801,45 @@ struct TierTag: View {
                 .font(Theme.font(10, .semibold)).foregroundStyle(tier == "deep" ? Color.purple : Color.yellow)
                 .padding(.horizontal, 6).frame(height: 17).glassCapsule(tint: tier == "deep" ? .purple : .yellow)
         }
+    }
+}
+
+/// The answer's box, or none (the Chats page reads like a page, not a stack of cards).
+struct ReplyBubble: ViewModifier {
+    var on: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if on { content.bubble(mine: false) } else { content }
+    }
+}
+
+/// Finished steps as one quiet line: what Shua did, not a row of chips.
+struct DoneSteps: View {
+    var steps: [String]
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.accent.opacity(0.7))
+            Text(steps.joined(separator: ", ")).font(Theme.font(12, .medium)).foregroundStyle(.white.opacity(0.42)).lineLimit(2)
+        }
+    }
+}
+
+/// Shua in the Chats page: a small still orb (the floating orb's colours) with its face. Working, a comet circles it.
+struct ShuaAvatar: View {
+    var size: CGFloat = 28
+    var working = false
+    private static let base = Color(red: 0.42, green: 0.48, blue: 0.95)
+    var body: some View {
+        ZStack {
+            Circle().fill(AngularGradient(colors: [Self.base, Color(red: 0.36, green: 0.86, blue: 1.0), Self.base, Color(red: 0.96, green: 0.46, blue: 0.86), Self.base], center: .center))
+                .rotationEffect(.degrees(-40))
+                .blur(radius: size * 0.12)
+            Circle().fill(RadialGradient(colors: [.clear, .black.opacity(0.5)], center: UnitPoint(x: 0.5, y: 0.35), startRadius: size * 0.12, endRadius: size * 0.62))
+            ShuaFace(activity: .idle, level: 0, size: size * 0.38)
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.7))
+        .overlay { if working { WorkSpinner().padding(-4).transition(.opacity) } }
+        .animation(Theme.snappy, value: working)
     }
 }

@@ -459,3 +459,8 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
 - The caption beside the orb also shows the work (owner: "always see it thinking, not just waiting"):
   `OrbHome.working` = the turn's current step or the thinking label ("Working, step 2 / Searching for Figma…"),
   Shua's words while speaking ("Saying"), then "Done" briefly. Heard words stay 1.4 s first. Hidden while the chat is open.
+- Chats page restyle 2 (owner, 2026-12-15: "make the chat page look better"): Shua's side has a `ShuaAvatar` (still
+  mini orb + face; a WorkSpinner ring while working), the answer is plain text with no box, finished steps are one
+  quiet `DoneSteps` line, and your bubble shows only the time (no tier tag / eye). `TurnView(page: true)` does the same
+  for the live exchange. `LiquidIn` now ends shown even if its animation is cut short: the playlist card's rows were
+  blank in Chats.

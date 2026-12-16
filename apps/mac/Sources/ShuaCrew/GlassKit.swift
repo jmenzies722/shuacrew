@@ -153,7 +153,12 @@ struct LiquidIn: ViewModifier {
             .blur(radius: shown ? 0 : 7)
             .scaleEffect(shown ? 1 : 0.94, anchor: .leading)
             .offset(y: shown ? 0 : 7)
-            .onAppear { withAnimation(Theme.liquid.delay(delay)) { shown = true } }
+            .onAppear {
+                withAnimation(Theme.liquid.delay(delay)) { shown = true }
+                // The animation can be cut short (a scroll, a parent's own animation) and leave the row invisible: the
+                // playlist card's rows were blank in Chats. Make sure it ends shown.
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.7) { if !shown { shown = true } }
+            }
     }
 }
 

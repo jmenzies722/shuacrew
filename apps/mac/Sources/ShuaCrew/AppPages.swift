@@ -15,7 +15,7 @@ struct ChatsPane: View {
     @FocusState private var finding: Bool
 
     /// The reading column: the same width the notch gives an answer, so a line reads the same in both places.
-    static let column: CGFloat = 760
+    static let column: CGFloat = 720
 
     /// The latest exchange is drawn by the notch's own view, live: steps, sources, a plan, a confirm, the answer's
     /// buttons. It is the same thing you'd see by pulling the notch down.
@@ -33,7 +33,7 @@ struct ChatsPane: View {
             header
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 26) {
+                    LazyVStack(alignment: .leading, spacing: 30) {
                         let days = history.days(matching: query).reversed().map { (day: $0.day, items: $0.items.filter { $0.id != shownLive }) }.filter { !$0.items.isEmpty }
                         if days.isEmpty && live == nil { empty }
                         ForEach(days, id: \.day) { day in
@@ -49,7 +49,7 @@ struct ChatsPane: View {
                         }
                         if let t = live {
                             if days.last.map({ !Calendar.current.isDateInToday($0.day) }) ?? true { DayMark(title: "Now") }
-                            TurnView(turn: t, m: notch, inApp: true, bubbles: true)
+                            TurnView(turn: t, m: notch, inApp: true, bubbles: true, page: true)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -75,13 +75,8 @@ struct ChatsPane: View {
     private var header: some View {
         HStack(spacing: 8) {
             let working = notch.activity != .idle
-            ZStack {
-                Circle().fill(Color.black.opacity(0.55))
-                Circle().strokeBorder(Theme.accent.opacity(working ? 0.7 : 0.25), lineWidth: 1)
-                ShuaFace(activity: notch.activity, level: notch.level, size: 19)
-            }
-            .frame(width: 40, height: 40)
-            .shadow(color: Theme.accent.opacity(working ? 0.5 : 0.15), radius: working ? 10 : 4)
+            ShuaAvatar(size: 40, working: working && notch.activity != .listening)
+                .shadow(color: Color(red: 0.55, green: 0.45, blue: 1).opacity(working ? 0.55 : 0.25), radius: working ? 12 : 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Chats").font(Theme.font(20, .bold)).foregroundStyle(Theme.ink)
                 HStack(spacing: 5) {
@@ -273,10 +268,10 @@ struct ChatBubble: View {
     var notch: NotchModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // What you said: a bubble on the right, as in any chat, with when and how underneath.
+        VStack(alignment: .leading, spacing: 12) {
+            // What you said: a bubble on the right, as in any chat, with the time underneath.
             HStack(spacing: 0) {
-                Spacer(minLength: 80)
+                Spacer(minLength: 120)
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if item.onLock || item.spoken {
@@ -284,29 +279,34 @@ struct ChatBubble: View {
                         }
                         Text(item.asked).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 13).padding(.vertical, 9)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
                     .bubble(mine: true)
-                    HStack(spacing: 6) {
-                        if item.looked { Image(systemName: "eye.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white.opacity(0.35)).help("Shua saw your screen") }
-                        if let t = item.tier { TierTag(tier: t) }
-                        Text(item.date, format: .dateTime.hour().minute()).font(Theme.font(10.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.35))
-                    }
-                    .padding(.trailing, 4)
+                    Text(item.date, format: .dateTime.hour().minute()).font(Theme.font(10.5, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.3))
+                        .padding(.trailing, 6)
                 }
             }
-            if !item.steps.isEmpty { FlowSteps(steps: item.steps, active: nil) }
-            if let sources = item.sources, !sources.isEmpty { SourceTrail(sources: sources) }
-            if !item.reply.isEmpty {
-                StreamingText(text: item.reply, done: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 15).padding(.vertical, 12)
-                    .bubble(mine: false)
-            }
-            if let failed = item.failed {
-                Label(failed, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(item.cards ?? []) { card in
-                AnswerCardView(card: card, handlers: CardHandlers(ask: notch.submitInApp, timer: { s, l in notch.startTimer(s, l) }))
+            // Shua's side: its orb, then what it did, what it read, its answer as plain text, its cards.
+            HStack(alignment: .top, spacing: 12) {
+                ShuaAvatar(size: 28)
+                VStack(alignment: .leading, spacing: 10) {
+                    if !item.steps.isEmpty { DoneSteps(steps: item.steps) }
+                    if let sources = item.sources, !sources.isEmpty { SourceTrail(sources: sources) }
+                    if !item.reply.isEmpty {
+                        StreamingText(text: item.reply, done: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 2)
+                    }
+                    if let failed = item.failed {
+                        Label(failed, systemImage: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Color.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(item.cards ?? []) { card in
+                        AnswerCardView(card: card, handlers: CardHandlers(ask: notch.submitInApp, timer: { s, l in notch.startTimer(s, l) }))
+                    }
+                    if item.reply.isEmpty && item.failed == nil && (item.cards ?? []).isEmpty {
+                        Text("No answer was kept for this one.").font(Theme.font(12.5)).foregroundStyle(.white.opacity(0.35))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
