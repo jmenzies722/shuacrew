@@ -1372,7 +1372,8 @@ class Conversation {
 const brain = new Conversation();
 brain.start();
 // The fast judge warms a few seconds later, so it never competes with the main conversation's start.
-setTimeout(() => fastJudge.start(brain.configDir), 4_000);
+// The session only really starts on its first message, so it gets a throwaway one: your first ask finds it warm.
+setTimeout(() => { fastJudge.start(brain.configDir); void fastJudge.ask("warm", "[warm] Reply with one word: ok.", 30_000); }, 4_000);
 
 /** A question texted from the owner's phone: waits its turn, answers in plain text. */
 async function askByText(said: string): Promise<string> {
