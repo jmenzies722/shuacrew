@@ -20,7 +20,9 @@ import { z } from "zod";
 import { connectorVerdict, judge, judgeLocked } from "./policy.ts";
 import { pickRoute, type Effort } from "./route.ts";
 import { describe as describeJob, loadJobs, pickResumable, saveJobs, type Job } from "./tasks.ts";
-import { card as weatherCard, forecast, summary as weatherSummary } from "./weather.ts";
+import { forecast, summary as weatherSummary } from "./weather.ts";
+import { StepScanner, StreamBook, StreamedBatch, stepLines, type Runner, type Step } from "./stream-steps.ts";
+import { JUDGE_SYSTEM, completeMessage, dangling, opinionMessage, parseComplete, type Complete } from "./judge.ts";
 
 const PORT = Number(process.env.SHUA_PORT ?? 7460);
 const TOKEN = process.env.SHUA_TOKEN ?? "";
@@ -77,7 +79,7 @@ How you answer:
 - Never say something is done until the tool's result says it worked. If a result says it failed, didn't take or isn't verified, say that plainly instead.
 - Search lean: use WebSearch mode standard unless a standard search came back thin; one search is usually enough, and read a page only when the results don't already answer it. A single fact (who won, a score, a price, a date, a release) is exactly ONE search: answer from what it returned and name the source; never run a second search to double-check or to find a nicer link.
 - Be quick: when you need several independent things (weather, calendar, email, a web search), call those tools together in one step, not one after another. Don't re-check what a tool already confirmed.
-- Searches run side by side: if a question has more than one part to look up (a comparison, "A and B", several items, a fact plus its source), write every WebSearch call in the SAME message so they run at once. Each search takes about five seconds; two in a row doubles the wait, two together doesn't. Never search a second time just to find a link or a picture for each item: use the pages the first results already gave you (a card row may go without a url).
+- Searches run side by side: if a question has more than one part to look up (a comparison, "A and B", several items, a fact plus its source), write every WebSearch call in the SAME message so they run at once. Each search takes about five seconds; two in a row doubles the wait, two together doesn't. Never search a second time just to find a link or a picture for each item.
 - Multi-step work on the Mac (more than two actions): 1) plan it: call progress with the step count and say the plan in one line; 2) act one step at a time; 3) verify: read each result, and after the last step look at the screen once to confirm the end state really is what they asked for; 4) report what you saw, not what you intended. If a step failed, was refused or came back unconfirmed, stop and say exactly which step and what the screen showed; offer the next move instead of pressing on or pretending.
 - Plan first: for a job of three or more actions on the Mac, call plan with the steps (short, plain, in order) before the first action. The owner sees them and can strike one out, reorder or stop; do exactly what plan returns. Skip plan for questions, searches and one or two actions.
 - Check last: after a multi-step job, look at the end state once and call check (ok true + what you saw, or ok false + the step that didn't take). Its badge is the proof the owner sees, so only say what you really saw.
@@ -86,8 +88,8 @@ How you answer:
 - Tonight: "do this overnight", "tonight", "while I sleep" → night op add with the complete job in one sentence each. Only queue things that need no yes; say plainly if part of it will be left for the morning.
 - Work soundtrack: "play my work soundtrack", "music for this", "focus music" → soundtrack op start (not media). "Use my Deep Focus playlist for coding" → soundtrack op start with kind and playlist.
 - Speak to prompt: "give me a prompt for…", "formalize that", "turn that into a prompt" → say "Writing it." then call prompt with the structured prompt. It goes into the field they're typing in; never press Return or send it yourself.
-- Weather: use the weather tool, never a web search or a command; it shows the card itself.
-- Cards come last: say your one short sentence first, then call show as the final thing you do, and write nothing after it (no recap, no "Sources:" list; put sources on the card as links or actions). Every extra word after a card is a second the owner waits.
+- Weather: use the weather tool, never a web search or a command, and say the answer in one sentence.
+- No cards (owner, 2026-12-16: "I don't want it to make me cards, I want it to just do things"): answer in plain words, or better, do it. Call show only when the owner asks to see something laid out on screen ("show me a list", "put it on screen").
 
 End to end, research first (owner, 2026-12-15: "research based, smart, does the task all the way through"):
 - Finish the whole job, not part of it. If the request needs a fact you don't have for certain (which album is newest, a price, an address, the right file), find it first (search, the owner's apps, the Mac), then act on it, then check it worked (what's playing, the file that was written, the page that loaded) and fix it if not. Never stop to say you didn't look something up, and never hand back a step you could do yourself.
@@ -108,8 +110,8 @@ How you act on the Mac (fastest first):
 - To show rather than do ("where is…", "which one…", explaining the screen, coaching), use mark to circle or box it on their screen, with a few words beside it.
 - Use look whenever the request is about "this", "here", "on my screen", or what's in front of the person.
 - "this" or "it" with selected text means the selected text: explain, translate, rewrite or answer it. Dropped files are what "these" refers to.
-- Real pictures: after a web search, show what you found as a links card (or an images card when it's about how things look: places, products, people, food, designs) and give every item the url of the page it came from. The app fetches each page's own picture and shows it, so you never need to find image addresses; never invent one.
-- Show, don't just tell: when an answer has structure (weather, lists, options, steps, comparisons, numbers, sources, a plan for the day), call show with the right card, with buttons for the obvious next moves, and say only one short sentence. Plain chat answers stay plain.
+- Do, don't show: when the ask implies an action (find, play, open, book, fix, set up, send a draft), carry it out end to end on the Mac instead of handing back a list, links or options to pick from. If there are several options, pick the best one from what you know about the owner and the screen, do it, and say which one in a few words. When they want to go somewhere on the web, open the page, don't describe it.
+- Work with what's open: "this", "here" and asks with no target mean the app, page or document in front of them; act on it there.
 - Timers, reminders-in-minutes and focus sessions: use timer, so it counts down in the notch.
 - Use camera when they want you to see them or the real world: "look at me", "what am I holding", "how do I look", "read this label". Describe what you see plainly and help with it.
 - Destructive or outward actions (deleting, sending, pushing, admin rights) pause for the person's yes in the notch automatically; just call the tool.
@@ -210,6 +212,46 @@ const guard = <A,>(body: (a: A) => Promise<ReturnType<typeof text>>) => async (a
   try { return await body(a); } catch (e) { return failed(e); }
 };
 
+// Steps run as they are written (stream-steps.ts): the conversation feeds each `do` call's input in as it streams and
+// the handler below picks up what already ran. SHUA_STREAM_STEPS=0 turns it off.
+const STREAM_STEPS = process.env.SHUA_STREAM_STEPS !== "0";
+const STREAMS = new StreamBook();
+/** One streamed step on the Mac: no picture after it (the batch ends with one), and a stop said mid-batch still holds. */
+const runStreamed: Runner = async (steps, first) => {
+  const r = await act("do", { steps, summary: false, look: false, keep: !first });
+  const message = String(r.message ?? "");
+  return { ok: !/^Not all steps ran/.test(message), message };
+};
+/** Only steps that would run on their own anyway are streamed; the first that needs a yes waits for the normal path. */
+const streamable = (st: Step) => judge("mcp__mac__do", { steps: [st] }).kind === "allow"
+  && (st.do !== "open" || judge("mcp__mac__open", { target: st.target }).kind === "allow");
+
+/** A `do` call whose first steps already ran while it was written: run what's left, then one picture of the end. */
+async function finishStreamed(b: StreamedBatch, steps: Step[], summary?: boolean): Promise<Record<string, unknown>> {
+  b.written();
+  await b.settled();
+  const lines = [...b.lines];
+  let ok = b.ok;
+  let picture: Record<string, unknown> | undefined;
+  const rest = steps.slice(b.ran);
+  if (ok && rest.length) {
+    const more = await act("do", { steps: rest, summary, keep: true });
+    const message = String(more.message ?? "");
+    lines.push(...stepLines(message, b.ran));
+    ok = !/^Not all steps ran/.test(message);
+    picture = more;
+  } else {
+    if (!ok && rest.length) lines.push(`Stopped here: steps ${b.ran + 1}-${steps.length} were not run.`);
+    picture = await act("look", { summary: summary ?? true }).catch(() => undefined);
+  }
+  const secs = ((Date.now() - b.started) / 1000).toFixed(1);
+  log(`stream: do of ${steps.length} steps, ${b.sentAt.length} started while it was being written (first at ${b.sentAt[0] ?? "-"} ms, written at ${b.writtenAt} ms), ${ok ? "all ran" : "stopped"}`);
+  return {
+    message: `${ok ? "All steps ran" : "Not all steps ran"} in ${secs} s (${b.sentAt.length} of them started while you were still writing the batch).\n${lines.join("\n")}`,
+    image: picture?.image, summary: picture?.summary,
+  };
+}
+
 const mac = createSdkMcpServer({
   name: "mac",
   version: "1.0.0",
@@ -227,7 +269,7 @@ const mac = createSdkMcpServer({
           };
         } catch (e) { return failed(e); }
       }),
-    tool("show", "Show an interactive card with your answer, in the notch, on the lock screen and in Chats. Use it whenever the answer has shape: weather, a list or ranking, options to pick from, steps to follow, numbers to compare, sources, a schedule. Buttons can ask you a follow-up (ask), open a link (url), copy text (copy) or start a timer (timer, seconds). Keep your spoken/written reply to one short sentence when you show a card; the card carries the detail.",
+    tool("show", "Show an interactive card, in the notch, on the lock screen and in Chats. ONLY when the owner asks to see something laid out on screen (\"show me a list\", \"put it on screen\") or in coaching; otherwise answer in words or do the task. Buttons can ask you a follow-up (ask), open a link (url), copy text (copy) or start a timer (timer, seconds). Keep your spoken/written reply to one short sentence when you show a card; the card carries the detail.",
       {
         kind: z.enum(["weather", "list", "stats", "steps", "choices", "links", "images", "progress", "schedule", "note", "lesson", "brief"]).describe("images: a strip of real pictures (places, products, people, results to compare by eye); each item needs a url (the page it came from) or an image. lesson: a coaching card; items are the lesson's steps, progress 1 on the ones done, value like \"2/6\". brief: the morning brief sheet (title a greeting, subtitle the date, value the temperature; items in order: weather, first meeting, up to three emails as sender: subject, today's focus; each with an SF Symbol)"),
         title: z.string().optional(),
@@ -381,12 +423,11 @@ const mac = createSdkMcpServer({
     tool("prompt", "Speak to prompt: paste a clear, structured prompt, written from what the owner just said, into the field they're typing in (never sent: Return is not pressed; \"undo that\" removes it). Use when they ask for a prompt, say \"formalize that\", \"turn that into a prompt\" or \"make that a proper ask\". Write it in plain text with these parts, each only if you have something real for it: Goal (one sentence), Context (what they're working on, from what they said, the conversation, the selected text and the screen), Steps, Constraints, Done when / how to verify. Keep their intent and their words for names and specifics. Do not invent requirements, tools, numbers or deadlines they didn't give: where something needed is missing, add an \"Open questions\" line instead of guessing. Report exactly what the result says, including when it couldn't confirm the paste.",
       { text: z.string().describe("The finished prompt, plain text, ready to paste") },
       guard(async (a) => text(String((await act("paste_prompt", a)).message ?? "Pasted.")))),
-    tool("weather", "The weather for a place, right now and the next five days, in a quarter of a second (no web search needed). It shows the weather card in the notch itself and returns the facts: say one short sentence from them and stop; don't call show or search as well. For the owner's own weather with no place named, use location first (or the city from what you know about them).",
+    tool("weather", "The weather for a place, right now and the next five days, in a quarter of a second (no web search needed). It returns the facts: say one short sentence from them and stop; don't call show or search as well. For the owner's own weather with no place named, use location first (or the city from what you know about them).",
       { place: z.string().describe("City, optionally with region or country: \"Brooklyn\", \"Paris, France\""), unit: z.enum(["F", "C"]).optional().describe("Leave out to use the Mac's region") },
       guard(async (a) => {
         const f = await forecast(a.place, a.unit);
-        await act("show", weatherCard(f));
-        return text(weatherSummary(f) + " The card is already on screen.");
+        return text(weatherSummary(f));
       })),
     tool("timer", "Start a timer that counts down live in the notch and chimes and speaks when it ends (\"10 minute timer for the pasta\", \"focus for 25 minutes\"). seconds 0 cancels the running one.",
       { seconds: z.number(), label: z.string().optional() },
@@ -420,7 +461,8 @@ const mac = createSdkMcpServer({
         summary: z.boolean().optional().describe("false: picture only, without the list of clickable labels") },
       async (a) => {
         try {
-          const r = await act("do", a);
+          const streamed = STREAMS.claim(a.steps as Step[]);
+          const r = streamed ? await finishStreamed(streamed, a.steps as Step[], a.summary) : await act("do", a);
           const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [{ type: "text" as const, text: String(r.message ?? "done") }];
           if (r.image) content.push({ type: "image" as const, data: String(r.image), mimeType: "image/jpeg" }, { type: "text" as const, text: String(r.summary ?? "") });
           return { content };
@@ -822,6 +864,10 @@ async function learnAccounts() {
 /** A small, fast model reads a risky action against what was asked and says, in a sentence, whether it fits. */
 async function secondOpinion(ask: string, reason: string, detail: string, dir: string): Promise<craft.Opinion | undefined> {
   const t0 = Date.now();
+  // The warm fast judge first (about a second); a fresh one-off session only if it has no answer.
+  const quick = await fastJudge.ask("opinion", opinionMessage(ask, reason, detail), 6000);
+  const fast = quick === undefined ? undefined : craft.parseOpinion(quick);
+  if (fast) { log(`second opinion ${fast.risk} in ${Date.now() - t0} ms (fast judge)`); return fast; }
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
   env.CLAUDE_CONFIG_DIR = dir;
   delete env.ANTHROPIC_API_KEY;
@@ -841,6 +887,117 @@ async function secondOpinion(ask: string, reason: string, detail: string, dir: s
     return undefined;
   } finally { clearTimeout(timer); }
 }
+
+/**
+ * The fast decision model (judge.ts): a small model kept warm in its own streaming session, so a quick judgment costs
+ * one short reply (~0.65 s) instead of starting a process (~3 s). One question at a time; a newer question of the
+ * same kind replaces one still waiting. The session starts over every 40 questions so it never grows long.
+ */
+type Waiter = { kind: string; message: string; early?: (t: string) => unknown; resolve: (t: string | undefined) => void; timer?: ReturnType<typeof setTimeout> };
+class FastJudge {
+  private q?: Query;
+  private inbox: SDKUserMessage[] = [];
+  private wake?: () => void;
+  private queue: Waiter[] = [];
+  private current?: Waiter & { text: string; at: number };
+  private asked = 0;
+  private dir = CLAUDE_DIR;
+  readonly model = process.env.SHUA_JUDGE_MODEL ?? "claude-haiku-5-5";
+  get on() { return process.env.SHUA_FAST_JUDGE !== "0"; }
+
+  start(dir: string) {
+    if (!this.on) return;
+    this.dir = dir;
+    this.q?.close?.();
+    this.asked = 0;
+    this.inbox = [];
+    const self = this;
+    async function* prompt(): AsyncGenerator<SDKUserMessage> {
+      for (;;) {
+        while (self.inbox.length) yield self.inbox.shift()!;
+        await new Promise<void>((r) => (self.wake = r));
+      }
+    }
+    const env: Record<string, string> = { ...process.env } as Record<string, string>;
+    env.CLAUDE_CONFIG_DIR = dir;
+    delete env.ANTHROPIC_API_KEY;
+    const t0 = Date.now();
+    const q = query({
+      prompt: prompt(),
+      options: { model: this.model, systemPrompt: JUDGE_SYSTEM, settingSources: [], mcpServers: {}, strictMcpConfig: true, tools: [], cwd: homedir(), env, pathToClaudeCodeExecutable: CLAUDE, persistSession: false, includePartialMessages: true },
+    });
+    this.q = q;
+    void (async () => {
+      try {
+        for await (const m of q) {
+          if (this.q !== q) break;
+          if (m.type === "system" && m.subtype === "init") log(`fast judge warm in ${Date.now() - t0} ms (${this.model})`);
+          const cur = this.current;
+          if (!cur) continue;
+          if (m.type === "stream_event" && m.event.type === "content_block_delta" && m.event.delta.type === "text_delta") {
+            cur.text += m.event.delta.text;
+            if (cur.early && cur.early(cur.text) !== undefined) this.answer(cur.text);
+          }
+          if (m.type === "result") { this.answer(m.subtype === "success" ? (m as { result?: string }).result ?? cur.text : undefined, true); }
+        }
+      } catch (e) { log("fast judge ended:", e instanceof Error ? e.message.slice(0, 160) : e); }
+      if (this.q === q) { this.q = undefined; this.answer(undefined, true); }
+    })();
+  }
+
+  /** Answer the question in flight. `finished`: its turn is over, so the next question may go. */
+  private answer(text: string | undefined, finished = false) {
+    const cur = this.current;
+    if (cur && cur.resolve !== noAnswer) {
+      clearTimeout(cur.timer);
+      log(`fast judge ${cur.kind}: ${String(text ?? "no answer").trim().slice(0, 60)} in ${Date.now() - cur.at} ms`);
+      cur.resolve(text);
+      cur.resolve = noAnswer;
+    }
+    if (finished) { this.current = undefined; this.next(); }
+  }
+
+  private next() {
+    if (this.current || !this.queue.length) return;
+    if (!this.q || this.asked >= 40) this.start(this.dir);
+    if (!this.q) { for (const w of this.queue.splice(0)) w.resolve(undefined); return; }
+    const w = this.queue.shift()!;
+    this.current = Object.assign(w, { text: "", at: Date.now() }); // the same object the timeout sees
+    this.asked += 1;
+    this.inbox.push({ type: "user", message: { role: "user", content: w.message }, parent_tool_use_id: null, session_id: "" });
+    this.wake?.();
+  }
+
+  /** Ask one quick question. Resolves with the reply text, or undefined after `ms` (the caller then uses its rules). */
+  ask(kind: string, message: string, ms: number, early?: (t: string) => unknown): Promise<string | undefined> {
+    if (!this.on) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      for (const old of this.queue.filter((w) => w.kind === kind)) { clearTimeout(old.timer); old.resolve(undefined); }
+      this.queue = this.queue.filter((w) => w.kind !== kind);
+      const w: Waiter = { kind, message, early, resolve };
+      w.timer = setTimeout(() => {
+        if (w.resolve === noAnswer) return;
+        log(`fast judge ${kind}: no answer within ${ms} ms`);
+        w.resolve(undefined);
+        w.resolve = noAnswer;
+        this.queue = this.queue.filter((x) => x !== w);
+      }, ms);
+      this.queue.push(w);
+      this.next();
+    });
+  }
+
+  /** Is the spoken ask finished? Rules first (a dangling "and"/"to" is never finished), then the model. */
+  async complete(words: string): Promise<{ answer: Complete | "unknown"; by: "rule" | "model" | "none"; ms: number }> {
+    const t0 = Date.now();
+    if (dangling(words)) return { answer: "more", by: "rule", ms: 0 };
+    const reply = await this.ask("complete", completeMessage(words), 1500, parseComplete);
+    const answer = reply === undefined ? undefined : parseComplete(reply);
+    return answer ? { answer, by: "model", ms: Date.now() - t0 } : { answer: "unknown", by: "none", ms: Date.now() - t0 };
+  }
+}
+const noAnswer = () => {};
+const fastJudge = new FastJudge();
 
 /** The overnight shift: each queued job as its own quiet background session, one after another. */
 let nightRunning = false;
@@ -902,6 +1059,8 @@ class Conversation {
     } catch { /* no saved switch */ }
   }
   private limited = false;
+  /** `do` calls being written in this message, by content block: their steps run as each one closes. */
+  private writing = new Map<number, { scan: StepScanner; batch: StreamedBatch }>();
   private lastAsk?: { content: SDKUserMessage["message"]["content"]; locked: boolean; hops: number };
 
   /** Starts a conversation; with `resume`, it picks up that earlier conversation (everything said so far). */
@@ -1038,7 +1197,17 @@ class Conversation {
         const connector = /^mcp__claude_ai_(.+?)__/.exec(raw)?.[1].replace(/_/g, " ").replace(/\s+[0-9a-f]{8}$/i, "");
         turn.send({ type: "tool", name: short, label: FRIENDLY[short] ?? (connector ? `Checking ${connector}` : "Working") });
       }
-      if (ev.type === "message_start") turn.send({ type: "step" });
+      if (ev.type === "message_start") { turn.send({ type: "step" }); this.writing.clear(); }
+      if (STREAM_STEPS && !this.locked && !this.remote && ev.type === "content_block_start" && ev.content_block.type === "tool_use" && ev.content_block.name === "mcp__mac__do") {
+        const batch = new StreamedBatch(runStreamed, streamable);
+        STREAMS.add(batch);
+        this.writing.set(ev.index, { scan: new StepScanner(), batch });
+      }
+      if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta") {
+        const w = this.writing.get(ev.index);
+        if (w) for (const step of w.scan.feed(ev.delta.partial_json)) w.batch.add(step);
+      }
+      if (ev.type === "content_block_stop") { this.writing.get(ev.index)?.batch.written(); this.writing.delete(ev.index); }
     }
     if (m.type === "result") {
       const said = String((m as { result?: string }).result ?? "") + " " + ((m as { errors?: string[] }).errors ?? []).join(" ");
@@ -1169,6 +1338,8 @@ class Conversation {
     this.locked = locked;
     this.remote = remote;
     this.lastAsk = { content, locked, hops: 0 };
+    STREAMS.cancelAll(); // anything still streaming belongs to the turn before
+    this.writing.clear();
     this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: this.session });
     this.wake?.();
   }
@@ -1176,6 +1347,8 @@ class Conversation {
   private stopped: Array<() => void> = [];
 
   async stop() {
+    STREAMS.cancelAll();
+    this.writing.clear();
     for (const [id] of this.confirms) this.confirm(id, false, "stop");
     for (const [id] of this.plans) this.plan(id, { stop: true });
     // The interrupted turn's own "result" arrives after the interrupt is acknowledged. Wait for it: otherwise it lands
@@ -1198,6 +1371,8 @@ class Conversation {
 
 const brain = new Conversation();
 brain.start();
+// The fast judge warms a few seconds later, so it never competes with the main conversation's start.
+setTimeout(() => fastJudge.start(brain.configDir), 4_000);
 
 /** A question texted from the owner's phone: waits its turn, answers in plain text. */
 async function askByText(said: string): Promise<string> {
@@ -1238,6 +1413,11 @@ const server = http.createServer(async (req, res) => {
   const json = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
   try {
     if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, warm: brain.warm, busy: brain.busy, model: MODEL, auto: AUTO, accounts: otherAccounts().map((a) => a.name), account: brain.account, backup: BACKUP_DIRS.length > 0, backups: BACKUP_DIRS.length });
+    if (req.method === "POST" && req.url === "/decide") {
+      const b = await readJson(req);
+      if (b.kind === "complete" && typeof b.text === "string") return json(200, { ok: true, ...(await fastJudge.complete(b.text)) });
+      return json(400, { ok: false, message: "kind complete needs text" });
+    }
     if (req.method === "POST" && req.url === "/stop") { await brain.stop(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/reset") { await brain.reset(); return json(200, { ok: true }); }
     if (req.method === "POST" && req.url === "/guest") {

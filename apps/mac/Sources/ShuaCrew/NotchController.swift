@@ -1370,6 +1370,7 @@ final class NotchController {
         model.open = { [weak self] in self?.openPanel() }
         model.startGrab = { [weak self] in self?.grab() }
 
+        voice.judge = { [weak self] words in await self?.brain.decide(complete: words) }
         voice.onWords = { [weak self] words in
             guard let self else { return }
             // Shua's own words coming back through the mic are never shown as yours.

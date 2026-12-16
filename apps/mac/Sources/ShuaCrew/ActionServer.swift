@@ -630,7 +630,8 @@ final class ActionServer {
         let started = Date()
         var lines: [String] = []
         var ok = true
-        Driving.shared.clearAbort()
+        // keep: a later piece of a batch the brain streams step by step; a stop said between pieces must still hold.
+        if (a["keep"] as? Bool) != true { Driving.shared.clearAbort() }
         for (i, step) in steps.enumerated() {
             // You're talking: wait to hear whether it's for the hands.
             await Driving.shared.waitIfHeld()
@@ -676,7 +677,8 @@ final class ActionServer {
                 break
             }
         }
-        let seen = await look(summary: a["summary"] as? Bool ?? true)
+        // look false: a streamed step; the batch ends with one picture, taken by its last piece.
+        let seen: [String: Any] = (a["look"] as? Bool) == false ? [:] : await look(summary: a["summary"] as? Bool ?? true)
         var out: [String: Any] = ["ok": true, "message": (ok ? "All steps ran" : "Not all steps ran") + " in \(String(format: "%.1f", Date().timeIntervalSince(started))) s.\n" + lines.joined(separator: "\n")]
         if seen["ok"] as? Bool == true { out["image"] = seen["image"]; out["summary"] = seen["summary"] }
         Log.line("do: \(steps.count) steps, \(ok ? "all ran" : "stopped"), \(Int(Date().timeIntervalSince(started) * 1000)) ms\(ok ? "" : " · " + (lines.last(where: { !$0.hasPrefix("Stopped here") }) ?? "").prefix(160))")

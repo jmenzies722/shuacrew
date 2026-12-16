@@ -243,6 +243,16 @@ final class Brain {
         return o["sheet"] as? [String: Any]
     }
 
+    /// The fast judge: are the words heard so far a finished request? "done", "more" or nil (no answer in time).
+    func decide(complete words: String) async -> String? {
+        guard ready else { return nil }
+        var r = request("/decide", ["kind": "complete", "text": words]); r.timeoutInterval = 2
+        guard let (data, _) = try? await URLSession.shared.data(for: r), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let answer = o["answer"] as? String, answer != "unknown" else { return nil }
+        if let by = o["by"] as? String, let ms = o["ms"] as? Int { Log.line("voice: judged \(answer) by \(by) in \(ms) ms") }
+        return answer
+    }
+
     func nightShown() { Task { _ = try? await URLSession.shared.data(for: request("/night/shown", [:])) } }
 
     func interrupt() {

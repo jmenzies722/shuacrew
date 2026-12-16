@@ -29,6 +29,11 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     /// it's the final words and the second of waiting for Whisper is already spent.
     private var draft: (task: Task<String?, Never>, at: Date)?
     private var silenceTimer: Timer?
+    /// The fast judge (set by the notch): are these words a finished request? "done", "more" or nil.
+    var judge: ((String) async -> String?)?
+    /// The judge's latest answer, for the words it read; and the last words it was asked about.
+    private var verdict: (words: String, value: EndOfTurn.Verdict)?
+    private var judging: String?
     private(set) var listening = false
     /// Push-to-talk: while the keys are held, silence never ends the turn; letting go does.
     var held = false
@@ -89,6 +94,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         self.request = request
         words = ""
         draft = nil
+        verdict = nil; judging = nil
         lastChange = Date(); lastLoud = .distantPast; loudPeak = 0
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -122,7 +128,8 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
                 if final || error != nil { self.finish() }
             }
         }
-        // The turn ends on its own: 1.1 s quiet after you've said something, or 8 s of nothing at all.
+        // The turn ends on its own (EndOfTurn): ~0.55 s quiet once the fast judge says the request is finished, 1.1 s
+        // without a verdict, up to 2.4 s when it says more is coming, or 8 s of nothing at all.
         silenceTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.listening else { return }
@@ -131,8 +138,13 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
                 // Apple's live words lag and miss quiet ones: while your voice is still clearly there the turn stays
                 // open (up to 1.5 s more), so the end of a sentence isn't cut off before Whisper reads it.
                 let voiced = Date().timeIntervalSince(self.lastLoud) < 0.6
-                if (!self.words.isEmpty && quiet > 1.1 && (!voiced || quiet > 2.6)) || (self.words.isEmpty && quiet > self.patience) { self.finish(); return }
+                let current = self.verdict?.words == self.words ? self.verdict?.value : nil
+                if EndOfTurn.finish(quiet: quiet, voiced: voiced, hasWords: !self.words.isEmpty, verdict: current, patience: self.patience) {
+                    if current == .done, quiet < EndOfTurn.plainQuiet { Log.line("voice: ended at \(Int(quiet * 1000)) ms of quiet, the request was finished") }
+                    self.finish(); return
+                }
                 self.startDraft(quiet: quiet, voiced: voiced)
+                self.askJudge(quiet: quiet)
             }
         }
     }
@@ -178,6 +190,20 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         draft = (Task { @MainActor in await Whisper.shared.transcribe(audio) }, at)
     }
 
+    /// The words stood still for a moment: ask the fast judge whether they're a finished request, once per wording.
+    /// Asked even while your voice is still audible, so the verdict is usually ready by the time you stop.
+    private func askJudge(quiet: TimeInterval) {
+        // judging: the last wording asked about (kept after the answer, so one that got no answer isn't asked again).
+        guard let judge, !held, !words.isEmpty, quiet > EndOfTurn.askAfter, judging != words else { return }
+        let said = words
+        judging = said
+        Task { @MainActor in
+            let answer = await judge(said)
+            guard self.listening, self.judging == said else { return }
+            if let v = answer.flatMap(EndOfTurn.Verdict.init(rawValue:)) { self.verdict = (said, v) }
+        }
+    }
+
     /// A reading started at `at` is the whole of what you said when no new words and no voice came after it began.
     private func usable(_ at: Date) -> Bool { lastChange <= at && lastLoud <= at }
 
@@ -209,6 +235,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         task?.cancel(); task = nil; request = nil
         recorder = nil
         draft?.task.cancel(); draft = nil
+        verdict = nil; judging = nil
         onLevel?(0)
     }
 

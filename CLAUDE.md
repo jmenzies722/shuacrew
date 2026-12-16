@@ -464,3 +464,18 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   quiet `DoneSteps` line, and your bubble shows only the time (no tier tag / eye). `TurnView(page: true)` does the same
   for the live exchange. `LiquidIn` now ends shown even if its animation is cut short: the playlist card's rows were
   blank in Chats.
+- No cards, just do it (owner, 2026-12-16: "I don't want it to make me cards, I want it to just do things"): the prompt
+  calls `show` only when the owner asks to see something laid out; otherwise Shua answers in words or does the task end
+  to end (picks the best option itself, opens the page, acts on what's open). The weather tool no longer shows a card.
+- Faster than Freefall (owner, 2026-12-16: "build all three"). (1) Steps run as they're written (`stream-steps.ts`):
+  the brain reads each `do` call's input as it streams (`input_json_delta`) and hands every step the policy allows on
+  its own to the Mac as its object closes (`do` with `look: false`, `keep: true` after the first so a stop between
+  pieces holds); the first step needing a yes ends the streaming and the normal path runs the rest; the handler claims
+  its stream by matching steps (`StreamBook`) and ends with one picture. Measured live: step 1 ready 110 ms into a
+  550 ms call. Log `stream: do of N steps, K started while it was being written`. `SHUA_STREAM_STEPS=0` turns it off.
+  (2) Fast judge (`judge.ts`, `FastJudge` in main.ts): Haiku 5.5 in its own warm streaming session (~0.65 s; Apple's
+  on-device model scored 7/10 on the same test and was dropped), POST `/decide {kind: complete, text}`; rules first
+  (`dangling`: "and", "to", "saying"… mean more). Second opinions on confirm cards use it first (was a ~3 s cold start).
+  `SHUA_FAST_JUDGE=0` turns it off. (3) Acting when you're done talking (`ShuaCrewCore/EndOfTurn`, `Voice.askJudge`):
+  the words are judged at each 0.2 s pause, even mid-speech; "done" ends the turn at ~0.55 s quiet (was 1.1-2.6 s),
+  "more" holds it up to 2.4 s. Log `voice: ended at N ms of quiet` / `voice: judged done by model in N ms`.
