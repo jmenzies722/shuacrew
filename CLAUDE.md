@@ -494,3 +494,7 @@ Chrome extension) was removed on 2026-12-09 at the owner's request; it's in git 
   sibling or overlay inside a `GlassEffectContainer` is drawn under the glass (the tick/eyes/"!" were invisible).
   The pill has a dark floor (0.42) so the window behind doesn't show through in blocks. Drive rehearsal writes
   `notch-orb-{acting,thinking,listening,failed,review,done}.png`.
+- Resting orb is free (2026-12-16): at rest `OrbSphere`'s TimelineView is paused and the swirl turns in Core Animation
+  (`RestingSwirl`: conic `CAGradientLayer` + an endless rotation, run by the window server). Redrawing it from the
+  clock cost ~15% of a core all day, and 10 a second cost the same as 24 (top: ~20% → ~6%, wakeups 25 → 2 a second).
+  Working states keep the SwiftUI clock. Any always-on motion should go this way, not through a TimelineView.

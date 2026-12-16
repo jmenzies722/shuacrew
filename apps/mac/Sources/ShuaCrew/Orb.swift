@@ -407,9 +407,12 @@ struct OrbSphere: View {
 
     var body: some View {
         let busy = state == .acting || state == .listening || state == .thinking
-        TimelineView(.animation(minimumInterval: busy ? 1 / 60 : 1 / 24)) { ctx in
+        // At rest SwiftUI's clock stops and the swirl turns in Core Animation (`RestingSwirl`), which runs outside the app:
+        // the home orb is always on screen, and redrawing it from a clock cost ~15% of a core all day (10 a second
+        // cost the same as 24; measured with top: ~20% → ~6%, wakeups 25 → 2 a second).
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !busy)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            let breathe = 0.5 + 0.5 * sin(t * (busy ? 4.0 : 1.8))
+            let breathe = 0.5 + 0.5 * sin(t * (busy ? 4.0 : 1.2))
             ZStack {
                 // Halo: brighter and quicker while working.
                 Circle().fill(tint).blur(radius: busy ? 11 : 9).opacity((busy ? 0.32 : 0.18) + (busy ? 0.3 : 0.16) * breathe)
@@ -468,12 +471,18 @@ struct OrbSphere: View {
     private func core(t: Double, busy: Bool) -> some View {
         GeometryReader { g in
             let d = min(g.size.width, g.size.height)
-            let turn = t * (busy ? 220 : 26)
+            let turn = t * (busy ? 220 : 14)
             ZStack {
-                Circle().fill(AngularGradient(colors: [tint, Self.cyan, tint, Self.pink, tint], center: .center))
-                    .rotationEffect(.degrees(turn))
-                    .blur(radius: d * 0.12)
-                    .opacity(busy ? 0.95 : 0.8)
+                if busy {
+                    Circle().fill(AngularGradient(colors: [tint, Self.cyan, tint, Self.pink, tint], center: .center))
+                        .rotationEffect(.degrees(turn))
+                        .blur(radius: d * 0.12)
+                        .opacity(0.95)
+                } else {
+                    RestingSwirl(colors: [tint, Self.cyan, tint, Self.pink, tint], period: 360 / 14)
+                        .blur(radius: d * 0.12)
+                        .opacity(0.8)
+                }
                 Circle().fill(RadialGradient(colors: [.clear, .black.opacity(0.45)], center: UnitPoint(x: 0.5, y: 0.35),
                                              startRadius: d * 0.15, endRadius: d * 0.62))
                 Ellipse().fill(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
@@ -496,5 +505,55 @@ struct OrbSphere: View {
             ZStack { core(t: t, busy: busy); mark(t: t) }
                 .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
         }
+    }
+}
+
+/// The resting orb's swirl: a conic gradient turned by a Core Animation rotation, so it moves without SwiftUI redrawing
+/// the orb (the window server runs it; the app's main thread does nothing between frames).
+private struct RestingSwirl: NSViewRepresentable {
+    var colors: [Color]
+    var period: Double
+
+    final class Swirl: NSView {
+        let gradient = CAGradientLayer()
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            gradient.type = .conic
+            gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+            gradient.endPoint = CGPoint(x: 0.5, y: 0)
+            layer?.addSublayer(gradient)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            // A square larger than the view, so its corners never show while it turns (the ball is clipped round).
+            let side = max(bounds.width, bounds.height) * 1.5
+            gradient.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            gradient.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+        }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); spin() }
+        var period: Double = 26 { didSet { if period != oldValue { spin(force: true) } } }
+        func spin(force: Bool = false) {
+            guard window != nil, force || gradient.animation(forKey: "spin") == nil else { return }
+            let a = CABasicAnimation(keyPath: "transform.rotation.z")
+            a.fromValue = 0
+            a.toValue = -2 * Double.pi   // clockwise on screen, like the SwiftUI swirl
+            a.duration = period
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            gradient.add(a, forKey: "spin")
+        }
+    }
+
+    func makeNSView(context: Context) -> Swirl { let v = Swirl(); update(v); return v }
+    func updateNSView(_ v: Swirl, context: Context) { update(v) }
+    private func update(_ v: Swirl) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        v.gradient.colors = colors.map { NSColor($0).cgColor }
+        CATransaction.commit()
+        v.period = period
     }
 }
